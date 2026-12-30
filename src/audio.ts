@@ -599,7 +599,11 @@ export class Engine {
         ])
         if (this.run !== run) return
         if (tracks !== run.project.tracks || bpm !== run.project.bpm || patch !== run.project.patch) continue
-        const start = ctx.currentTime + 0.018
+        // Give a cold modular graph time to allocate its nodes and compile
+        // the first event stream before the audio thread reaches the downbeat.
+        // Do not add this startup margin to live edits or MIDI triggers.
+        const coldGraph = patch && !Number.isFinite(run.start)
+        const start = ctx.currentTime + (coldGraph ? 0.06 : 0.018)
         if (
           range !==
           (!clock && this.arrangementLoop && this.arrangementLoop[1] <= span
