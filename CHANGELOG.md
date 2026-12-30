@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+## [2.0.0] - 2026-12-30
+
+Open [Production](docs/2.0.md) and choose Coach for score and audio estimates, candidate renders and level-matched listening. Codex, Claude Code and other MCP clients can call `wirelude_music` or use the Node SDK. Review stays in your hands.
+
+### Sound and performance
+
+- 459 additional CC0 recording zones for guitar, bass, drums and piano. The timeline offers 25 voices, including seven new modeled voices. [Instrument sources and controls](docs/2.0.md)
+- 35 insert and master processors, from linear-phase and dynamic EQ to four compressor responses, multiband drive, five space algorithms, IR loading, voice cleanup and true-peak gain management.
+- A live Web Audio mixer reuses independent stems and reprints changed lanes. Long processor passes run in a worker. Projects with shared effects or automation use the combined render path.
+- Tempo and meter changes, note selection and MIDI expression import, transient slicing, crossfades, VCA, automation capture, stereo 24-bit FLAC and WAV, 32-bit float WAV and timeline stems up to 96 kHz.
+
+### Reliability and compatibility
+
+- Preserve fades and time-stretch phase across splits. Merge disjoint clips on one lane. Inspect sources beyond the eighth and keep locked sources intact during mix trials.
+- The timeline and analysis limits increase to 20 minutes, subject to memory. Browser-only samples have an opt-in local analysis bridge. Audio files stay in the studio.
+- Load validated local checkpoints after interrupted writes, exchange credited rack presets, process a take with a local WASM effect or open the Windows desktop launcher.
+- Existing version-1 project files remain readable. Save backups before editing. New processors, automation fields and conductor events require this release. Coach roles are local heuristics. No cloud account is required to use them.
+
 ## [1.0.0] - 2026-12-30
 
 Open [Production](docs/production.md) from the project menu. Existing projects keep the original four-part editor and patch engine. The optional timeline and processor racks are stored in an additive project field.
@@ -139,7 +157,8 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
-[1.0.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v1.0.0
+[2.0.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.0.0
+[1.0.0]: https://github.com/JimmyLu69/WIRELUDE/tree/03b18a4
 [0.7.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.7.0
 [0.6.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.6.0
 [0.5.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.5.0

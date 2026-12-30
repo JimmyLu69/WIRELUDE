@@ -1,0 +1,125 @@
+import catalog from './recorded.json'
+import type { Lane } from './production.ts'
+import type { phrased } from './players.ts'
+
+type Bank = keyof typeof catalog
+type Zone = [number, number, number, string, number, number]
+const decoded = new Map<Bank, Promise<AudioBuffer>>()
+const sr = 44100
+async function load(id: Bank) {
+  const data = document.getElementById('instrument-' + id)?.textContent
+  let bytes: ArrayBuffer
+  if (data) {
+    const raw = atob(data),
+      x = new Uint8Array(raw.length)
+    for (let i = 0; i < x.length; i++) x[i] = raw.charCodeAt(i)
+    bytes = x.buffer
+  } else {
+    const r = await fetch('/instruments/' + id + '.ogg')
+    if (!r.ok) throw Error('Missing recordings for ' + id)
+    bytes = await r.arrayBuffer()
+  }
+  const all = await new OfflineAudioContext(2, 1, sr).decodeAudioData(bytes)
+  if (all.numberOfChannels !== 2 || (catalog[id] as Zone[]).some((z) => z[4] + z[5] > all.length))
+    throw Error('Incomplete recording')
+  return all
+}
+export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, destination: AudioNode) {
+  if (lane.bank || !Object.hasOwn(catalog, lane.source)) return
+  const id = lane.source as Bank,
+    kit = id === 'rustykit',
+    piano = id === 'feltkeys'
+  if (!decoded.has(id))
+    decoded.set(
+      id,
+      load(id).catch((e) => {
+        decoded.delete(id)
+        throw e
+      }),
+    )
+  const buffer = (await decoded.get(id))!
+  const rows = catalog[id] as Zone[]
+  const counters = new Map<string, number>()
+  const roots = Array.from(new Set(rows.map((r) => r[0])))
+  const hats: GainNode[] = []
+  return (h: ReturnType<typeof phrased>[number], previous: number) => {
+    const { t, pitch, style, v, length } = h
+    const target =
+      kit && pitch === 46 && lane.openness != null
+        ? lane.openness < 0.22
+          ? 42
+          : lane.openness < 0.58
+            ? 44
+            : 46
+        : pitch
+    const root = roots.reduce((a, b) => (Math.abs(a - target) <= Math.abs(b - target) ? a : b))
+    const speed = kit ? 1 : 2 ** ((pitch - root) / 12)
+    const layers = kit ? 3 : piano ? 2 : id === 'pickedbass' ? 5 : 4
+    const vel = style === 'slap' ? 1 : style === 'mute' ? v * 0.56 : v
+    const gate = kit ? 4 : length + (piano ? lane.pedal * 1.75 : 0)
+    if (kit && [42, 44, 46].includes(root)) {
+      for (const gain of hats) gain.gain.setTargetAtTime(0, t, 0.006)
+      hats.length = 0
+    }
+    const mix = (mic: string, l: number, gain: number, off = false) => {
+      if (gain < 0.0001) return
+      const matches = rows.filter((z) => z[0] === root && z[1] === l && z[3] === mic)
+      if (!matches.length) return
+      const key = [root, l, mic].join('-'),
+        seq = counters.get(key) ?? 0
+      counters.set(key, seq + 1)
+      const [, , , , start, count] = matches[seq % matches.length]
+      const src = ctx.createBufferSource(),
+        amp = ctx.createGain()
+      src.buffer = buffer
+      const when = t + (off ? length : 0)
+      src.playbackRate.value = speed
+      if (!off && !kit && previous && ['hammer', 'pull', 'slide'].includes(style)) {
+        src.playbackRate.setValueAtTime(
+          speed * 2 ** (Math.max(-12, Math.min(12, previous - pitch)) / 12),
+          when,
+        )
+        src.playbackRate.exponentialRampToValueAtTime(speed, when + (style === 'slide' ? 0.094 : 0.018))
+      }
+      amp.gain.value = gain * 0.54 * v ** 0.84
+      if (!off) amp.gain.setTargetAtTime(0, when + gate, style === 'mute' ? 0.013 : piano ? 0.086 : 0.044)
+      if (kit && (root === 44 || root === 46)) hats.push(amp)
+      if (style === 'mute' || style === 'soft') {
+        const lp = ctx.createBiquadFilter()
+        lp.frequency.value = style === 'mute' ? 1050 : 2600
+        src.connect(lp).connect(amp)
+      } else src.connect(amp)
+      if (h.expression?.length && !off && !kit) {
+        const color = ctx.createBiquadFilter(),
+          pressure = ctx.createGain()
+        for (const e of h.expression) {
+          color.frequency.setTargetAtTime(950 + e.tone * 17400, t + e.at, 0.004)
+          pressure.gain.setTargetAtTime(1 + 0.25 * e.pressure, t + e.at, 0.006)
+          src.detune.setTargetAtTime(e.bend * 100, t + e.at, 0.004)
+        }
+        amp.connect(color).connect(pressure).connect(destination)
+      } else amp.connect(destination)
+      // Duration is in source frames, even while a slide changes playback speed.
+      src.start(when, start / sr, count / sr)
+    }
+    const layer = 1 + Math.min(layers - 1, vel * layers - 0.5)
+    const lo = Math.max(1, Math.floor(layer)),
+      hi = Math.min(layers, lo + 1),
+      blend = Math.max(0, layer - lo)
+    const play = (role: string, gain: number) => {
+      mix(role, lo, gain * Math.cos((blend * Math.PI) / 2))
+      if (hi !== lo) mix(role, hi, gain * Math.sin((blend * Math.PI) / 2))
+      if (!lane.releaseSample) mix(role, 0, gain * lane.noise * 0.7, true)
+    }
+    if (kit) {
+      play('close', 1)
+      play('overhead', (lane.overhead ?? 0.45) + 0.2 * (lane.bleed ?? 0.12))
+    } else if (piano) {
+      play('dry', Math.sqrt(1 - lane.pedal))
+      play('pedal', Math.sqrt(lane.pedal))
+    } else if (id === 'archtop') {
+      play('acoustic', Math.sqrt(1 - lane.position))
+      play('electric', Math.sqrt(lane.position))
+    } else play('direct', 1)
+  }
+}

@@ -51,6 +51,7 @@ function mergeSong(base: Project, remote: Project, local: Project, conflicts: st
   const value = structuredClone(l)
   value.master = choose('master', b.master, l.master, r.master)
   if (b.timeline && r.timeline && l.timeline && value.timeline) {
+    value.timeline.changes = choose('tempo', b.timeline.changes, l.timeline.changes, r.timeline.changes)
     value.timeline.bars = choose('bars', b.timeline.bars, l.timeline.bars, r.timeline.bars)
     const [before, ours, theirs] = [b.timeline, l.timeline, r.timeline].map(
       (t) => new Map(t.lanes.map((v) => [v.id, v])),
@@ -73,6 +74,15 @@ function mergeSong(base: Project, remote: Project, local: Project, conflicts: st
       for (const key of new Set([...Object.keys(a), ...Object.keys(c), ...Object.keys(d)]) as Set<
         keyof typeof a
       >) {
+        if (key === 'clips') {
+          const [orig, left, right] = [a, c, d].map((v) => new Map(v.clips.map((clip) => [clip.id, clip])))
+          lane.clips = []
+          for (const part of new Set([...left.keys(), ...right.keys()])) {
+            const chosen = choose(id + ':clip:' + part, orig.get(part), left.get(part), right.get(part))
+            if (chosen) lane.clips.push(chosen)
+          }
+          continue
+        }
         Object.assign(lane, { [key]: choose(id + ':' + key, a[key], c[key], d[key]) })
       }
       value.timeline.lanes.push(lane)

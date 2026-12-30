@@ -1,4 +1,6 @@
 import { useEffect, useState, useRef } from 'react'
+import { conductor } from './conductor.ts'
+import { PerformanceGrid, EditAudio, Moves } from './PerformanceGrid.tsx'
 import { Music2, Plus, Copy, Scissors, Snowflake, Lock, Unlock, Trash2 } from 'lucide-react'
 import {
   initialSong,
@@ -91,6 +93,7 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
     [end, setEnd] = useState(16),
     [take, pick] = useState(0)
   const [program, programId] = useState(0)
+  const [latency, setLatency] = useState(() => Number(localStorage.getItem('wirelude.input.ms') ?? 0))
   const [curve, setCurve] = useState<'automation' | 'panAutomation' | 'sendAutomation'>('automation')
   if (!song)
     return (
@@ -176,7 +179,15 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
   const lanes = song.lanes
   const l = lanes.find((row) => row.id === active) ?? lanes[0]
   const c = l?.clips.find((row) => row.id === clip) ?? l?.clips[0]
-  const span = song.bars * 16
+  const clock = conductor(song, p.bpm),
+    span = clock.span,
+    mark = clock.markers[clock.barAt(position)]
+  const tempoChange = (fields: Partial<Pick<typeof mark, 'bpm' | 'unit' | 'beats'>> | null) => {
+    const { bar, bpm, beats, unit } = mark
+    const changes = (song.changes ?? []).filter((c) => c.bar !== bar)
+    if (fields) changes.push({ bar, bpm, beats, unit, ...fields })
+    save({ ...prod, timeline: { ...song, changes: changes.sort((a, b) => a.bar - b.bar) } })
+  }
   const choose = (l: Lane, c?: Clip) => {
     select(l.id)
     focus(c?.id ?? '')
@@ -244,8 +255,11 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
     const row = makeLane(src, label(src) + ' ' + (lanes.length + 1))
     if (src !== 'group' && src !== 'sample') {
       if (!['mix', 'drums', 'pad', 'bass', 'lead'].includes(src))
-        row.from =
-          src === 'drumRoom' || src === 'membrane' ? 'drums' : src === 'electricBass' ? 'bass' : 'lead'
+        row.from = ['drumRoom', 'membrane', 'rustykit'].includes(src)
+          ? 'drums'
+          : ['electricBass', 'doubleBass', 'pickedbass'].includes(src)
+            ? 'bass'
+            : 'lead'
       row.clips.push(makeClip(0, Math.min(128, span)))
     }
     choose(row, row.clips[0])
@@ -265,7 +279,8 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
     if (c?.samples.length) modify({ samples: [...c.samples, ...ids], take: c.samples.length })
     else {
       const start = Math.min(span - 1, Math.floor(position))
-      const next = { ...makeClip(start, Math.min(max, span - start)), samples: ids }
+      const offset = files[0] instanceof File ? 0 : Math.min(max - 0.01, (latency * p.bpm) / 15000)
+      const next = { ...makeClip(start, Math.min(max - offset, span - start)), offset, samples: ids }
       choose(l, next)
       change({ clips: [...l.clips, next] })
     }
@@ -276,7 +291,7 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
     choose(l, b)
     change({ clips: [...l.clips, b] })
   }
-  const dur = (span * 15) / p.bpm
+  const dur = clock.duration
   const sourceNames = [
     '完整混音',
     '鼓',
@@ -297,6 +312,19 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
     '大提琴',
     '竖琴',
     '小号',
+    '拱面吉他 · 双拾音',
+    '五层电贝斯',
+    '实录鼓 · 双麦',
+    '柔音钢琴 · 踏板',
+    '低音提琴',
+    '单簧管',
+    '古筝 · 建模',
+    '二胡 · 建模',
+    '琵琶 · 建模',
+    '古琴 · 建模',
+    '笛子 · 建模',
+    '尺八 · 建模',
+    '人声合唱 · 建模',
   ]
   const label = (src: Lane['source']) => w(title(src), sourceNames[laneSources.indexOf(src)])
   const locked = l?.locked || !!l?.frozen
@@ -322,7 +350,7 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
         <Numeric
           name={w('Bars')}
           min={1}
-          max={Math.floor((300 * p.bpm) / 240)}
+          max={song.changes?.length ? 1024 : Math.floor((1200 * p.bpm) / 240)}
           step={1}
           value={song.bars}
           save={(bars) => save({ ...prod, timeline: { ...song, bars } })}
@@ -340,15 +368,50 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
           value={zoom}
           onChange={(e) => scale(+e.target.value)}
         />
+        <Numeric
+          name={'#' + (mark.bar + 1) + ' BPM'}
+          min={40}
+          max={240}
+          value={mark.bpm}
+          save={(bpm) => tempoChange({ bpm })}
+        />
+        <Numeric
+          name={w('Beats', '拍数')}
+          min={1}
+          max={16}
+          step={1}
+          value={mark.beats}
+          save={(beats) => tempoChange({ beats })}
+        />
+        <select
+          aria-label={w('Beat unit', '拍号分母')}
+          value={mark.unit}
+          onChange={(e) => tempoChange({ unit: Number(e.target.value) as typeof mark.unit })}
+        >
+          {[2, 4, 8, 16].map((u) => (
+            <option value={u} key={u}>
+              {'/ ' + u}
+            </option>
+          ))}
+        </select>
+        {song.changes?.some((x) => x.bar === mark.bar) && (
+          <button onClick={() => tempoChange(null)}>{w('Reset tempo', '移除变速点')}</button>
+        )}
         <button onClick={() => save({ master: prod.master })}>{w('Remove timeline', '移除时间线')}</button>
       </div>
       <div className="wl-grid">
         <div className="wl-scroll" dir="ltr">
-          <div className="wl-board" style={{ width: 160 + song.bars * zoom }}>
+          <div className="wl-board" style={{ width: 160 + (span / 16) * zoom }}>
             <div className="wl-lane wl-ruler">
               <b>{w('Tracks')}</b>
-              {Array.from({ length: song.bars }, (_, i) => (
-                <button style={{ width: zoom }} key={i} onClick={() => seek(i * 16)}>
+              {clock.markers.map(({ start, end, bar: i, bpm, beats, unit }) => (
+                <button
+                  className={song.changes?.some((t) => t.bar === i) ? 'selected' : ''}
+                  title={bpm + ' BPM · ' + beats + '/' + unit}
+                  style={{ width: ((end - start) * zoom) / 16 }}
+                  key={i}
+                  onClick={() => seek(start)}
+                >
                   {i + 1}
                 </button>
               ))}
@@ -456,22 +519,24 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
               <div className="wl-fields">
                 <Numeric name={w('Level')} value={l.volume} max={2} save={(volume) => change({ volume })} />
                 <Numeric name={w('Pan')} value={l.pan} min={-1} save={(pan) => change({ pan })} />
-                {(['parent', 'send'] as const).map((key) => (
-                  <label key={key}>
-                    {key === 'send' ? w('Send') : w('Group')}
-                    <select
-                      value={l[key] ?? ''}
-                      onChange={(e) => change({ [key]: e.target.value || undefined })}
-                    >
-                      <option value="">{w('None')}</option>
-                      {groups.map((g) => (
-                        <option value={g.id} key={g.id}>
-                          {g.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ))}
+                {(['parent', 'send', 'vca'] as const)
+                  .filter((k) => k !== 'vca' || l.source !== 'group')
+                  .map((key) => (
+                    <label key={key}>
+                      {key === 'vca' ? 'VCA' : key === 'send' ? w('Send') : w('Group')}
+                      <select
+                        value={l[key] ?? ''}
+                        onChange={(e) => change({ [key]: e.target.value || undefined })}
+                      >
+                        <option value="">{w('None')}</option>
+                        {groups.map((g) => (
+                          <option value={g.id} key={g.id}>
+                            {g.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
                 {l.send && (
                   <Numeric
                     name={w('Send')}
@@ -521,6 +586,16 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
                   <option value="panAutomation">{w('Pan')}</option>
                   <option value="sendAutomation">{w('Send')}</option>
                 </select>
+                <Moves
+                  key={l.id + curve}
+                  points={points}
+                  position={position}
+                  span={span}
+                  pan={curve === 'panAutomation'}
+                  level={curve === 'automation'}
+                  base={curve === 'automation' ? 1 : curve === 'panAutomation' ? l.pan : (l.sendGain ?? 0.25)}
+                  save={(v) => change({ [curve]: v })}
+                />
                 {points.map((v, i) => (
                   <div key={v.step} className="wl-row">
                     <Numeric
@@ -530,6 +605,15 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
                       max={curve === 'automation' ? 2 : 1}
                       save={(value) =>
                         change({ [curve]: points.map((q, k) => (k === i ? { ...v, value } : q)) })
+                      }
+                    />
+                    <Numeric
+                      name={w('Curve', '曲率')}
+                      min={-1}
+                      max={1}
+                      value={v.bend ?? 0}
+                      save={(bend) =>
+                        change({ [curve]: points.map((q, k) => (k === i ? { ...v, bend } : q)) })
                       }
                     />
                     <button onClick={() => change({ [curve]: points.filter((q) => q !== v) })}>{'−'}</button>
@@ -583,6 +667,16 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
                       }}
                     />
                   </label>
+                  <Numeric
+                    name={w('Input offset (ms)', '录音延迟补偿 (ms)')}
+                    max={500}
+                    step={1}
+                    value={latency}
+                    save={(ms) => {
+                      setLatency(ms)
+                      localStorage.setItem('wirelude.input.ms', String(ms))
+                    }}
+                  />
                   <TakeRecorder done={(f) => run(() => insertTake([f]))} fail={fail} />
                 </div>
               )}
@@ -639,6 +733,7 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
                   </div>
                   {c.samples.length > 0 && (
                     <>
+                      <EditAudio l={l} c={c} dt={15 / p.bpm} run={run} save={(clips) => change({ clips })} />
                       <select value={c.take} onChange={(e) => modify({ take: +e.target.value })}>
                         {c.samples.map((s, i) => (
                           <option key={s + i} value={i}>
@@ -720,7 +815,7 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
                           </option>
                         ))}
                       </select>
-                      {l.source === 'drumRoom' &&
+                      {['drumRoom', 'rustykit'].includes(l.source) &&
                         (['bleed', 'overhead', 'openness'] as const).map((k, i) => (
                           <Numeric
                             key={k}
@@ -732,7 +827,13 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
                       {(['human', 'room', 'pedal', 'position', 'noise'] as const).map((k, i) => (
                         <Numeric
                           key={k}
-                          name={w(title(k), ['人性化', '房间', '踏板', '演奏位置', '离键噪声'][i])}
+                          name={
+                            k === 'position' && l.source === 'archtop'
+                              ? w('Pickup blend', '电拾音比例')
+                              : k === 'position' && l.source === 'choir'
+                                ? w('Vowel', '元音')
+                                : w(title(k), ['人性化', '房间', '踏板', '演奏位置', '离键噪声'][i])
+                          }
                           value={l[k]}
                           save={(v) => change({ [k]: v })}
                         />
@@ -789,6 +890,14 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
                       <summary>
                         {w('Notes')} · {c.notes.length}
                       </summary>
+                      <PerformanceGrid
+                        key={l.id + c.id}
+                        p={p}
+                        l={l}
+                        c={c}
+                        run={run}
+                        save={(notes) => modify({ notes, localNotes: true })}
+                      />
                       <select
                         value={l.from ?? ''}
                         onChange={(e) => change({ from: (e.target.value as Lane['from']) || undefined })}

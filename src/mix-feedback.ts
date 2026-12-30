@@ -48,13 +48,13 @@ export async function inspectSources(p: Project) {
   if (p.production?.timeline) {
     const lanes = p.production.timeline.lanes.filter((l) => l.source !== 'group' && !l.mute)
     const prints = new Map<string, Fingerprint>()
-    const wanted = new Set(lanes.slice(0, 8).map((l) => l.id))
+    const wanted = new Set(lanes.map((l) => l.id))
     await renderSong(p, {
       onLane: (lane, b) => {
         if (wanted.has(lane.id)) prints.set(lane.id, fingerprint(b))
       },
     })
-    return { sources: Array.from(prints.keys()), truncated: lanes.length > 8, conflicts: conflicts(prints) }
+    return { sources: Array.from(prints.keys()), truncated: false, conflicts: conflicts(prints) }
   }
   const patch = p.patch
   const upstream = new Set(
@@ -88,25 +88,29 @@ export async function inspectSources(p: Project) {
         outlet(n.kind) === 'audio' &&
         !patch.cables.some((c) => c.to === n.id && c.port === 'audio'),
     ) ?? []
-  const modules = sources.slice(0, 8).map((n) => ({ id: n.id, name: n.name ?? n.kind }))
-  const truncated = modules.length < sources.length
+  const modules = sources.map((n) => ({ id: n.id, name: n.name ?? n.kind }))
+  const truncated = false
   const ids = patch ? modules.map((n) => n.id) : active(p).map((t) => t.id)
   if (ids.length < 2) return { sources: ids, truncated, conflicts: [] }
-  const { rendered, taps, frames } = await renderStemBuffers(p, {
-    tracks: !patch,
-    modules,
-    rate: 48000,
-    tail: 0,
-    format: 'f32',
-  })
   const stems = new Map<string, Fingerprint>()
-  const pair = new AudioBuffer({ length: frames, numberOfChannels: 2, sampleRate: 48000 })
-  taps.forEach((tap, i) => {
-    if (!ids.some((x) => x === tap.id)) return
-    for (let ch = 0; ch < 2; ch++)
-      pair.getChannelData(ch).set(rendered.getChannelData(i * 2 + ch).subarray(tap.skip, tap.skip + frames))
-    stems.set(tap.id, fingerprint(pair))
-  })
+  const seconds = songClock(p.patch)?.duration ?? (stepsFor(p.patch) * 15) / p.bpm
+  const batch = Math.max(1, Math.min(8, Math.floor(32e6 / Math.max(48000 * seconds, 1))))
+  for (let first = 0; first < Math.max(1, modules.length); first += batch) {
+    const { rendered, taps, frames } = await renderStemBuffers(p, {
+      tracks: !patch,
+      modules: modules.slice(first, first + batch),
+      rate: 48000,
+      tail: 0,
+      format: 'f32',
+    })
+    const pair = new AudioBuffer({ length: frames, numberOfChannels: 2, sampleRate: 48000 })
+    taps.forEach((tap, i) => {
+      if (!ids.some((x) => x === tap.id)) return
+      for (let ch = 0; ch < 2; ch++)
+        pair.getChannelData(ch).set(rendered.getChannelData(i * 2 + ch).subarray(tap.skip, tap.skip + frames))
+      stems.set(tap.id, fingerprint(pair))
+    })
+  }
   return { sources: ids, truncated, conflicts: conflicts(stems) }
 }
 type Sources = Awaited<ReturnType<typeof inspectSources>>
@@ -142,10 +146,11 @@ function editableOutputs(p: Project) {
 function suggest(p: Project, delta: number, competitor?: string) {
   const edits: Edit[] = []
   if (p.production?.timeline) {
-    if (p.production.timeline.lanes.some((l) => l.locked)) return edits
+    const partial = p.production.timeline.lanes.some((l) => l.locked)
     const value = structuredClone(p.production)
     for (const l of value.timeline!.lanes)
-      if (!l.parent && !l.mute) l.volume = scalar(Math.min(2, l.volume * level(delta)))
+      if (!l.locked && !l.mute && (partial ? l.source !== 'group' : !l.parent))
+        l.volume = scalar(Math.min(2, l.volume * level(delta)))
     return [{ op: 'production', value }] as Edit[]
   }
   if (p.patch) {
@@ -188,8 +193,8 @@ export async function listenMix(
   const { targetLufs = -16, ceilingDb = -1.5, passes = 2, master = 0.8, focus } = options
   for (const p of [project, options.compareWith]) {
     if (!p) continue
-    if ((songDuration(p) ?? songClock(p.patch)?.duration ?? (stepsFor(p.patch) * 15) / p.bpm) > 90)
-      throw Error('Mix check supports up to 90 seconds.')
+    if ((songDuration(p) ?? songClock(p.patch)?.duration ?? (stepsFor(p.patch) * 15) / p.bpm) > 1200)
+      throw Error('Mix check supports up to 20 minutes.')
     if (p.patch?.nodes.some((n) => !n.bypass && ['input', 'plugin'].includes(n.kind)))
       throw Error('Record or bypass live sources first.')
   }

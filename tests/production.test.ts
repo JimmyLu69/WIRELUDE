@@ -59,7 +59,7 @@ test('Production is additive, validates timeline, tempo, graph references and cl
   a.clips.push(a.clips[0])
   assert.throws(() => validateProject(p), /Duplicate/)
   a.clips.pop()
-  t.bars = 100
+  t.bars = 400
   assert.throws(() => applyEdits({ ...p, bpm: 120 }, [{ op: 'project', bpm: 60 }]), /minutes/)
   t.bars = 8
   assert.throws(() => validateProject(p), /exceeds/)

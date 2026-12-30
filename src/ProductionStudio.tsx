@@ -13,11 +13,15 @@ import {
   Redo2,
   Download,
 } from 'lucide-react'
+import { Delivery } from './Delivery.tsx'
+import { conductor } from './conductor.ts'
+import { Coach } from './Coach.tsx'
 import { ProductionTimeline } from './ProductionTimeline.tsx'
 import { StudioMix, StudioDiagnostics } from './StudioAnalysis.tsx'
 import { word as w, RackTools } from './StudioTools.tsx'
 import { request, type Send, download, msg } from './util.ts'
 import { renderSong } from './song-render.ts'
+import { SampleLink } from './SampleLink.tsx'
 import { portableCopy } from './portable.ts'
 import { type Engine, exportWav } from './audio.ts'
 import { addVersion, mergeVersion, type Version, type VersionInfo } from './versions.ts'
@@ -255,14 +259,19 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
   const p = s.project,
     prod = p.production ?? { master: [] },
     lanes = prod.timeline?.lanes ?? []
+  const clock = prod.timeline ? conductor(prod.timeline, p.bpm) : undefined,
+    bar = clock?.barAt(pos) ?? Math.floor(pos / 16),
+    local = pos - (clock?.markers[bar].start ?? bar * 16),
+    unit = clock?.markers[bar].unit ?? 4
   const tabs = [
     w('Timeline', '时间线'),
     w('Master effects', '母带效果'),
     w('Mix lab', '自动混音'),
     w('Diagnostics', '诊断'),
     w('Versions', '版本'),
+    w('Coach', '音乐分析'),
   ]
-  const icons = [LayoutList, SlidersHorizontal, AudioLines, Activity, History]
+  const icons = [LayoutList, SlidersHorizontal, AudioLines, Activity, History, AudioLines]
   useEffect(() => () => cancel.current?.(), [])
   useEffect(() => {
     if (!playing) return
@@ -372,11 +381,11 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
             <Square size={13} />
           </button>
           <code>
-            {Math.floor(pos / 16) + 1}
+            {bar + 1}
             {'.'}
-            {Math.floor((pos % 16) / 4) + 1}
+            {Math.floor((local * unit) / 16) + 1}
             {'.'}
-            {Math.floor(pos % 4) + 1}
+            {Math.floor(local % (16 / unit)) + 1}
           </code>
           <button
             title={w('Export WAV')}
@@ -393,6 +402,7 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
           </button>
         </div>
       </div>
+      {!portable && <SampleLink s={s} visible={page === 2 || page === 5} />}
       {s.draft && (
         <div className="wl-info">
           {w('Review the existing proposal first', '当前显示已提交版本。请先审阅现有草稿再编辑。')}
@@ -409,6 +419,7 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
       ) : page === 1 ? (
         <div className="wl-page">
           <section>
+            <Delivery {...{ p, master, run }} />
             <h3>{tabs[1]}</h3>
             <p>
               {w(
@@ -423,6 +434,8 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
         <StudioMix key={s.revision} {...common} />
       ) : page === 3 ? (
         <StudioDiagnostics key={s.revision} {...common} />
+      ) : page === 5 ? (
+        <Coach key={s.revision} {...common} />
       ) : (
         <Versions {...{ s, portable, stage, run, listen }} />
       )}

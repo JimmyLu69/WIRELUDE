@@ -39,9 +39,17 @@ export async function mixLab(
 ) {
   const { master = 0.8, reference, ceiling = -2 } = options
   const target = clamp(options.target ?? reference?.lufs ?? -16, -30, -10)
-  if (duration(p) > 90) throw Error('Select a song of up to 90 seconds for mix comparisons')
-  if (p.tracks.some((t) => t.locked) || p.production?.timeline?.lanes.some((l) => l.locked))
-    throw Error('Master processing affects locked tracks. Unlock them before generating mixes.')
+  const locked = p.tracks.filter((t) => t.locked).map((t) => t.id)
+  const fixed = (l: import('./production.ts').Lane) =>
+    l.locked || locked.some((id) => l.source === 'mix' || l.source === id || l.from === id)
+  const partial = !!locked.length || p.production?.timeline?.lanes.some(fixed)
+  if (
+    partial &&
+    (p.production?.timeline
+      ? p.production.timeline.lanes.every((l) => fixed(l) || l.source === 'group' || l.mute)
+      : p.tracks.every((t) => t.locked || t.muted))
+  )
+    throw Error('No unlocked sound sources')
   if (p.patch?.nodes.some((n) => !n.bypass && ['plugin', 'input'].includes(n.kind)))
     throw Error('Record or bypass live modules first')
   progress?.('Original')
@@ -49,7 +57,9 @@ export async function mixLab(
     before = base.metrics
   if (before.integratedLufs === null) throw Error('Silent mix')
   const sources = await inspectSources(p)
-  const conflict = sources.conflicts[0]
+  const conflict = sources.conflicts.find(
+    (c) => !p.production?.timeline?.lanes.some((l) => l.id === c.b && fixed(l)),
+  )
   const index = reference
     ? before.bands
         .map((x, i) => x.percent - reference.bands[i])
@@ -91,7 +101,7 @@ export async function mixLab(
       const lanes = value.timeline.lanes
       if (conflict) {
         const lane = lanes.find((l) => l.id === conflict.b)
-        if (lane && !lane.frozen && !lanes.some((l) => l.chain.some((f) => f.key)))
+        if (lane && !fixed(lane) && !lane.frozen && !lanes.some((l) => l.chain.some((f) => f.key)))
           lane.chain.push({
             kind: 'sidechain',
             key: conflict.a,
@@ -100,25 +110,36 @@ export async function mixLab(
           })
       }
       for (const [i, l] of lanes.entries())
-        if (l.source !== 'group' && !l.mute)
+        if (!fixed(l) && l.source !== 'group' && !l.mute)
           l.pan = clamp(l.pan + (i % 2 ? 1 : -1) * (style === 'clear' ? 0.11 : 0.04), -1, 1)
     } else {
       const rival = p.patch?.nodes.find((n) => n.id === conflict?.b && n.kind === 'trackIn')
       for (const [i, t] of p.tracks.entries()) {
-        if (t.muted || !t.notes.length) continue
+        if (t.locked || t.muted || !t.notes.length) continue
         const set: Partial<Pick<typeof t, 'volume' | 'pan' | 'delay'>> = {}
         if ((rival?.params.track === i || conflict?.b === t.id) && t.volume > 0)
           set.volume = t.volume * (1 - 0.15 * amount)
         if (i > 1) set.pan = clamp(t.pan + (i === 2 ? -1 : 1) * (style === 'clear' ? 0.12 : 0.04), -1, 1)
         if (i === 3 && style === 'warm') set.delay = clamp(t.delay + 0.04, 0, 1)
+        if (partial)
+          Object.assign(set, {
+            cutoff: clamp(t.cutoff * (style === 'warm' ? 0.86 : style === 'clear' ? 1.1 : 1), 80, 16000),
+            volume: set.volume ?? t.volume,
+          })
         if (Object.keys(set).length) edits.push({ op: 'track', track: t.id, set })
       }
       if (conflict)
         fx.push({ kind: 'sidechain', amount: amount * 0.52, frequency: clamp(conflict.hz, 20, 18000) })
     }
     const trim: Processor = { kind: 'master', amount: 1, gain: 0 }
-    value.master.push(...fx, trim)
-    edits.push({ op: 'production', value })
+    if (!partial) value.master.push(...fx, trim)
+    else if (value.timeline)
+      for (const l of value.timeline.lanes)
+        if (!fixed(l) && l.source !== 'group' && !l.frozen && !l.mute) l.chain.push(...fx, trim)
+    if (!partial || value.timeline) edits.push({ op: 'production', value })
+    const gains = edits.flatMap((e) =>
+      e.op === 'track' && e.set.volume != null ? [{ set: e.set, base: e.set.volume }] : [],
+    )
     let result = await printMix(applyEdits(p, edits), master)
     let passes = 1
     for (; passes < 3; passes++) {
@@ -132,6 +153,7 @@ export async function mixLab(
       )
       if (Math.abs(gain - trim.gain!) < 0.12) break
       trim.gain = gain
+      if (partial) for (const g of gains) g.set.volume = clamp(g.base * 10 ** (gain / 20), 0, 1)
       result = await printMix(applyEdits(p, edits), master)
     }
     const m = result.metrics

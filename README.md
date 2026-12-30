@@ -12,7 +12,11 @@ Build a patch in the browser, lock a track and ask Codex, Claude Code or another
   <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
 </picture>
 
-**New in 1.0** · Open [Production](http://127.0.0.1:4317/#production) to arrange a full song, record takes, automate a group or freeze a track. Compare three measured mixes, inspect overloaded signals and save independent Codex and Claude Code branches. [Production guide](docs/production.md) · [MCP workflow](docs/agents.md)
+**[WIRELUDE 2.0](docs/2.0.md)** · Analyze the score and rendered audio in Coach. Try edits with a bounded render budget, compare at matched loudness and send the best take to review. Explore 25 timeline voices, 35 rack effects, the live mixer and 24-bit lossless exports. Use `wirelude_music` through MCP or the [Node SDK](sdk/wirelude.mjs).
+
+**[2.0 使用指南](docs/2.0.md)** · 从制作工作区进入音乐分析，查看逐小节和弦与能量，复测后再试听草稿。新增四套实录库、七种建模音色、分轨实时混合和无损导出。Windows 可双击 `Wirelude Desktop.cmd`。
+
+**1.0** · Open [Production](http://127.0.0.1:4317/#production) to arrange a full song, record takes, automate a group or freeze a track. Compare three measured mixes, inspect overloaded signals and save independent Codex and Claude Code branches. [Production guide](docs/production.md) · [MCP workflow](docs/agents.md)
 
 **0.7 mix feedback** · Open **Mix check** from the Agent panel. Render the project, inspect peaks before and after limiting, review overlapping sources and audition a level-matched draft. Agents can run the same [feedback loop](docs/feedback.md) with `wirelude_listen`. Explore [output protection](docs/safety.md), [SFZ, SF2 and instrument performance](docs/instrument-lab.md), and [dynamic EQ, three-band compression, stem export and delay compensation](docs/mix-tools.md).
 

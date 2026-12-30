@@ -10,6 +10,8 @@ import { latencyPlan } from './effects-latency.ts'
 import { decodeSample, sampleIds } from './samples.ts'
 export type { OutputStats } from './output-safety.ts'
 import { renderSong } from './song-render.ts'
+import { conductor } from './conductor.ts'
+import { directSong, LiveSong } from './live-song.ts'
 import { stereo } from './production-fx.ts'
 
 const STEPS = 128
@@ -127,8 +129,8 @@ function pitched(ctx: BaseAudioContext, track: Track, note: Note, dt: number, ou
 export async function instrument(track: Track, bpm: number, rate: number, clock?: SongClock) {
   const dt = stepTime(bpm)
   const frames = Math.round((clock?.duration ?? dt * STEPS) * rate)
-  if (clock && frames > rate * 300)
-    throw Error('Track input exceeds five minutes. Shorten the song region or increase playback speed.')
+  if (clock && frames > rate * 1200)
+    throw Error('Track input exceeds twenty minutes. Shorten the song region or increase playback speed.')
   const ctx = new OfflineAudioContext(2, frames, rate)
   const out = gain(ctx)
   const hits = new Map<number, AudioBuffer>()
@@ -374,6 +376,7 @@ function fitTrack(buffer: AudioBuffer, span: number, range: [number, number] | u
   return { buffer: cut, step: ((step - a) * STEPS) / length, range: undefined }
 }
 type Run = {
+  live?: LiveSong
   print?: { source: AudioBufferSourceNode; level: GainNode; key: string }
   project: Project
   start: number
@@ -561,9 +564,13 @@ export class Engine {
       project,
       step: wrap(
         step,
-        project.production?.timeline ? project.production.timeline.bars * 16 : stepsFor(project.patch),
+        project.production?.timeline
+          ? conductor(project.production.timeline, project.bpm).span
+          : stepsFor(project.patch),
       ),
-      span: project.production?.timeline ? project.production.timeline.bars * 16 : stepsFor(project.patch),
+      span: project.production?.timeline
+        ? conductor(project.production.timeline, project.bpm).span
+        : stepsFor(project.patch),
       start: Infinity,
       duration: stepsFor(project.patch) * stepTime(project.bpm),
       channels: [],
@@ -583,6 +590,39 @@ export class Engine {
       while (this.run === run) {
         const p = run.project
         const { tracks, bpm, patch } = p
+        if (directSong(p)) {
+          await this.guard!.ready
+          if (this.run !== run) return
+          const first = !run.live
+          const live = (run.live ??= new LiveSong(ctx, this.mix!.input))
+          const timing = await live.sync(
+            p,
+            (t) => position(run, t),
+            () => this.run === run && run.project === p,
+          )
+          if (!timing) continue
+          if (
+            first ||
+            timing.duration !== run.duration ||
+            run.span !== timing.span ||
+            !Number.isFinite(run.start)
+          ) {
+            this.stopPrint(run, timing.start)
+            run.graph?.stop(timing.start)
+            run.graph = undefined
+            run.topology = undefined
+            run.channels.forEach((row) => row.stop(timing.start))
+            run.channels = []
+            Object.assign(run, timing, { clock: undefined, range: undefined })
+            run.meter = clickMeter(bpm, undefined)
+            this.syncClick(timing.start)
+          }
+          break
+        }
+        if (run.live) {
+          run.live.stop(ctx.currentTime)
+          run.live = undefined
+        }
         if (p.production?.timeline || p.production?.master.some((f) => !f.bypass)) {
           const key = JSON.stringify(p)
           if (run.print?.key === key) break
@@ -590,7 +630,12 @@ export class Engine {
           if (this.run !== run) return
           if (p !== run.project) continue
           const start = ctx.currentTime + 0.025,
-            span = p.production.timeline ? p.production.timeline.bars * 16 : stepsFor(p.patch)
+            clock = p.production.timeline?.changes?.length
+              ? conductor(p.production.timeline, bpm)
+              : undefined,
+            span = p.production.timeline
+              ? (clock?.span ?? p.production.timeline.bars * 16)
+              : stepsFor(p.patch)
           const step = wrap(position(run, start), span)
           const source = ctx.createBufferSource(),
             level = gain(ctx, 0)
@@ -599,7 +644,7 @@ export class Engine {
           source.connect(level).connect(this.mix!.input)
           level.gain.setValueAtTime(0, start)
           level.gain.linearRampToValueAtTime(1, start + 0.005)
-          source.start(start, (step / span) * audio.duration)
+          source.start(start, clock ? clock.at(step) : (step / span) * audio.duration)
           this.stopPrint(run, start)
           run.graph?.stop(start)
           run.graph = undefined
@@ -611,7 +656,7 @@ export class Engine {
             step,
             span,
             range: undefined,
-            clock: undefined,
+            clock,
             duration: audio.duration,
             print: { source, level, key },
           })
@@ -754,6 +799,7 @@ export class Engine {
   }
   stop() {
     this.preview?.cancel()
+    if (this.run?.live) this.run.live.stop(this.ctx!.currentTime)
     if (this.run) this.stopPrint(this.run, this.ctx!.currentTime)
     const run = this.run
     this.run = undefined
@@ -762,6 +808,13 @@ export class Engine {
     if (run) run.channels.forEach((row) => row.stop(this.ctx!.currentTime))
   }
 
+  getRenderStatus() {
+    return {
+      mode: this.run?.live ? 'stems' : this.run?.print ? 'print' : this.run ? 'graph' : 'idle',
+      renders: this.run?.live?.renders ?? 0,
+      changes: this.run?.live?.changes ?? 0,
+    }
+  }
   getBpm() {
     return this.run?.clock?.bpm(this.getStep()) ?? this.run?.project.bpm
   }
@@ -868,23 +921,31 @@ export async function exportWav(
   master = 0.8,
   onStats?: (stats: OutputStats) => void,
 ): Promise<Blob> {
+  return encodeWav(await renderMaster(project, master, onStats))
+}
+export async function renderMaster(
+  project: Project,
+  master = 0.8,
+  onStats?: (stats: OutputStats) => void,
+  rate = 48000,
+) {
   const printed = !!project.production?.timeline || !!project.production?.master.some((f) => !f.bypass)
-  const output = printed ? await renderSong(project) : await renderPattern(project, master)
+  const output = printed ? await renderSong(project, { rate }) : await renderPattern(project, master, rate)
   if (printed)
     for (let c = 0; c < 2; c++) {
       const x = output.getChannelData(c)
-      for (let i = 0; i < x.length; i++) x[i] *= clamp(master) * Math.min(1, (x.length - 1 - i) / 384)
+      for (let i = 0; i < x.length; i++)
+        x[i] *= clamp(master) * Math.min(1, (x.length - 1 - i) / (rate * 0.008))
     }
   const stats = await protectRender(output)
   onStats?.(stats)
-  return encodeWav(output)
+  return output
 }
-export async function renderPattern(project: Project, master: number) {
-  const rate = 48000
+export async function renderPattern(project: Project, master: number, rate = 48000) {
   const clock = songClock(project.patch)
   const frames = Math.round(rate * (clock?.duration ?? stepsFor(project.patch) * stepTime(project.bpm)))
-  if (frames > rate * 300)
-    throw Error('WAV export limit is five minutes. Shorten the patch or increase the tempo.')
+  if (frames > rate * 1200)
+    throw Error('WAV export limit is twenty minutes. Shorten the patch or increase the tempo.')
   const lead = latencyPlan(project.patch, rate).total
   const ctx = new OfflineAudioContext(2, frames + lead, rate)
   const mix = masterBus(ctx, master)
@@ -903,7 +964,7 @@ export async function renderPattern(project: Project, master: number) {
   mix.master.gain.linearRampToValueAtTime(0, ctx.length / rate)
   const result = await ctx.startRendering().finally(() => graph?.stop(0))
   if (!lead) return result
-  const output = stereo(frames)
+  const output = stereo(frames, rate)
   for (let ch = 0; ch < 2; ch++) output.getChannelData(ch).set(result.getChannelData(ch).subarray(lead))
   return output
 }

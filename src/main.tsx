@@ -1,3 +1,7 @@
+import OfflineDSP from './offline-worker.ts?worker&inline'
+import { registerOfflineDSP } from './async-dsp.ts'
+import { musicReview } from './music-critic.ts'
+import { conductor } from './conductor.ts'
 import { ProductionStudio } from './ProductionStudio'
 import { OutputStatus } from './OutputStatus'
 import { mixLab, labReport, diagnoseProject } from './mix-lab'
@@ -260,7 +264,9 @@ function App() {
   useEffect(() => {
     if (recordingInput && !project.patch?.nodes.some((n) => n.kind === 'input' && !n.bypass)) stopInput()
   }, [recordingInput, project.patch])
-  const span = project.production?.timeline ? project.production.timeline.bars * 16 : stepsFor(project.patch)
+  const span = project.production?.timeline
+    ? conductor(project.production.timeline, project.bpm).span
+    : stepsFor(project.patch)
   const songTime = useMemo(
     () => (project.production?.timeline ? undefined : songClock(project.patch)),
     [project.patch, project.production],
@@ -1677,6 +1683,7 @@ function App() {
   )
 }
 
+registerOfflineDSP(() => new OfflineDSP())
 if (portable && location.hash === '#render') {
   Object.assign(window, {
     async studioAnalysis(
@@ -1685,6 +1692,7 @@ if (portable && location.hash === '#render') {
       options: { target?: number; ceiling?: number; profile?: boolean },
     ) {
       const p = validateProject(raw)
+      if (mode === 'music') return musicReview(p, options)
       if (mode === 'diagnose') return diagnoseProject(p, options.profile)
       return labReport(await mixLab(p, options))
     },

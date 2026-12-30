@@ -35,6 +35,8 @@ try {
       stdin: {
         resolveDir: process.cwd(),
         contents: `
+ import {processTake} from './src/extensions.ts'
+ import {flac24} from './src/flac.ts'
  import * as fx from './src/production-fx.ts'
  import * as studio from './src/production.ts'
  import * as players from './src/players.ts'
@@ -42,8 +44,9 @@ try {
  import * as samples from './src/samples.ts'
  import * as song from './src/song-render.ts'
  import * as lab from './src/mix-lab.ts'
+ import {inspectSources} from './src/mix-feedback.ts'
  import {demoProject} from './src/demo.ts'
- window.rig={...fx,...studio,...players,...audio,...samples,...song,...lab,demoProject}
+ window.rig={processTake,flac24,inspectSources,...fx,...studio,...players,...audio,...samples,...song,...lab,demoProject}
 `,
       },
     })
@@ -85,7 +88,51 @@ try {
       const input = stereo(frames)
       for (let i = 0; i < frames / 2; i++)
         for (let j = 0; j < 2; j++)
-          input.getChannelData(j)[i] = Math.sin((2 * Math.PI * 220 * i) / rate) * 0.7
+          input.getChannelData(j)[i] =
+            Math.sin((2 * Math.PI * 226 * i) / rate) * (j ? 0.54 : 0.7) + (i === 5100 ? 0.6 : 0)
+      // (module (func (export "process") (param f32) (result f32) local.get 0 f32.neg))
+      const wasm = Uint8Array.from([
+        0, 97, 115, 109, 1, 0, 0, 0, 1, 6, 1, 96, 1, 125, 1, 125, 3, 2, 1, 0, 7, 11, 1, 7, 112, 114, 111, 99,
+        101, 115, 115, 0, 0, 10, 7, 1, 5, 0, 32, 0, 140, 11,
+      ])
+      const wet = await window.rig.processTake(input, wasm.buffer)
+      check(
+        wet.getChannelData(0).every((n, i) => n === -input.getChannelData(0)[i]),
+        'WASM output',
+      )
+      let trapped = false
+      try {
+        await window.rig.processTake(input, new ArrayBuffer(2))
+      } catch {
+        trapped = true
+      }
+      check(trapped, 'invalid module should be rejected')
+      const lossless = new OfflineAudioContext(2, 1, 96000)
+      const dry96 = stereo(13001, 96000)
+      dry96.copyToChannel(input.getChannelData(0).subarray(0, 13001), 1)
+      const roundtrip = await lossless.decodeAudioData(await window.rig.flac24(dry96).file.arrayBuffer())
+      check(
+        roundtrip.length === dry96.length &&
+          roundtrip.sampleRate === 96000 &&
+          roundtrip.getChannelData(1).every((v, i) => Math.abs(v - dry96.getChannelData(1)[i]) < 0.00000015),
+        'FLAC lossless',
+      )
+      const timed = demoProject(),
+        aLane = makeLane('guitar')
+      aLane.clips = [{ ...makeClip(16, 12), notes: [{ pitch: 54, velocity: 0.7, length: 2, step: 0 }] }]
+      timed.bpm = 120
+      timed.production = {
+        master: [],
+        timeline: { lanes: [aLane], bars: 2, changes: [{ bar: 1, bpm: 60, beats: 3, unit: 4 }] },
+      }
+      const bounced = await renderSong(timed, { rate: 96000 })
+      check(
+        bounced.sampleRate === 96000 &&
+          bounced.duration === 5 &&
+          bounced.getChannelData(0).findIndex((v) => Math.abs(v) > 1e-4) >= 192000 &&
+          inspectSignal('tempo', bounced).peak > 0.01,
+        '96 kHz meter change',
+      )
       const profile = referenceProfile(input)
       check(profile.bands.every(Number.isFinite) && Number.isFinite(profile.lufs), 'reference')
       const effects = {}
@@ -95,6 +142,7 @@ try {
         const f = {
           kind,
           frequency: 220,
+          threshold: kind === 'denoise' ? -32 : undefined,
           amount: 0.9,
           gain: kind === 'compressor' ? -14 : 6,
           delay: 4,
@@ -114,6 +162,40 @@ try {
             'lost held signal',
           )
       }
+      const solo = async (source, options = {}, pitch = 60, velocity = 0.64) =>
+        renderPlayer(
+          { ...makeLane(source), room: 0, ...options },
+          [{ step: 0, length: 0.83, pitch, velocity }],
+          0.15,
+          frames,
+          rate,
+        )
+      for (const [source, field, key] of [
+        ['feltkeys', 'pedal', 60],
+        ['archtop', 'position', 60],
+        ['pickedbass', 'noise', 38],
+        ['rustykit', 'overhead', 38],
+      ]) {
+        const a = await solo(source, { [field]: 0 }, key),
+          b = await solo(source, { [field]: 1 }, key),
+          c = await solo(source, { [field]: 0 }, key, 0.21)
+        check(delta(a, b) > 1e-5 && delta(a, c) > 1e-5, 'No change in ' + source + ' ' + field)
+      }
+      const impulse = stereo(frames)
+      impulse.getChannelData(0)[2000] = 0.5
+      processEffect(impulse, { kind: 'linearEq', amount: 1, frequency: 1100, gain: 9 })
+      const response = impulse.getChannelData(0)
+      for (let i = 1; i < 512; i++)
+        check(Math.abs(response[2000 + i] - response[2000 - i]) < 1e-6, 'asymmetric eq')
+      check(response[2000] > 0.5, 'delayed EQ')
+      const click = stereo(frames)
+      click.getChannelData(0)[500] = 1
+      processEffect(click, { kind: 'deClick', amount: 1 })
+      check(click.getChannelData(0)[500] === 0, 'Click not removed')
+      const guarded = stereo(frames)
+      guarded.copyToChannel(input.getChannelData(0), 0)
+      processEffect(guarded, { kind: 'truePeak', amount: 1, ceiling: -9, target: -10 })
+      check(inspectSignal('guard', guarded).peak <= 10 ** (-9 / 20) + 1e-5, 'true peak ceiling')
       const notes = [
         { pitch: 60, step: 0, length: 1.2, velocity: 0.62 },
         { pitch: 62, step: 1.5, length: 0.9, velocity: 0.77 },
@@ -242,7 +324,58 @@ try {
             .some((v) => Math.abs(v) > 0.0001),
         'long arrangement',
       )
-      return { effects, sounds, recording, seconds: long.duration }
+      const longP = structuredClone(p)
+      longP.production.timeline.bars = 152
+      longP.production.timeline.lanes[0].clips[0].at = 2416
+      const extended = await renderSong(longP)
+      check(
+        extended.duration === 304 &&
+          extended
+            .getChannelData(0)
+            .subarray(302 * rate)
+            .some((x) => Math.abs(x) > 0.001),
+        'timeline >5min',
+      )
+      const tracks = Array.from({ length: 11 }, (_, i) => ({
+        ...makeLane('guitar'),
+        volume: 0.06,
+        clips: [{ ...makeClip(0, 8), notes }],
+      }))
+      p.production.timeline = { bars: 1, lanes: tracks }
+      const scanAll = await window.rig.inspectSources(p)
+      check(
+        scanAll.sources.length === 11 && !scanAll.truncated && scanAll.sources.includes(tracks[10].id),
+        'scan all',
+      )
+      tracks[0].locked = true
+      const lab = await window.rig.mixLab(p)
+      check(
+        lab.variants.length === 3 &&
+          lab.variants.every(
+            (v) => JSON.stringify(v.edits.at(-1).value.timeline.lanes[0]) === JSON.stringify(tracks[0]),
+          ),
+        'locked stem modified',
+      )
+      await engine.play(p)
+      const first = engine.getRenderStatus()
+      for (let i = 1; i <= 12; i++) {
+        tracks[2].pan = i / 20
+        tracks[2].volume = i / 30
+        engine.update(structuredClone(p))
+        await new Promise((r) => setTimeout(r, 10))
+      }
+      const second = engine.getRenderStatus()
+      check(
+        first.renders === 11 && second.renders === 11 && second.changes >= 13,
+        'reprinted faders ' + JSON.stringify(second),
+      )
+      tracks[2].clips[0].gain = 0.9
+      engine.update(structuredClone(p))
+      for (let i = 0; i < 100 && engine.getRenderStatus().renders === 11; i++)
+        await new Promise((r) => setTimeout(r, 40))
+      check(engine.getRenderStatus().renders === 12, 'single dirty stem')
+      engine.stop()
+      return { effects, sounds, recording, seconds: extended.duration, scan: scanAll.sources.length, second }
     })
     console.log(report)
     assert.deepEqual(fail, [])
@@ -392,12 +525,23 @@ try {
     assert.ok((await studio.locator('.wl-versions').innerText()).includes('Merge A'))
     await studio.setViewportSize({ width: 390, height: 844 })
     assert.ok(await studio.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    const review = await A('music', { revision, goal: 'clear', budget: 3 })
+    assert.equal(review.roles.length, 8)
+    assert.equal(review.score.sections.length, 1)
+    assert.ok(review.audio.spectralPeaks > 0 && review.trials.length > 0)
+    assert.ok(review.trials.every((t) => !t.accepted || t.safe))
+    assert.equal((await session()).revision, revision)
     const variants = await B('mix', { revision })
     assert.equal(variants.variants.length, 3)
     assert.ok(variants.variants.every((v) => v.verified))
     const scan = await A('diagnose', { revision, profile: true })
     assert.ok(scan.rows.some((r) => r.id === lane.id))
     const long = structuredClone(edit)
+    long.value.timeline.bars = 70
+    revision = (await A('apply', { revision, label: 'Long analysis', edits: [long] })).revision
+    const measured = await A('listen', { revision, passes: 0 })
+    assert.ok(measured.before.seconds > 90)
+    console.log('Long MCP analysis', measured.before?.seconds, review.trials)
     long.value.timeline.bars = 20
     revision = (await A('apply', { revision, label: 'Extend', edits: [long] })).revision
     await A('playback', { command: 'original', step: 256 })
@@ -433,6 +577,20 @@ try {
     await studio.waitForFunction(() => document.querySelectorAll('.wl-event').length === 2)
     await button('Freeze track').click()
     await button('Unfreeze').waitFor({ timeout: 30000 })
+    const privateRevision = (await session()).revision
+    await assert.rejects(A('listen', { revision: privateRevision, passes: 0 }), /Enable local/)
+    await button('Mix lab').click()
+    await studio.locator('.wl-production input[type="checkbox"]').first().check()
+    await studio.locator('.wl-production').getByText('Connected', { exact: true }).waitFor()
+    const music = await A('music', { revision: privateRevision, budget: 0 })
+    assert.ok(music.score.partial && music.audio.barDb.length > 0)
+    const local = await A('listen', { revision: privateRevision, passes: 0 })
+    assert.ok(local.before.truePeakDbtp != null && local.before.seconds > 0)
+    assert.deepEqual(local.files, [])
+    await studio.locator('.wl-production input[type="checkbox"]').first().uncheck()
+    await studio.waitForTimeout(150)
+    await assert.rejects(A('listen', { revision: privateRevision, passes: 0 }), /Enable local/)
+    await button('Timeline').click()
     const file = studio.waitForEvent('download', { timeout: 30000 })
     await button('HTML').click()
     const snapshot = join(dir, 'snapshot.html')

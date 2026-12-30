@@ -1,7 +1,7 @@
 // Scripted state regressions only. No model is called, no audio is rated, and a pass
 // says nothing about an agent's ability to interpret an instruction.
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmdirSync, unlinkSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmdirSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
@@ -29,6 +29,7 @@ function setup(t: TestContext, settings: Edit[]) {
   const store = openStore(dir)
   t.after(() => {
     unlinkSync(join(dir, 'session.json'))
+    if (existsSync(join(dir, 'session.previous.json'))) unlinkSync(join(dir, 'session.previous.json'))
     rmdirSync(dir)
   })
   const demo = demoProject()

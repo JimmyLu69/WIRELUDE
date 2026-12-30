@@ -1,3 +1,4 @@
+import { conductor } from './conductor.ts'
 import { expressions, patchSchema, paramMap, nodeId, harmonySchema } from './patch.ts'
 import { harmonyLabel } from './harmony.ts'
 import { selectSong } from './songClock.ts'
@@ -166,8 +167,8 @@ function read<T>(schema: z.ZodType<T>, input: unknown, label: string): T {
 
 function checkDuration(p: Project) {
   const song = p.production?.timeline
-  if (song && song.bars * 240 > p.bpm * 300)
-    throw Error('The timeline cannot exceed five minutes at this tempo')
+  if (song && conductor(song, p.bpm).duration > 1200)
+    throw Error('The timeline cannot exceed twenty minutes at this tempo')
   return p
 }
 export function validateProject(input: unknown): Project {

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
@@ -106,23 +106,59 @@ function transition(state: State, request: Action, studio: boolean): State {
 export function openStore(directory: string) {
   mkdirSync(directory, { recursive: true })
   const path = join(directory, 'session.json')
-  function persist(state: State) {
-    const temp = path + '.tmp'
+  const previous = join(directory, 'session.previous.json')
+  const temp = path + '.tmp'
+  function persist(state: State, checkpoint = true) {
     writeFileSync(temp, JSON.stringify(state), { flush: true, mode: 0o600 })
+    if (checkpoint && existsSync(path)) {
+      copyFileSync(path, previous + '.tmp')
+      renameSync(previous + '.tmp', previous)
+    }
     renameSync(temp, path)
     return state
   }
-  // If an existing save fails validation, leave it intact and stop instead of replacing the user's work.
-  let state: State = existsSync(path)
-    ? saved.parse(JSON.parse(readFileSync(path, 'utf8')))
-    : persist({
-        revision: 1,
-        project: validateProject(demoProject()),
-        draft: null,
-        activity: [],
-        undo: [],
-        redo: [],
-      })
+  const load = (file: string) => saved.parse(JSON.parse(readFileSync(file, 'utf8')))
+  function resume() {
+    const exists = existsSync(path)
+    if (exists)
+      try {
+        return load(path)
+      } catch (error) {
+        // Never replace an unreadable working file until an independently validated recovery exists.
+        if (!existsSync(previous) && !existsSync(temp)) throw error
+      }
+    if (exists || existsSync(previous) || existsSync(temp)) {
+      const candidates = [temp, previous]
+        .flatMap((file) => {
+          if (!existsSync(file)) return []
+          try {
+            return [load(file)]
+          } catch {
+            return []
+          }
+        })
+        .sort((a, b) => b.revision - a.revision)
+      if (!candidates.length) throw Error('No valid session checkpoint found. Original files preserved.')
+      if (exists) copyFileSync(path, join(directory, 'session.unreadable-' + Date.now() + '.json'))
+      const state = candidates[0]
+      state.revision += 2
+      if (state.draft) state.draft.base = state.revision - 1
+      state.activity = [
+        { label: 'Recovered local checkpoint', author: 'Studio', time: Date.now() },
+        ...state.activity,
+      ].slice(0, 30)
+      return persist(state, false)
+    }
+    return persist({
+      revision: 1,
+      project: validateProject(demoProject()),
+      draft: null,
+      activity: [],
+      undo: [],
+      redo: [],
+    })
+  }
+  let state: State = resume()
 
   const read = (): Session => {
     const { undo, redo, ...session } = state

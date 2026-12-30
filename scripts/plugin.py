@@ -9,6 +9,8 @@ from pathlib import Path
 import secrets
 import sys
 import threading
+import subprocess
+import time
 
 if __package__:
     from .native import LOOPBACK, _port, load_vst3, set_vst_params
@@ -172,6 +174,18 @@ def host(effect, label: str, studio_port: int, *, instrument=False, controls=())
         server.serve_forever()
 
 
+def supervise(args, run=subprocess.run, pause=time.sleep):
+    """Each load is a new host process. A new pairing code is required after a crash."""
+    for attempt in range(3):
+        result = run([sys.executable, str(Path(__file__).resolve()), *args])
+        if result.returncode in (0, 1, 2, 130, -2):
+            return result.returncode
+        if attempt < 2:
+            print("Plugin process exited unexpectedly. Re-pair with the fresh host.", file=sys.stderr)
+            pause(2 ** attempt)
+    return result.returncode
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -184,7 +198,10 @@ def main():
     parser.add_argument("--control", action="append", default=[], metavar="PARAM",
                         help="Expose one normalized VST3 control to the paired studio. Repeat for more.")
     parser.add_argument("--studio-port", type=_port, default=os.getenv("WIRELUDE_PORT", "4317"))
+    parser.add_argument("--supervise", action="store_true", help="Restart a crashed host up to twice")
     args = parser.parse_args()
+    if args.supervise:
+        sys.exit(supervise([arg for arg in sys.argv[1:] if arg != "--supervise"]))
     instrument = args.instrument is not None or args.test_instrument
     path = args.instrument or args.plugin
     if args.control and not path:

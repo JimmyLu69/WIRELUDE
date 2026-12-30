@@ -51,6 +51,34 @@
       "path": "Brass/Trumpet/sus",
       "notes": 20,
       "sha256": "5383a1d398870b89f9efe3a3bca6c73cb79ba4fe26566b5ac3711ddab401ed4d"
+    },
+    "archtop.ogg": {
+      "path": "karoryfer.shinyguitar",
+      "source": "https://github.com/sfzinstruments/karoryfer.shinyguitar/tree/57243cca85277dbcc120ce17c6178032f93c80f3",
+      "license": "CC0-1.0",
+      "notes": 187,
+      "sha256": "35906dee12e6d978cf64fa4c32017080918335fbe069e6dc02dd7564ffc4aefa"
+    },
+    "pickedbass.ogg": {
+      "path": "karoryfer.fashionbass",
+      "source": "https://github.com/sfzinstruments/karoryfer.fashionbass/tree/0703973b300a6bacb837602be9b588ab64732a72",
+      "license": "CC0-1.0",
+      "notes": 112,
+      "sha256": "b26dd82c06eda9e3c630e196521e008f510d3b9f455ea1085e83fa522e4d66fb"
+    },
+    "rustykit.ogg": {
+      "path": "karoryfer.big-rusty-drums",
+      "source": "https://github.com/sfzinstruments/karoryfer.big-rusty-drums/tree/f07ce00df34a46b6b08375be56fe116cf15782bc",
+      "license": "CC0-1.0",
+      "notes": 84,
+      "sha256": "7f70544f82d8672b44c7a97f3aabf209fa65dfaf7daa231535753aaa909ac908"
+    },
+    "feltkeys.ogg": {
+      "path": "Osiris_Piano",
+      "source": "https://github.com/sfzinstruments/Osiris_Piano/tree/18c6afccb60cff458edbf7c394571783e074e1e9",
+      "license": "CC0-1.0",
+      "notes": 76,
+      "sha256": "2193c6c1cbc7e57a4f8b33ed7ba58f087c12c16bbbad18b316548cc509f2407d"
     }
   }
 }

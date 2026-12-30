@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 const port = Number(process.env.WIRELUDE_PORT || 4317)
@@ -16,7 +17,19 @@ async function online() {
   }
 }
 function open() {
-  const p = spawn(join(process.env.SystemRoot, 'explorer.exe'), [url], { stdio: 'ignore', detached: true })
+  const browser =
+    process.env.WIRELUDE_APP === '1' &&
+    [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA]
+      .filter(Boolean)
+      .flatMap((dir) => [
+        join(dir, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        join(dir, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      ])
+      .find(existsSync)
+  const p = spawn(browser || join(process.env.SystemRoot, 'explorer.exe'), [browser ? '--app=' + url : url], {
+    stdio: 'ignore',
+    detached: true,
+  })
   p.unref()
 }
 if (await online()) open()

@@ -21,7 +21,7 @@ type Meta = Tap & {
   compensatedFrames: number
   clipped: number
 }
-function wave(
+export function wave(
   buffer: AudioBuffer,
   pair: number,
   skip: number,

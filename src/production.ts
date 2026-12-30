@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { conductor } from './conductor.ts'
 import { instrumentSchema } from './voices-regions.ts'
 import { IDS, type Project } from './types.ts'
 const number = (a: number, b: number) => z.number().finite().min(a).max(b)
@@ -22,6 +23,29 @@ export const processorNames = [
   'phase',
   'compressor',
   'master',
+  'linearEq',
+  'graphicEq',
+  'dynamicEq',
+  'fet',
+  'opto',
+  'vca',
+  'variMu',
+  'plate',
+  'spring',
+  'hall',
+  'chamber',
+  'shimmer',
+  'tape',
+  'multidrive',
+  'deEss',
+  'denoise',
+  'deClick',
+  'dePlosive',
+  'pitchCorrect',
+  'midSide',
+  'monoBass',
+  'truePeak',
+  'trim',
 ] as const
 export const voices = [
   'piano',
@@ -36,6 +60,19 @@ export const voices = [
   'cello',
   'harp',
   'trumpet',
+  'archtop',
+  'pickedbass',
+  'rustykit',
+  'feltkeys',
+  'doubleBass',
+  'clarinet',
+  'guzheng',
+  'erhu',
+  'pipa',
+  'guqin',
+  'dizi',
+  'shakuhachi',
+  'choir',
 ] as const
 export const styles = [
   'natural',
@@ -57,6 +94,16 @@ export const processorSchema = z
   .object({
     kind: z.enum(processorNames),
     amount: unit,
+    q: number(0.15, 18).optional(),
+    bands: z.array(number(-18, 18)).length(8).optional(),
+    attack: number(0.1, 250).optional(),
+    release: number(1, 2000).optional(),
+    threshold: number(-70, 0).optional(),
+    ratio: number(1, 30).optional(),
+    decay: number(0.1, 12).optional(),
+    ir: id.optional(),
+    target: number(-36, -6).optional(),
+    ceiling: number(-18, 0).optional(),
     frequency: number(20, 18000).optional(),
     gain: number(-18, 18).optional(),
     key: id.optional(),
@@ -77,6 +124,10 @@ const note = z
     step: number(0, 16384),
     length: number(0.01, 16384),
     velocity: number(0.001, 1),
+    expression: z
+      .array(z.object({ at: number(0, 16384), bend: number(-48, 48), pressure: unit, tone: unit }).strict())
+      .max(128)
+      .optional(),
     style: z.enum(styles).optional(),
   })
   .strict()
@@ -90,6 +141,9 @@ const clipSchema = z
     gain: number(0, 2),
     fadeIn: number(0, 16384),
     fadeOut: number(0, 16384),
+    // Distances from the original clip boundaries, in project steps.
+    trimHead: number(0, 16384).optional(),
+    trimTail: number(0, 16384).optional(),
     take: number(0, 127).int(),
     reverse: z.boolean().optional(),
     samples: z.array(id).max(128),
@@ -150,6 +204,7 @@ const laneSchema = z
     source: z.enum(laneSources),
     from: z.enum(IDS).optional(),
     parent: id.optional(),
+    vca: id.optional(),
     volume: number(0, 2),
     pan: number(-1, 1),
     mute: z.boolean(),
@@ -166,13 +221,19 @@ const laneSchema = z
     bleed: unit.optional(),
     openness: unit.optional(),
     overhead: unit.optional(),
-    automation: z.array(z.object({ step: number(0, 16384), value: number(0, 2) }).strict()).max(4096),
+    automation: z
+      .array(
+        z.object({ step: number(0, 16384), bend: number(-1, 1).optional(), value: number(0, 2) }).strict(),
+      )
+      .max(4096),
     panAutomation: z
-      .array(z.object({ step: number(0, 16384), value: number(-1, 1) }).strict())
+      .array(
+        z.object({ step: number(0, 16384), bend: number(-1, 1).optional(), value: number(-1, 1) }).strict(),
+      )
       .max(4096)
       .optional(),
     sendAutomation: z
-      .array(z.object({ step: number(0, 16384), value: unit }).strict())
+      .array(z.object({ step: number(0, 16384), bend: number(-1, 1).optional(), value: unit }).strict())
       .max(4096)
       .optional(),
     frozen: id.optional(),
@@ -189,7 +250,23 @@ export const productionSchema = z
   .object({
     master: chain,
     timeline: z
-      .object({ bars: number(1, 1024).int(), lanes: z.array(laneSchema) })
+      .object({
+        bars: number(1, 1024).int(),
+        lanes: z.array(laneSchema),
+        changes: z
+          .array(
+            z
+              .object({
+                bar: number(0, 1023).int(),
+                bpm: number(40, 240),
+                beats: number(1, 16).int(),
+                unit: z.union([z.literal(2), z.literal(4), z.literal(8), z.literal(16)]),
+              })
+              .strict(),
+          )
+          .max(1024)
+          .optional(),
+      })
       .strict()
       .optional(),
   })
@@ -199,8 +276,14 @@ export const productionSchema = z
       map = new Map(lanes.map((l) => [l.id, l]))
     const fail = (message: string) => ctx.addIssue({ code: 'custom', message })
     if (map.size !== lanes.length) fail('Duplicate track ID')
+    const limit = timeline ? conductor(timeline, 120).span : 0
+    if (limit > 16384) fail('The score exceeds 16384 steps')
+    if (timeline?.changes?.some((x, i, a) => x.bar >= timeline.bars || (i > 0 && x.bar <= a[i - 1].bar)))
+      fail('Sort tempo events by bar and keep one per bar')
     const clips = new Set<string>()
     for (const l of lanes) {
+      if (l.vca && (map.get(l.vca)?.source !== 'group' || l.source === 'group' || l.vca === l.parent))
+        fail('Choose a separate group as VCA')
       if (l.source === 'group' && l.frozen) fail('Freeze individual tracks before grouping')
       if (l.source === 'group' && l.clips.length) fail('Groups cannot contain clips')
       for (const route of [l.parent, l.send])
@@ -209,12 +292,12 @@ export const productionSchema = z
       for (const c of l.clips) {
         if (clips.has(c.id)) fail('Duplicate clip ID')
         clips.add(c.id)
-        if (c.at + c.length > timeline!.bars * 16 + 1e-6) fail('Clip exceeds the song')
+        if (c.at + c.length > limit + 1e-6) fail('Clip exceeds the song')
         if (c.take >= Math.max(1, c.samples.length)) fail('Missing take')
       }
       if (
         [l.automation, l.panAutomation, l.sendAutomation].some((points) =>
-          points?.some((v, i) => v.step > timeline!.bars * 16 || (i && points[i - 1].step >= v.step)),
+          points?.some((v, i) => v.step > limit || (i && points[i - 1].step >= v.step)),
         )
       )
         fail('Check automation range and order')
@@ -285,14 +368,19 @@ export function splitClip(clip: Clip, cut: number): [Clip, Clip] {
     right = clip.length - left
   if (left < 0.01 || right < 0.01) throw Error('Cut inside the clip')
   return [
-    { ...clip, length: left, offset: clip.offset + (clip.reverse ? right / clip.stretch : 0), fadeOut: 0 },
+    {
+      ...clip,
+      length: left,
+      offset: clip.offset + (clip.reverse ? right / clip.stretch : 0),
+      trimTail: (clip.trimTail ?? 0) + right,
+    },
     {
       ...clip,
       id: crypto.randomUUID(),
       at: cut,
       length: right,
       offset: clip.offset + (clip.reverse ? 0 : left / clip.stretch),
-      fadeIn: 0,
+      trimHead: (clip.trimHead ?? 0) + left,
     },
   ]
 }
@@ -304,16 +392,18 @@ export function compTake(c: Clip, from: number, to: number, take: number) {
   return [...(a ? [a] : []), { ...body, take }, ...(tail ? [tail] : [])]
 }
 export function productionSamples(p?: Project) {
-  return (
-    p?.production?.timeline?.lanes.flatMap((l) =>
+  return [
+    ...(p?.production?.master.flatMap((f) => (f.ir ? [f.ir] : [])) ?? []),
+    ...(p?.production?.timeline?.lanes.flatMap((l) =>
       [
         ...l.clips.flatMap((c) => c.samples),
         ...(l.bank?.zones ?? []).map((z) => z.sample),
         l.frozen,
         l.releaseSample,
+        ...l.chain.map((f) => f.ir),
       ].filter((v): v is string => !!v),
-    ) ?? []
-  )
+    ) ?? []),
+  ]
 }
 export function checkProductionEdit(p: Project, value: Production | undefined, studio: boolean) {
   const before = p.production?.timeline,

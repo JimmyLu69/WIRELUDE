@@ -256,6 +256,24 @@ server.registerTool(
   },
 )
 server.registerTool(
+  'wirelude_music',
+  {
+    description:
+      'Compare score and audio estimates, chord and energy map, phrasing, masking and production roles. Optional bounded trial renders return only safer, improved edits for wirelude_propose. No session writes.',
+    annotations: inspect,
+    inputSchema: {
+      revision,
+      goal: z.enum(['balanced', 'warm', 'clear', 'punch', 'natural']).optional(),
+      target: z.number().min(-30).max(-10).optional(),
+      ceiling: z.number().min(-9).max(-1.2).optional(),
+      budget: z.number().int().min(0).max(8).optional(),
+      budgetMs: z.number().min(1000).max(240000).optional(),
+      master: z.number().min(0).max(1).optional(),
+    },
+  },
+  async ({ revision, ...options }) => reply(await analyzeStudio(revision, 'music', options)),
+)
+server.registerTool(
   'wirelude_mix',
   {
     description:

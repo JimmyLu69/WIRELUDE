@@ -1,9 +1,10 @@
 import { chromium, type Page } from 'playwright'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { mkdir, writeFile, access } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { readSession, writeSession } from './client.ts'
+import { request, readSession, writeSession } from './client.ts'
+import { conductor } from '../src/conductor.ts'
 import { validateProject } from '../src/core.ts'
 import { stepsFor } from '../src/patch.ts'
 import { sampleIds } from '../src/samples.ts'
@@ -36,22 +37,19 @@ async function sessionFor(revision: number, preview: boolean, propose = false) {
   if (preview && !s.draft) throw Error('No draft to measure')
   if (propose && s.draft) throw Error('Review the existing draft before proposing a mix')
   const p = validateProject(preview ? s.draft?.project : s.project)
-  if (
-    productionSamples(p).length ||
-    p.patch?.nodes.some(
-      (n) => !n.bypass && (sampleIds(n).length || n.kind === 'plugin' || n.kind === 'input'),
-    )
-  )
-    throw Error('Render from the studio for browser samples. Record or bypass live sources first.')
+  const personal =
+    productionSamples(p).length > 0 || !!p.patch?.nodes.some((n) => !n.bypass && sampleIds(n).length)
+  if (p.patch?.nodes.some((n) => !n.bypass && ['plugin', 'input'].includes(n.kind)))
+    throw Error('Record or bypass live sources first.')
   const seconds = p.production?.timeline
-    ? (p.production.timeline.bars * 240) / p.bpm
+    ? conductor(p.production.timeline, p.bpm).duration
     : (songClock(p.patch)?.duration ?? (stepsFor(p.patch) * 15) / p.bpm)
-  if (seconds > 90)
-    throw Error('Agent WAV export is limited to 90 seconds. Use the studio for longer projects.')
-  return { p, seconds }
+  if (seconds > 1200)
+    throw Error('Agent WAV export is limited to twenty minutes. Use the studio for longer projects.')
+  return { p, seconds, personal }
 }
 async function withRenderer<T>(work: (tab: Page) => Promise<T>) {
-  const html = join(root, 'dist', 'Wirelude.html')
+  const html = join(root, 'dist', 'index.html')
   await access(html).catch(() => {
     throw Error('Run npm run build to prepare the renderer.')
   })
@@ -68,16 +66,36 @@ async function withRenderer<T>(work: (tab: Page) => Promise<T>) {
   try {
     const tab = await browser.newPage({ offline: true })
     tab.setDefaultTimeout(60000)
-    await tab.goto(pathToFileURL(html).href + '#render')
-    await tab.waitForFunction(() => Object.hasOwn(window, 'renderWirelude'), undefined, { timeout: 8000 })
+    // The portable HTML embeds every recording. Load only the requested banks
+    // from the same build, inside an offline origin with a closed asset list.
+    const origin = 'http://localhost'
+    await tab.route('**/*', async (route) => {
+      const url = new URL(route.request().url())
+      const path = url.pathname
+      if (
+        url.origin !== origin ||
+        !/^\/(index\.html|mark\.svg|assets\/[\w-]+\.(js|css|woff2?)|instruments\/[a-z]+\.ogg)$/.test(path)
+      )
+        return route.abort()
+      const file = join(root, 'dist', path.slice(1))
+      await route.fulfill({ path: file }).catch(() => route.abort())
+    })
+    await tab.addInitScript(() => Object.assign(window, { __WIRELUDE_PORTABLE__: true }))
+    await tab.goto(origin + '/index.html#render', { waitUntil: 'domcontentloaded' })
+    await tab.waitForFunction(() => Object.hasOwn(window, 'renderWirelude'), undefined, { timeout: 15000 })
     return await work(tab)
   } finally {
     await browser.close()
   }
 }
 
-export async function analyzeStudio(revision: number, mode: 'mix' | 'diagnose', options: object = {}) {
-  const { p } = await sessionFor(revision, false)
+export async function analyzeStudio(
+  revision: number,
+  mode: 'mix' | 'diagnose' | 'music',
+  options: object = {},
+) {
+  const { p, personal } = await sessionFor(revision, false)
+  if (personal) return { revision, ...(await request<object>('measure', { mode, revision, options })) }
   const result = await withRenderer((tab) =>
     tab.evaluate(
       async ({ p, mode, options }) => {
@@ -95,7 +113,8 @@ export async function analyzeStudio(revision: number, mode: 'mix' | 'diagnose', 
 }
 
 export async function bounce(revision: number, preview = false) {
-  const { p, seconds } = await sessionFor(revision, preview)
+  const { p, seconds, personal } = await sessionFor(revision, preview)
+  if (personal) throw Error('Export private audio in the studio')
   return withRenderer(async (tab) => {
     const base64 = await tab.evaluate(async (project) => {
       const render = (window as Window & { renderWirelude?: (p: unknown) => Promise<string> }).renderWirelude!
@@ -142,25 +161,36 @@ export async function listen(input: z.input<typeof listenSchema>, author: string
     throw Error('Use compare alone with an existing draft, optionally with exportPair')
   if (propose && (preview || options.passes === 0))
     throw Error('A proposal requires the committed mix and at least one check')
-  const { p } = await sessionFor(revision, preview, propose)
-  const compareWith = compare ? (await sessionFor(revision, true)).p : undefined
-  const result = await withRenderer((tab) =>
-    tab.evaluate(
-      async ({ p, options }) => {
-        const fn = (
-          window as Window & {
-            listenWirelude?: (
-              p: Project,
-              o: unknown,
-            ) => Promise<{ report: MixReport; a?: string; b?: string }>
-          }
-        ).listenWirelude
-        if (!fn) throw Error('Rebuild the WIRELUDE renderer with npm run build')
-        return fn(p, options)
-      },
-      { p, options: { ...options, compareWith } },
-    ),
-  )
+  const { p, personal } = await sessionFor(revision, preview, propose)
+  const other = compare ? await sessionFor(revision, true) : undefined
+  const compareWith = other?.p
+  if ((personal || other?.personal) && options.exportPair) throw Error('Export private audio in the studio')
+  const result =
+    personal || other?.personal
+      ? await request<{ report: MixReport; a?: string; b?: string }>('measure', {
+          mode: 'listen',
+          revision,
+          preview,
+          compare,
+          options,
+        })
+      : await withRenderer((tab) =>
+          tab.evaluate(
+            async ({ p, options }) => {
+              const fn = (
+                window as Window & {
+                  listenWirelude?: (
+                    p: Project,
+                    o: unknown,
+                  ) => Promise<{ report: MixReport; a?: string; b?: string }>
+                }
+              ).listenWirelude
+              if (!fn) throw Error('Rebuild the WIRELUDE renderer with npm run build')
+              return fn(p, options)
+            },
+            { p, options: { ...options, compareWith } },
+          ),
+        )
   const { report } = result
   if ((await readSession()).revision !== revision)
     throw Error('Session changed during mix check. Read again.')

@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { getLanguage, translate } from './i18n.ts'
 import { processorNames, type Processor, type Lane } from './production.ts'
+import { rooms, dynamics } from './studio-dsp.ts'
+import { readRack } from './extensions.ts'
+import { download } from './util.ts'
+import { storeSample } from './samples.ts'
 import { Minus, ArrowUp, Plus } from 'lucide-react'
 export const word = (s: string, cn?: string) => (cn && getLanguage() === 'zh-Hans' ? cn : translate(s))
 export const title = (s: string) => word(s[0].toUpperCase() + s.slice(1))
@@ -65,6 +69,29 @@ export function RackTools({
     '相位对齐',
     '压缩',
     '母带',
+    '线性相位均衡',
+    '图示均衡',
+    '动态均衡',
+    'FET 压缩',
+    '光电压缩',
+    'VCA 压缩',
+    '变偏压压缩',
+    '板式混响',
+    '弹簧混响',
+    '大厅混响',
+    '回声室',
+    '泛音混响',
+    '磁带漂移',
+    '多段失真 · 4×',
+    '去齿音',
+    '频谱降噪',
+    '去爆点',
+    '去喷麦',
+    '单声部音准',
+    '中侧均衡',
+    '低频单声道',
+    '真峰值与响度',
+    '电平微调',
   ]
   const caption = (n: Processor['kind']) => word(title(n), names[processorNames.indexOf(n)])
   return (
@@ -77,11 +104,68 @@ export function RackTools({
             </option>
           ))}
         </select>
-        <button onClick={() => save([...chain, { kind, amount: kind === 'phase' ? 1 : 0.45 }])}>
+        <button
+          onClick={() =>
+            save([...chain, { kind, amount: kind === 'phase' || kind === 'truePeak' ? 1 : 0.45 }])
+          }
+        >
           <Plus size={13} />
           {word('Add')}
         </button>
       </div>
+      <details>
+        <summary>{word('Exchange rack', '交换效果链')}</summary>
+        <div className="wl-row">
+          <label className="wl-file">
+            {word('Import', '导入')}
+            <input
+              type="file"
+              accept=".json"
+              hidden
+              onChange={async (e) => {
+                const file = e.target.files?.[0]
+                e.target.value = ''
+                if (file)
+                  try {
+                    if (file.size > 128 * 1024) throw Error('Rack file too large')
+                    const r = readRack(JSON.parse(await file.text()))
+                    if (r.effects.length + chain.length > 24) throw Error('Maximum 24 effects')
+                    if (
+                      window.confirm(
+                        [r.name, r.author, r.license, r.effects.map((x) => x.kind).join(' → ')].join('\n'),
+                      )
+                    )
+                      save([...chain, ...r.effects])
+                  } catch (err) {
+                    window.alert(String(err))
+                  }
+              }}
+            />
+          </label>
+          <button
+            disabled={!chain.length}
+            onClick={() => {
+              const name = window.prompt(word('Name', '名称'))
+              if (!name) return
+              const author = window.prompt(word('Author', '作者'))
+              if (!author) return
+              const license = window.prompt(word('License', '使用许可'))
+              if (!license) return
+              try {
+                const data = readRack({ format: 'wirelude-rack/1', name, author, license, effects: chain })
+                download(
+                  new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
+                  name + '.rack.json',
+                )
+              } catch (error) {
+                window.alert(String(error))
+              }
+            }}
+          >
+            {word('Export')}
+          </button>
+        </div>
+      </details>
       {chain.map((fx, i) => {
         const change = (fields: Partial<Processor>) =>
           save(chain.map((x, k) => (i === k ? { ...x, ...fields } : x)))
@@ -113,26 +197,79 @@ export function RackTools({
             </div>
             <div className="wl-fields">
               <Numeric name={word('Mix')} value={fx.amount} save={(amount) => change({ amount })} />
-              {['equalizer', 'transient', 'saturation', 'amp', 'compressor', 'master'].includes(fx.kind) && (
+              {[
+                'equalizer',
+                'transient',
+                'saturation',
+                'amp',
+                'compressor',
+                'master',
+                'dynamicEq',
+                'linearEq',
+                'multidrive',
+                'tape',
+                'midSide',
+                'trim',
+                ...dynamics,
+              ].includes(fx.kind) && (
                 <Numeric
                   name={fx.kind === 'compressor' ? word('Threshold') : 'dB'}
                   min={-18}
                   max={18}
                   value={
                     fx.gain ??
-                    ({ equalizer: -3, compressor: -15, master: 1 } as Record<string, number>)[fx.kind] ??
+                    (
+                      {
+                        equalizer: -3,
+                        compressor: -15,
+                        master: 1,
+                        linearEq: -3,
+                        dynamicEq: -3,
+                        midSide: -3,
+                        tape: 4,
+                        trim: 0,
+                        opto: 0,
+                        fet: 0,
+                        vca: 0,
+                        variMu: 0,
+                      } as Record<string, number>
+                    )[fx.kind] ??
                     6
                   }
                   save={(gain) => change({ gain })}
                 />
               )}
-              {['equalizer', 'amp', 'sidechain'].includes(fx.kind) && (
+              {[
+                'equalizer',
+                'amp',
+                'sidechain',
+                'dynamicEq',
+                'linearEq',
+                'monoBass',
+                'deEss',
+                'dePlosive',
+                ...rooms,
+              ].includes(fx.kind) && (
                 <Numeric
                   name="Hz"
                   min={20}
                   max={18000}
                   step={1}
-                  value={fx.frequency ?? (fx.kind === 'equalizer' ? 1000 : 130)}
+                  value={
+                    fx.frequency ??
+                    (
+                      {
+                        equalizer: 1000,
+                        dynamicEq: 1000,
+                        linearEq: 1000,
+                        deEss: 5100,
+                        dePlosive: 125,
+                        spring: 3400,
+                        plate: 9200,
+                      } as Record<string, number>
+                    )[fx.kind] ??
+                    (rooms.includes(fx.kind) ? 5500 : 130)
+                  }
                   save={(frequency) => change({ frequency })}
                 />
               )}
@@ -155,6 +292,108 @@ export function RackTools({
                   ))}
                 </select>
               )}
+              {['linearEq', 'equalizer', 'dynamicEq'].includes(fx.kind) && (
+                <Numeric name="Q" min={0.15} max={18} value={fx.q ?? 1} save={(q) => change({ q })} />
+              )}
+              {fx.kind === 'graphicEq' &&
+                [63, 125, 250, 500, 1000, 2000, 4000, 8000].map((hz, k) => {
+                  const bands = fx.bands ?? [0, 0, -3, 0, 0, 0, 0, 0]
+                  return (
+                    <Numeric
+                      key={k}
+                      name={hz + ' Hz'}
+                      min={-18}
+                      max={18}
+                      value={bands[k]}
+                      save={(v) => change({ bands: bands.with(k, v) })}
+                    />
+                  )
+                })}
+              {rooms.includes(fx.kind) && (
+                <Numeric
+                  name="T60 (s)"
+                  min={0.1}
+                  max={12}
+                  value={fx.decay ?? (fx.kind === 'plate' ? 1.8 : fx.kind === 'spring' ? 1.2 : 2.7)}
+                  save={(decay) => change({ decay })}
+                />
+              )}
+              {(rooms.includes(fx.kind) || fx.kind === 'amp') && (
+                <label>
+                  {word('Impulse response', '脉冲响应')}
+                  {fx.ir ? (
+                    <button onClick={() => change({ ir: undefined })}>{word('Remove')}</button>
+                  ) : (
+                    <input
+                      type="file"
+                      accept="audio/*"
+                      onChange={async (e) => {
+                        const f = e.currentTarget.files?.[0]
+                        if (f)
+                          try {
+                            change({ ir: await storeSample(f.name, f) })
+                          } catch (error) {
+                            window.alert(String(error))
+                          }
+                      }}
+                    />
+                  )}
+                </label>
+              )}
+              {['dePlosive', 'deEss', 'denoise', 'dynamicEq', ...dynamics].includes(fx.kind) && (
+                <Numeric
+                  name={word('Threshold')}
+                  min={-70}
+                  max={0}
+                  value={
+                    fx.threshold ?? (fx.kind === 'denoise' ? -52 : dynamics.includes(fx.kind) ? -18 : -24)
+                  }
+                  save={(threshold) => change({ threshold })}
+                />
+              )}
+              {dynamics.includes(fx.kind) && (
+                <>
+                  <Numeric
+                    name={word('Attack')}
+                    min={0.1}
+                    max={250}
+                    value={fx.attack ?? [0.36, 13, 4, 25][dynamics.indexOf(fx.kind)]}
+                    save={(attack) => change({ attack })}
+                  />
+                  <Numeric
+                    name={word('Release')}
+                    min={1}
+                    max={2000}
+                    value={fx.release ?? [65, 420, 105, 275][dynamics.indexOf(fx.kind)]}
+                    save={(release) => change({ release })}
+                  />
+                  <Numeric
+                    name={word('Ratio')}
+                    min={1}
+                    max={30}
+                    value={fx.ratio ?? [8, 3, 4, 2][dynamics.indexOf(fx.kind)]}
+                    save={(ratio) => change({ ratio })}
+                  />
+                </>
+              )}
+              {fx.kind === 'truePeak' && (
+                <>
+                  <Numeric
+                    name="LUFS"
+                    min={-36}
+                    max={-6}
+                    value={fx.target ?? -16}
+                    save={(target) => change({ target })}
+                  />
+                  <Numeric
+                    name="dBTP"
+                    min={-18}
+                    max={0}
+                    value={fx.ceiling ?? -1.2}
+                    save={(ceiling) => change({ ceiling })}
+                  />
+                </>
+              )}
               {fx.kind === 'freeze' && (
                 <Numeric
                   name={word('Hold at (s)', '冻结秒数')}
@@ -163,7 +402,7 @@ export function RackTools({
                   save={(at) => change({ at })}
                 />
               )}
-              {['sidechain', 'phase', 'compressor'].includes(fx.kind) && (
+              {['sidechain', 'phase', 'compressor', ...dynamics].includes(fx.kind) && (
                 <select
                   aria-label={word('Sidechain')}
                   value={fx.key ?? ''}

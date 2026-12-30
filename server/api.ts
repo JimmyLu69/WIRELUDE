@@ -1,4 +1,5 @@
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http'
+import { conductor } from '../src/conductor.ts'
 import { specs } from '../src/patch.ts'
 import { z } from 'zod'
 import { IDS, type Project } from '../src/types.ts'
@@ -38,7 +39,7 @@ async function readBody(req: IncomingMessage) {
   let size = 0
   for await (const chunk of req) {
     size += chunk.length
-    if (size > 1024 * 1024) throw new Error('Request exceeds 1 MiB.')
+    if (size > 8 * 1024 * 1024) throw new Error('Request exceeds 8 MiB.')
     chunks.push(chunk)
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
@@ -49,6 +50,8 @@ export function createHandler(directory: string, web?: RequestListener, harness?
   const history = versions(directory)
   let monitor: unknown = null
   const clients = new Set<ServerResponse>()
+  let analyzer: ServerResponse | undefined
+  const pending = new Map<string, (error?: string, data?: unknown) => void>()
   let asking = false
   function broadcast(data: unknown, event?: string) {
     const message = (event ? `event: ${event}\n` : '') + `data: ${JSON.stringify(data)}\n\n`
@@ -81,6 +84,19 @@ export function createHandler(directory: string, web?: RequestListener, harness?
         if (path === '/api/modules') return json(res, specs)
         if (path === '/api/session') return json(res, store.read())
         if (path === '/api/harnesses' && harness) return json(res, await harness.getHarnesses())
+        if (path === '/api/analysis-link') {
+          if (analyzer) return json(res, { error: 'Another tab is already measuring' }, 409)
+          res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
+          res.write('event: ready\ndata: {}\n\n')
+          analyzer = res
+          const timer = setInterval(() => res.write(': ping\n\n'), 15000)
+          res.on('close', () => {
+            clearInterval(timer)
+            if (analyzer === res) analyzer = undefined
+            for (const finish of pending.values()) finish('Studio disconnected')
+          })
+          return
+        }
         if (path === '/api/events') {
           res.writeHead(200, {
             'Content-Type': 'text/event-stream',
@@ -99,6 +115,51 @@ export function createHandler(directory: string, web?: RequestListener, harness?
       }
       if (req.method === 'POST') {
         const studio = req.headers['x-wirelude'] === 'studio'
+        if (path === '/api/measure') {
+          const task = z
+            .object({
+              revision: z.number().int(),
+              mode: z.enum(['mix', 'listen', 'diagnose', 'music']),
+              preview: z.boolean().optional(),
+              compare: z.boolean().optional(),
+              options: z.record(z.unknown()),
+            })
+            .strict()
+            .parse(await readBody(req))
+          if (!analyzer)
+            throw Error(
+              'Enable local sample analysis in Production → Mix lab in the browser holding these samples.',
+            )
+          if (pending.size) throw Error('An analysis is already pending')
+          if (store.read().revision !== task.revision) throw new Conflict('Stale revision')
+          const id = crypto.randomUUID()
+          const finish = (error?: string, data?: unknown) => {
+            clearTimeout(timer)
+            pending.delete(id)
+            if (res.destroyed) return
+            if (store.read().revision !== task.revision) return json(res, { error: 'Stale analysis' }, 409)
+            if (error) return json(res, { error }, 400)
+            return json(res, data)
+          }
+          const timer = setTimeout(() => finish('Browser analysis timed out'), 290000)
+          pending.set(id, finish)
+          res.on('close', () => {
+            clearTimeout(timer)
+            pending.delete(id)
+          })
+          analyzer.write('data: ' + JSON.stringify({ ...task, id }) + '\n\n')
+          return
+        }
+        if (path === '/api/measurement' && studio) {
+          const { id, error, result } = z
+            .object({ id: z.string(), error: z.string().optional(), result: z.unknown().optional() })
+            .strict()
+            .parse(await readBody(req))
+          const finish = pending.get(id)
+          if (!finish) throw Error('Measurement expired')
+          finish(error, result)
+          return json(res, { ok: true })
+        }
         if (path === '/api/versions') {
           const input = await readBody(req)
           return json(res, history.handle(input, store.read()))
@@ -176,7 +237,10 @@ export function createHandler(directory: string, web?: RequestListener, harness?
           if (input.command === 'preview' && !store.read().draft) throw new Conflict('No draft to preview.')
           const s = store.read()
           const p = input.command === 'preview' ? s.draft?.project : s.project
-          if ((input.step ?? 0) >= (p?.production?.timeline?.bars ?? 8) * 16)
+          if (
+            (input.step ?? 0) >=
+            (p?.production?.timeline ? conductor(p.production.timeline, p.bpm).span : 128)
+          )
             throw Error('Playback step exceeds song length')
           broadcast(input, 'playback')
           return json(res, { listeners: clients.size })

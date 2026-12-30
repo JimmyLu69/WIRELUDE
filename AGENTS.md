@@ -58,3 +58,7 @@ For mix feedback, call wirelude_listen with the current revision. Use passes=0 t
 Call wirelude_render with the latest revision and optional preview=true to render and measure the current project or a proposal in a headless browser. Reads the built player from dist and writes a new stereo WAV inside artifacts. The agent renderer has no access to personal browser samples, live inputs, or native effects. Use the studio for those projects.
 
 For shared scales, inspect `wirelude_modules` with `{"template":"harmony"}` or query a scale-aware kind. In an existing patch propose `{"op":"harmony","value":{"root":2,"mode":"Dorian"}}` to set D Dorian without replacing the graph. Root is 0=C through 11=B. Nodes with `localScale:true` opt out. Pass `value:null` to restore all local scales. This operation does not change arrangement notes or project key metadata. Keep the applicable ID from the review as usual.
+
+## WIRELUDE 2.0
+
+Call wirelude_music with revision and budget 0 for a read-only score map, measured audio, conflicts and role notes. Optional goals are balanced, warm, clear, punch and natural. For 1–8 bounded trial renders set budget and optionally budgetMs. Inspect the returned trials before staging nonempty edits with wirelude_propose. Never replace an existing draft without checking with its owner. Private samples can be measured if the creator has explicitly enabled local sample analysis in Production. Private audio export stays in the browser. See docs/2.0.md for tempo markers, performance controls, limits and the Node SDK.

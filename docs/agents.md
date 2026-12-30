@@ -116,7 +116,7 @@ node --import tsx server/cli.ts playback preview 64
 - 新建或修改连线时，先用 `wirelude_read` 取回完整 patch，再提交 `{"op":"patch","value":完整接线图}`。value 为 null 时清除画布并使用原四轨直通。整个图是一项审核决定。图里的音频可以影响锁定轨道听起来的效果，轨道锁只保护原轨数据。
 - 只调参数时用 `{"op":"module","id":"voice","set":{"cutoff":980}}`。ID 看当前工程，不能猜。将多次改动放在一个 `wirelude_propose` 批次里，若只改了旋钮，最多 24 个独立改动可以分开审核。更多改动作为一整张图审核。
 - 接线对象包含 from、to、port 和可选的 amount。port 对应目标插口，例如 audio、side、events、control 和 @cutoff。模块 id 以字母开头，限 32 字符。每个节点必须带 id、kind、x、y 和 params，未填写的参数按默认值补齐。
-- `wirelude_render` 输入 revision 和可选 preview。它通过已构建的单文件播放器，在断网的无头浏览器里导出 48 kHz WAV，并返回文件、时长、峰值与 RMS。文件写入项目的 artifacts 目录。使用默认主音量 80%，每次最多 90 秒，不支持当前用户浏览器中的采样、麦克风和已连接的 VST3。外部 MIDI 输出不会录入。离线峰值不能衡量音乐品质。
+- `wirelude_render` 输入 revision 和可选 preview。它通过已构建的单文件播放器，在断网的无头浏览器里导出 48 kHz WAV，并返回文件、时长、峰值与 RMS。文件写入项目的 artifacts 目录。使用默认主音量 80%，每次最多 20 分钟，不支持当前用户浏览器中的采样、麦克风和已连接的 VST3。外部 MIDI 输出不会录入。离线峰值不能衡量音乐品质。
 
 单个模块的查询结果包含 `taps`。当这个数组非空时，连接可加 `tap` 选择输出。例如 `{"from":"router","tap":"Low","to":"bass","port":"events"}` 与 `{"from":"router","tap":"High","to":"lead","port":"events"}` 能让同一个 noteRouter 给两台合成器分配音区。省略 `tap` 时跟随节点面板的设置。audioMeter 接音频输入时透传原声，接控制输入时发送平滑后的 RMS。
 
@@ -155,3 +155,7 @@ $s = node --import tsx server/cli.ts read | ConvertFrom-Json
 node --import tsx server/cli.ts render $s.revision
 if ($s.draft) { node --import tsx server/cli.ts render $s.revision preview }
 ```
+
+## 2.0 听感分析
+
+调用 `wirelude_music`，传入最新 revision、可选 goal、budget 和 budgetMs。分析只读，使用 `wirelude_propose` 试听通过复测的 edits。旧连接刷新工具列表后应有 21 个工具。[完整工作流与 SDK](2.0.md)

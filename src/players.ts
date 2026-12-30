@@ -1,3 +1,4 @@
+import { recordedPlayer } from './recorded.ts'
 import { createAcoustic, prepareAcoustic } from './voices-acoustic.ts'
 import { createInstrumentBank } from './voices-regions.ts'
 import { makeNode } from './patch.ts'
@@ -13,6 +14,8 @@ const recorded: Partial<Record<Lane['source'], number>> = {
   winds: 4,
   harp: 5,
   trumpet: 9,
+  doubleBass: 1,
+  clarinet: 8,
 }
 const tau = Math.PI * 2
 const hz = (p: number) => 440 * 2 ** ((p - 69) / 12)
@@ -41,7 +44,14 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
           (style === 'soft' ? 0.65 : 1) *
           (1 + lane.human * (rand() * 0.12 + (i % 4 === 0 ? 0.045 : -0.02))),
       )
-      return { style, t, length, v, pitch: n.pitch }
+      return {
+        style,
+        t,
+        length,
+        v,
+        pitch: n.pitch,
+        expression: n.expression?.map((e) => ({ ...e, at: e.at * dt })),
+      }
     })
 }
 
@@ -78,18 +88,21 @@ function model(
   const cutoff = style === 'mute' ? 0.62 : style === 'pick' || style === 'slap' ? 0.05 : 0.28
   const damping = style === 'mute' ? 0.93 : bass ? 0.997 : 0.994
   const metallic = pitch >= 42 && lane.source === 'drumRoom'
+  let expr = 0
   let low = 0,
     body = 0,
     prev = 0,
     prevBore = 0,
     phase = 0
   for (let i = 0; i < out.length; i++) {
+    while (hit.expression?.[expr + 1] && hit.expression[expr + 1].at <= i / rate) expr++
+    const expression = hit.expression?.[expr]
     const t = i / rate,
       n = random(),
       freq =
         (style === 'slide' || slur) && last
           ? hz(last + (pitch - last) * Math.min(1, t / (slur ? 0.012 : 0.12)))
-          : f0
+          : f0 * 2 ** ((expression?.bend ?? 0) / 12)
     const delay = Math.max(2, rate / freq - cutoff)
     const y = tap(delay, i)
     const wave = ((1 - cutoff) * y + cutoff * prev) * damping
@@ -129,6 +142,54 @@ function model(
         (metallic ? 0.05 : 1) * membrane * Math.exp(-t * (pitch === 36 ? 10 : 16)) +
         n * (metallic ? 1 : pitch === 38 ? 0.65 : 0.1) * Math.exp(-t * (22 - opening * 19))
     }
+    // Detuned modes of the bridge, pitch pressure, bamboo air and a vowel tract.
+    if (lane.source === 'erhu') {
+      const bow = phase + Math.sin(tau * 5.6 * t) * Math.min(1, t * 3) * 0.46
+      s =
+        (Math.tanh(2.7 * Math.sin(bow)) +
+          0.3 * Math.sin(2 * bow) +
+          0.12 * Math.sin(5 * bow) +
+          n * 0.12 * lane.noise) *
+        Math.min(1, 25 * t)
+    } else if (lane.source === 'dizi' || lane.source === 'shakuhachi') {
+      const flute = lane.source === 'dizi'
+      const reed = phase + (flute ? 0.16 : 0.55) * Math.sin(32 * t) + (!flute ? 1.4 * Math.exp(-17 * t) : 0)
+      s =
+        (Math.sin(reed) +
+          (flute ? 0.32 : 0.12) * Math.sin(2 * reed) +
+          0.13 * Math.sin(3 * reed) +
+          n * (0.035 + lane.noise * 0.46)) *
+        Math.min(1, t * (flute ? 44 : 12))
+      if (flute) s += 0.08 * Math.tanh(7 * Math.sin(5 * reed))
+    } else if (lane.source === 'choir') {
+      const vowel = lane.position
+      s = 0
+      for (let j = 1; j <= Math.min(23, rate / (2 * f0)); j++) {
+        const f = j * f0
+        const color =
+          0.23 / j +
+          0.32 * Math.exp(-(((f - (330 + 450 * vowel)) / 170) ** 2)) +
+          0.21 * Math.exp(-(((f - (2250 - 950 * vowel)) / 265) ** 2))
+        const angle = j * (phase + 0.075 * Math.sin(30 * t))
+        s += color * (Math.sin(angle) + Math.sin(angle * 1.003) + Math.sin(angle * 0.996)) * 0.6
+      }
+      s *= Math.min(1, t * 7)
+    } else if (['guzheng', 'guqin', 'pipa'].includes(lane.source)) {
+      const lute = lane.source === 'pipa',
+        silk = lane.source === 'guqin'
+      const angle = phase + (silk ? 0.46 : 0.23) * Math.sin(t * 31) * Math.min(1, t * 3)
+      const bridge =
+        Math.sin(angle) +
+        0.45 * Math.sin(angle * 2.001) +
+        0.27 * Math.sin(angle * 3.012) +
+        0.16 * Math.sin(angle * 5.037)
+      s =
+        ((silk ? low : raw) * (lute ? 0.75 : 0.42) +
+          bridge * (silk ? 0.46 : 0.62) +
+          n * 0.16 * Math.exp(-120 * t)) *
+        Math.exp(-t * (lute ? 5.4 : silk ? 2.5 : 1.55))
+    }
+    if (expression) s = (s * (0.7 + 0.6 * expression.tone) + 0.1 * low) * (1 + 0.18 * expression.pressure)
     out[i] = 0.34 * v * s * Math.min(1, t * 600) * Math.exp(-Math.max(0, t - length) * 32)
   }
   return b
@@ -157,6 +218,7 @@ export async function renderPlayer(
     player.output!.connect(air)
     patches.set('bank', player)
   }
+  const live = await recordedPlayer(ctx, lane, air)
   let previous = 0,
     allocated = 0
   function play(b: AudioBuffer, t: number, v: number, pan: number, speed = 1, gate?: number) {
@@ -186,6 +248,8 @@ export async function renderPlayer(
           : recorded[lane.source]
       if (bank) {
         bank.trigger!(t, duration, pitch, v, { pitch, step: t / dt, length: duration / dt, velocity: v })
+      } else if (live) {
+        live(h, previous)
       } else if (index !== undefined) {
         const key = index + style
         if (!patches.has(key)) {
@@ -240,7 +304,7 @@ export async function renderPlayer(
       if (release) play(release, t + duration, lane.noise * v, 0)
       previous = pitch
     }
-    if (lane.source === 'piano' && lane.pedal) {
+    if ((lane.source === 'piano' || lane.source === 'feltkeys') && lane.pedal) {
       for (const f of [110, 164.81, 220, 293.66, 440, 659.25, 880, 1318.5]) {
         const mode = ctx.createBiquadFilter(),
           level = ctx.createGain()

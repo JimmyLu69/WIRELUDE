@@ -594,3 +594,50 @@ dialog:has(.wl-production) .modal-title {
     padding-bottom: 6px;
   }
 }
+
+.wl-contour {
+  display: flex;
+  align-items: end;
+  gap: 3px;
+  overflow: auto;
+  padding-bottom: 6px;
+}
+.wl-contour div {
+  display: grid;
+  gap: 5px;
+  min-width: 54px;
+  flex: 1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.wl-contour i {
+  display: block;
+  background: color-mix(in srgb, var(--blue) 70%, transparent);
+  border-radius: 4px 4px 1px 1px;
+}
+.wl-page pre {
+  overflow: auto;
+  max-height: 26dvh;
+}
+.wl-production .wl-bar nav {
+  overflow: auto;
+  min-width: 0;
+}
+
+.wl-roll {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  display: block;
+  width: 100%;
+  touch-action: none;
+  cursor: crosshair;
+  margin-block: 8px;
+}
+.wl-production .wl-toolbar {
+  overflow-x: auto;
+  flex-wrap: nowrap;
+}
+.wl-production .wl-toolbar > * {
+  flex-shrink: 0;
+}
