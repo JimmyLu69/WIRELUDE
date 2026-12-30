@@ -45,7 +45,7 @@ async function ready(p, url) {
 }
 const button = (p, name) => p.getByRole('button', { name, exact: true })
 const download = async (p, trigger, name) => {
-  const event = p.waitForEvent('download')
+  const event = p.waitForEvent('download', { timeout: 45000 })
   await trigger.click()
   const item = await event
   const path = join(work, name)

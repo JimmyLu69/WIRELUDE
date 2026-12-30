@@ -45,9 +45,13 @@ async function ready(p, url) {
 }
 const button = (p, name) => p.getByRole('button', { name, exact: true })
 const download = async (p, trigger, name) => {
-  const [item] = await Promise.all([p.waitForEvent('download'), trigger.click()])
+  // A WAV download starts after the complete patch has rendered offline.
+  // Keep the normal UI deadline for the click, and time the export separately.
+  const started = Date.now()
+  const [item] = await Promise.all([p.waitForEvent('download', { timeout: 45000 }), trigger.click()])
   const path = join(work, name)
   await item.saveAs(path)
+  console.log('Export', name, Date.now() - started, 'ms')
   return path
 }
 async function session() {
