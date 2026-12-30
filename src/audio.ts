@@ -436,6 +436,8 @@ export class Engine {
         reductionDb: 0,
         warning: false,
         gaps: 0,
+        clockResyncs: 0,
+        frameDiscontinuities: 0,
         rate: 0,
         latency: 0,
       }

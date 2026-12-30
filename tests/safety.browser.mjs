@@ -362,8 +362,13 @@ try {
   assert.ok(live.delta < 0.005)
   for (const name of ['muted', 'stopped', 'panic', 'pending', 'end']) assert.equal(live[name], 0, name)
   assert.ok(live.limited > 0.8 && live.limited < 0.9 && live.status.warning && live.status.reductionDb > 4)
+  assert.ok(Number.isInteger(live.status.gaps))
+  assert.ok(Number.isInteger(live.status.clockResyncs))
+  assert.ok(live.status.frameDiscontinuities >= live.status.gaps + live.status.clockResyncs)
   await page.getByRole('button', { name: 'Output protection' }).click()
   assert.ok(await page.getByText('Buffer underruns').isVisible())
+  assert.ok(await page.getByText('Callback gaps').isVisible())
+  assert.ok(await page.getByText('Clock resyncs').isVisible())
   await page.keyboard.press('Escape')
   const recorded = await page.evaluate(async () => {
     const { performanceIO, recordTaps, armThreshold, thresholdDefaults } = window.tools

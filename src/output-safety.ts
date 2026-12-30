@@ -164,23 +164,62 @@ export async function protectRender(buffer: AudioBuffer, start = 0) {
   return inspect(length)
 }
 
+// currentFrame can repeat while process() still receives successive blocks.
+// Wait for the next distinct stamp. Only an exact catch-up over every block
+// processed in the meantime counts as a clock resync. Keep raw deltas for
+// diagnostics and report a stuck clock within one meter interval.
+export function createFrameTracker(rate: number, createdAtFrame = 0) {
+  const counts = { gaps: 0, clockResyncs: 0, frameDiscontinuities: 0, skippedFrames: 0, repeatedFrames: 0 }
+  const limit = rate / 12
+  let previous = -1
+  let expected = -1
+  let held = 0
+  let startupLag = 0
+  function observe(frame: number, length: number) {
+    const delta = expected < 0 ? 0 : frame - expected
+    if (delta !== 0) {
+      counts.frameDiscontinuities++
+      if (delta > 0) counts.skippedFrames += delta
+      else counts.repeatedFrames -= delta
+    }
+    if (previous < 0) {
+      // A newly loaded worklet can still report the frame from before node
+      // construction. Keep the raw stamp and check both clocks on recovery.
+      startupLag = Math.max(0, createdAtFrame - frame)
+    } else if (frame === previous) {
+      if (held < limit) {
+        held += expected - frame
+        if (held >= limit) counts.gaps++
+      }
+    } else {
+      if (held < limit) {
+        if (delta !== held && delta !== held + startupLag) counts.gaps++
+        else if (delta > 0) counts.clockResyncs++
+      }
+      startupLag = held = 0
+    }
+    previous = frame
+    expected = frame + length
+  }
+  return { counts, observe }
+}
+
 const guardProgram = () => `
 const __name = (f) => f
 const createGuard = (${createGuard.toString()})
+const createFrameTracker = (${createFrameTracker.toString()})
 class Guard extends AudioWorkletProcessor {
-  constructor(){
+  constructor(options){
     super()
     this.pairs = [createGuard(sampleRate)]
     this.count = 0
-    this.gaps = 0
-    this.expected = -1
+    this.clock = createFrameTracker(sampleRate, options.processorOptions.createdAtFrame)
     this.port.onmessage=()=>{this.closed=true}
   }
   process(inputs,outputs){
     if(this.closed)return false
     const out = outputs[0], n = out[0].length
-    if(this.expected >= 0 && currentFrame !== this.expected) this.gaps++
-    this.expected = currentFrame + n
+    this.clock.observe(currentFrame, n)
     for(let c=0;c<out.length;c+=2){
       const guard = this.pairs[c/2] ??= createGuard(sampleRate)
       guard.block(inputs[0][c], inputs[0][c+1] || inputs[0][c], out[c], out[c+1] || out[c], n)
@@ -195,7 +234,7 @@ class Guard extends AudioWorkletProcessor {
         state.reductionDb=Math.max(p.reductionDb,state.reductionDb)
         state.overloads+=p.overloads
       }
-      this.port.postMessage({truePeak:state.truePeak,reductionDb:state.reductionDb,overloads:state.overloads,gaps:this.gaps})
+      this.port.postMessage({truePeak:state.truePeak,reductionDb:state.reductionDb,overloads:state.overloads,...this.clock.counts})
       this.count = 0
     }
     return true
@@ -210,6 +249,8 @@ export type OutputMeter = {
   reductionDb: number
   warning: boolean
   gaps: number
+  clockResyncs: number
+  frameDiscontinuities: number
   underruns?: number
   rate: number
   latency: number
@@ -236,11 +277,13 @@ export function protectMonitor(ctx: AudioContext, source: AudioNode, destination
     reductionDb: 0,
     warning: false,
     gaps: 0,
+    clockResyncs: 0,
+    frameDiscontinuities: 0,
     rate: ctx.sampleRate,
     latency: 0,
   }
   let warningUntil = 0,
-    lastTime = 0,
+    lastTime = -Infinity,
     lastFrame = 0
   let attached: AudioWorkletNode | undefined
   function detach() {
@@ -271,6 +314,7 @@ export function protectMonitor(ctx: AudioContext, source: AudioNode, destination
         channelCount: count,
         channelCountMode: 'explicit',
         outputChannelCount: [count],
+        processorOptions: { createdAtFrame: Math.round(ctx.currentTime * ctx.sampleRate) },
       })
       node.port.onmessage = ({ data }) => {
         const now = performance.now()
@@ -278,6 +322,8 @@ export function protectMonitor(ctx: AudioContext, source: AudioNode, destination
         status.truePeak = data.truePeak
         status.reductionDb = data.reductionDb
         status.gaps = data.gaps
+        status.clockResyncs = data.clockResyncs
+        status.frameDiscontinuities = data.frameDiscontinuities
       }
       node.onprocessorerror = () => {
         if (attached === node) fallback()
@@ -298,16 +344,19 @@ export function protectMonitor(ctx: AudioContext, source: AudioNode, destination
     configure,
     read() {
       const now = performance.now()
-      const stats = (ctx as AudioContext & { playbackStats?: { underrunEvents?: number } }).playbackStats
-      status.underruns = stats?.underrunEvents
       status.warning = now < warningUntil
       const elapsed = now - lastTime
       if (elapsed > 750) {
+        // Reading playbackStats takes the audio graph lock in Chromium. Poll
+        // this cumulative counter at clock speed, independent of UI refresh.
+        const stats = (ctx as AudioContext & { playbackStats?: { underrunEvents?: number } }).playbackStats
+        status.underruns = stats?.underrunEvents
+        const current = ctx.currentTime
         status.clock =
-          ctx.state === 'running' && elapsed < 2000 && lastTime
-            ? Math.min(1, ((ctx.currentTime - lastFrame) * 1000) / elapsed)
+          ctx.state === 'running' && elapsed < 2000
+            ? Math.min(1, ((current - lastFrame) * 1000) / elapsed)
             : undefined
-        lastFrame = ctx.currentTime
+        lastFrame = current
         lastTime = now
       }
       return { ...status }

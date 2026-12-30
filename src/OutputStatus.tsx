@@ -78,6 +78,8 @@ export function OutputStatus({ engine }: { engine: Engine }) {
           <dd>{underruns ?? '—'}</dd>
           <dt>{tr('Callback gaps')}</dt>
           <dd>{protectedMode ? gaps : '—'}</dd>
+          <dt>{tr('Clock resyncs')}</dt>
+          <dd>{protectedMode ? value.clockResyncs : '—'}</dd>
         </dl>
         {warning && <strong role="status">{alert}</strong>}
         {mode === 'basic' && <strong>{basic}</strong>}

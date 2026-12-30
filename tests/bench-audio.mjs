@@ -12,20 +12,18 @@ const bundle = await build({
     resolveDir: process.cwd(),
     contents: `
  import {Engine,exportWav} from './src/audio.ts'
+ import {createFrameTracker} from './src/output-safety.ts'
  import {demoProject} from './src/demo.ts'
  import {makeNode,patchSchema} from './src/patch.ts'
- window.bench={Engine,exportWav,demoProject,makeNode,patchSchema}
+ window.bench={Engine,exportWav,demoProject,makeNode,patchSchema,createFrameTracker}
 `,
   },
 })
 const observer = `
 class Observer extends AudioWorkletProcessor {
- constructor(){
+ constructor(options){
    super()
-   this.prev=-1
-   this.gaps=0
-   this.skipped=0
-   this.repeated=0
+   this.clock=createFrameTracker(sampleRate,options.processorOptions.createdAtFrame)
    this.blocks=0
    this.audible=false
    this.signal=0
@@ -33,12 +31,7 @@ class Observer extends AudioWorkletProcessor {
  }
  process(inputs,outputs){
    const n=outputs[0][0].length
-   if(this.prev>=0&&currentFrame!==this.prev){
-     this.gaps++
-     this.skipped+=Math.max(0,currentFrame-this.prev)
-     this.repeated+=Math.max(0,this.prev-currentFrame)
-   }
-   this.prev=currentFrame+n
+   this.clock.observe(currentFrame,n)
    let first=-1,peak=0
    for(const channel of inputs[0])for(let j=0;j<n;j++){
       const v=Math.abs(channel[j])
@@ -51,7 +44,7 @@ class Observer extends AudioWorkletProcessor {
      this.signal++
    }
    this.audible=first>=0
-   if(!(++this.blocks%16))this.port.postMessage({blocks:this.blocks,gaps:this.gaps,skipped:this.skipped,repeated:this.repeated,frame:currentFrame+n,quantum:n,signal:this.signal,peak:this.peak})
+   if(!(++this.blocks%16))this.port.postMessage({blocks:this.blocks,...this.clock.counts,frame:currentFrame+n,quantum:n,signal:this.signal,peak:this.peak})
    // The observer writes no audio to the device.
    return true
  }
@@ -80,7 +73,8 @@ try {
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
   const data = await page.evaluate(
     async ({ runs, observer }) => {
-      const { Engine, exportWav, demoProject, makeNode, patchSchema } = window.bench
+      const { Engine, exportWav, demoProject, makeNode, patchSchema, createFrameTracker } = window.bench
+      const program = `const createFrameTracker = (${createFrameTracker.toString()})\n${observer}`
       const rate = 48000
       const now = () => performance.now()
       const wait = (t) => new Promise((r) => setTimeout(r, t))
@@ -137,10 +131,11 @@ try {
         let pending
         try {
           await ac.resume()
-          await ac.audioWorklet.addModule(
-            'data:text/javascript;charset=utf-8,' + encodeURIComponent(observer),
-          )
-          const meter = new AudioWorkletNode(ac, 'wirelude-observer', { outputChannelCount: [2] })
+          await ac.audioWorklet.addModule('data:text/javascript;charset=utf-8,' + encodeURIComponent(program))
+          const meter = new AudioWorkletNode(ac, 'wirelude-observer', {
+            outputChannelCount: [2],
+            processorOptions: { createdAtFrame: Math.round(ac.currentTime * ac.sampleRate) },
+          })
           meter.port.onmessage = ({ data }) => {
             if (data.onset !== undefined) pending?.({ frame: data.onset, received: now() })
             else ticks.push({ ...data, received: now() })
@@ -198,9 +193,11 @@ try {
             rate: ac.sampleRate,
             quantum: last.quantum,
             blocks: last.blocks - first.blocks,
-            frameDiscontinuities: last.gaps - first.gaps,
-            skippedFrames: last.skipped - first.skipped,
-            repeatedFrames: last.repeated - first.repeated,
+            callbackGaps: last.gaps - first.gaps,
+            clockResyncs: last.clockResyncs - first.clockResyncs,
+            frameDiscontinuities: last.frameDiscontinuities - first.frameDiscontinuities,
+            skippedFrames: last.skippedFrames - first.skippedFrames,
+            repeatedFrames: last.repeatedFrames - first.repeatedFrames,
             nonSilentBlocks: last.signal - first.signal,
             peak: round(last.peak),
             audioMs: round(clockMs),

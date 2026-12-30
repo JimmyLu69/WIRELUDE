@@ -21,7 +21,11 @@ node tests/bench-audio.mjs --runs=1 --json
 | totalMs | 首次从播放请求至收到通知，后续从按键至收到通知。与 triggerToFrameMs 使用不同的时钟，不能相加 |
 | keyUp | 该键是否进入支持松键的持续发声路径 |
 
-**第二张表测实时处理。** 使用 8× 过采样和高音质频谱移调，让完整压力图连续运行约 2.4 秒，略去开始时的 180 毫秒。记录器每 16 个渲染块汇报一次。frameDiscontinuities 按 currentFrame 检查连续性，skippedFrames、repeatedFrames 记录正负偏差，nonSilentBlocks 表示超过检测门限的块数。p50Ms、p95Ms、maxMs 是主线程接收汇报的时间间隔，不能作为单次渲染回调耗时。underruns 是浏览器暴露的播放欠载计数，不可用时为 null。帧位置不连续和设备欠载是不同的观测。
+**第二张表测实时处理。** 使用 8× 过采样和高音质频谱移调，让完整压力图连续运行约 2.4 秒，略去开始时的 180 毫秒。记录器每 16 个渲染块汇报一次。
+
+- frameDiscontinuities 统计 currentFrame 的每次原始偏差，skippedFrames 和 repeatedFrames 分别累计向前和向后的帧数。这几项不能直接换算成丢失的音频样本数。
+- callbackGaps 和 clockResyncs 使用与[输出保护](safety.md)相同的判断。短暂重复后恰好追平的帧号只计一次重新同步。未追平、直接跳过或持续停滞的情况计入中断。underruns 独立记录浏览器报告的播放欠载，不可用时为 null。
+- nonSilentBlocks 表示超过检测门限的块数。p50Ms、p95Ms、maxMs 是主线程接收汇报的时间间隔，不能作为单次渲染回调耗时。
 
 **第三张表测完整 WAV 导出。** 同一压力图使用两个 4/4 小节，120 BPM，4 秒立体声。音符网格每拍重复一组四音测试和弦，同时触发八重叠音振荡器、FM 和物理建模弦乐器。三路汇合后串联 Analog tape、Basic EQ、Compressor、Pitch shifter、Stereo space、Freeverb 与 Mastering，再送到主输出。预热一次后轮换八个档位，计入音轨准备、建图、渲染和 16 位 WAV 编码。realtimeFactor 等于 4 秒除以导出耗时，数值越大表示离线导出越快。
 
