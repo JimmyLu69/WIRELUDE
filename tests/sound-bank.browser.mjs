@@ -129,7 +129,7 @@ try {
     }
     return { count, low, high, peak, cases }
   })
-  assert.ok(result.count >= 93)
+  assert.ok(result.count >= 99)
   console.log('Factory sounds and oscillator harmonics', result)
   await p.goto(pathToFileURL(resolve('dist/Wirelude.html')).href)
   p.setDefaultTimeout(6500)
@@ -182,7 +182,7 @@ try {
   await p.keyboard.press('F8')
   await p.locator('.sl-monitor button[aria-label=Play]').waitFor()
   await p.locator('.sl-filter button').last().click()
-  assert.equal(await grid.count(), 54)
+  assert.equal(await grid.count(), 60)
   await grid.filter({ hasText: 'Blue hall' }).click()
   await trace()
   const wave = p.locator('.sl-monitor > svg path')

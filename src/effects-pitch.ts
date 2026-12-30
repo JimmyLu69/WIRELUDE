@@ -204,7 +204,7 @@ class StereoShift extends Spectrum {
   voice() {
     return { phase: new Float64Array(this.n / 2 + 1), amp: 0, ratio: 1 }
   }
-  transpose(l, r, voices, ratio) {
+  transpose(l, r, voices, ratio, dryL=l, dryR=r) {
     // Exact unison has no latency. When automation leaves it, continue
     // passing the input until the overlap buffer holds a complete frame.
     // On the return trip, keep the last ratio alive until the fade ends.
@@ -223,8 +223,8 @@ class StereoShift extends Spectrum {
     this.step(l, r, voices)
     if (this.blend < 1) {
       const w = this.blend * this.blend * (3 - 2 * this.blend)
-      this.left = l + (this.left - l) * w
-      this.right = r + (this.right - r) * w
+      this.left = dryL + (this.left - dryL) * w
+      this.right = dryR + (this.right - dryR) * w
     }
   }
   step(l, r, voices) {
@@ -354,6 +354,7 @@ class PitchKernel extends SignalKernel {
     super(options)
     this.harmony = this.kind === 'pitchChorus'
     if (this.harmony && this.p.engine === 0) this.shifter = new StereoShift(this.p.latency)
+    this.align = this.shifter && options.processorOptions.alignedGraph
     this.tracker = new PeriodTracker()
     this.vibrato = 0
     if (this.p.formant) {
@@ -434,6 +435,8 @@ class PitchKernel extends SignalKernel {
         const semitones = p.lfoDepth * wave
         modulation = Math.pow(2, (p.quantized ? Math.round(semitones) : semitones) / 12)
       }
+      const dryL=this.align?this.shifter.a[this.shifter.pos]:x
+      const dryR=this.align?this.shifter.b[this.shifter.pos]:y
       let left = 0,
         right = 0
       for (let j = 0; j < voices.length; j++) {
@@ -446,8 +449,8 @@ class PitchKernel extends SignalKernel {
         if (v.amp < 0.00001) continue
         v.ratio += (v.target - v.ratio) * smooth
         if (harmony && v.ratio === 1) {
-          left += x * v.amp
-          right += y * v.amp
+          left += dryL * v.amp
+          right += dryR * v.amp
           continue
         }
         if (this.shifter) continue
@@ -464,8 +467,8 @@ class PitchKernel extends SignalKernel {
         right += this.shifter.right
       }
       const dry = harmony ? (p.pass === 2 ? 1 : p.pass === 1 ? 0 : 1 - p.mix) : 1 - p.mix * voices[0].amp
-      L[i] = x * dry + left * p.mix * this.norm
-      R[i] = y * dry + right * p.mix * this.norm
+      L[i] = dryL * dry + left * p.mix * this.norm
+      R[i] = dryR * dry + right * p.mix * this.norm
       if (this.formantL) {
         L[i] = this.formantL.shape(x, L[i], p.formantWarp)
         R[i] = this.formantR.shape(y, R[i], p.formantWarp)

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## [0.7.0] - 2026-12-30
+
+Open **Mix check** from the Agent panel, then choose **Analyze audio**. Compare levels, see which sounds overlap and audition the result at matched loudness. Open an existing proposal to compare it with the original. Without a proposal, WIRELUDE tries level changes and measures each new render before offering a draft.
+
+### Added
+
+- [Agent feedback](docs/feedback.md) in the browser, MCP and CLI. Use `wirelude_listen` or `npm run cli -- listen <revision>` to inspect stereo loudness, dynamics, true peak, clipping indicators, overload locations and simultaneous spectral overlap. Stage a verified proposal, export a matched WAV pair or measure an existing draft.
+- [Output protection](docs/safety.md) for monitoring, auditions and stereo WAV export. Includes a linked lookahead limiter, overload warnings, a performance readout, preloading and smoother audition, stop and loop transitions. Over-range recordings retain floating point samples.
+- [Instrument bank](docs/instrument-lab.md) for local WAV layers, SFZ and SF2 subsets, with region editing, export and reload. Pedal events, release noise, legato, portamento and bowing controls extend instrument playback.
+- [Mixing tools](docs/mix-tools.md) include a dynamic EQ and three-band compressor with sidechains and gain displays, six new presets, synchronized stem ZIP export, fixed processing delay compensation and opt-in VST3 parameter control. The sound library now has 39 instrument and 60 effect presets.
+
+### Verification and scope
+
+- Added `npm run test:mix` to the full studio suite. Covers output protection, recordings, instrument round trips, stem alignment and MCP, CLI and offline draft review. The optional Windows native test used a self-built VST3 effect.
+- Mixing checks run offline for up to 90 seconds. Live inputs and native plugins need recording or bypass. Personal samples stay in their original browser. Indicators describe the rendered signal. They cannot diagnose speaker hardware or judge musical quality.
+- 0.6 projects keep their existing routing and instrument defaults. Back up projects and personal sample libraries before updating.
+
 ## [0.6.0] - 2026-12-30
 
 Open **Wirelude.html** and choose **Sound library** to hear the new instruments. For a full arrangement, open **Patch → Patches → Chamber ensemble**, then press Play. The template uses your current notes and replaces the patch in a single undoable edit.
@@ -102,6 +119,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[0.7.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.7.0
 [0.6.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.6.0
 [0.5.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.5.0
 [0.4.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.4.0

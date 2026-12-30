@@ -1,4 +1,5 @@
 import { tapeWorklet } from './effects-tape.ts'
+import { attachMix, mixWorklet } from './effects-mix.ts'
 import { toneWorklet } from './effects-tone.ts'
 import { isLoop, attachLoop, loopOptions, type EffectGraph } from './effects-loop-control.ts'
 import { loopWorklet } from './effects-loops.ts'
@@ -20,6 +21,8 @@ import { routerWorklet } from './audioRouter.ts'
 const toneKinds = ['compressor', 'distortion', 'delay']
 const filterKinds = ['basicEq', 'biquad', 'butterworth', 'multiTapDelay']
 const kernels = [
+  'dynamicEq',
+  'bandCompressor',
   'stereoSpace',
   'mastering',
   'analogTape',
@@ -122,22 +125,32 @@ export function customEffect(
       'Enable AudioWorklet in a secure context or open the offline copy to use ' + effectSpecs[kind].name,
     )
   const hasSide = effectSpecs[kind].inputs?.includes('side')
+  const liveMix = (kind === 'dynamicEq' || kind === 'bandCompressor') && !('startRendering' in ctx)
   const kernel = new AudioWorkletNode(ctx, 'wirelude-' + kind, {
     numberOfInputs: hasSide ? 2 : 1,
     numberOfOutputs: 1,
     outputChannelCount: [2],
-    processorOptions: { kind, bpm, initial: { ...node.params }, ...loopOptions(node, graph, bpm) },
+    processorOptions: {
+      kind,
+      bpm,
+      liveMix,
+      alignedGraph: !!graph.patch,
+      initial: { ...node.params },
+      ...loopOptions(node, graph, bpm),
+    },
     parameterData: { ...node.params },
   })
   const params: Record<string, AudioParam> = {}
   kernel.parameters.forEach((param, name) => {
     params[name] = param
   })
-  const detach = isLoop(kind)
-    ? attachLoop(ctx, node, kernel)
-    : kind === 'mastering'
-      ? attachMaster(ctx, node.id, kernel)
-      : undefined
+  const detach = liveMix
+    ? attachMix(node.id, kernel)
+    : isLoop(kind)
+      ? attachLoop(ctx, node, kernel)
+      : kind === 'mastering'
+        ? attachMaster(ctx, node.id, kernel)
+        : undefined
   const unit: Unit = {
     input: kernel,
     output: kernel,
@@ -329,6 +342,7 @@ ${timeWorklet}
 ${loopWorklet}
 ${toneWorklet}
 ${tapeWorklet}
+${mixWorklet}
 ${roomWorklet}
 ${spaceWorklet}
 ${filterWorklet}
@@ -402,6 +416,7 @@ class Processor extends AudioWorkletProcessor {
     if (kind === 'fftVocoder') this.spectrum = new Spectrum()
     if (kind === 'pitchShift' && p.engine === 0) {
       this.shifter = new StereoShift(p.latency)
+      this.align = options.processorOptions.alignedGraph
       this.voices = [this.shifter.voice()]
       this.voices[0].amp = 1
     }
@@ -513,10 +528,12 @@ class Processor extends AudioWorkletProcessor {
         }
         case 'pitchShift': {
           if (this.shifter) {
-            this.shifter.transpose(l, r, this.voices, p.ratio)
-            x = this.shifter.left
-            y = this.shifter.right
-            break
+            const dryL=this.align?this.shifter.a[this.shifter.pos]:l
+            const dryR=this.align?this.shifter.b[this.shifter.pos]:r
+            this.shifter.transpose(l, r, this.voices, p.ratio,dryL,dryR)
+            output[0][i]=dryL+(this.shifter.left-dryL)*wet
+            output[1][i]=dryR+(this.shifter.right-dryR)*wet
+            continue
           }
           buffers[0][k] = l
           buffers[1][k] = r
@@ -626,6 +643,8 @@ for (const [name, descriptors] of Object.entries(descriptions)) {
   const Kernel = {
     stereoSpace: SpaceKernel,
     mastering: MasterKernel,
+    dynamicEq: MixKernel,
+    bandCompressor: MixKernel,
     basicEq: FilterKernel,
     biquad: FilterKernel,
     butterworth: FilterKernel,

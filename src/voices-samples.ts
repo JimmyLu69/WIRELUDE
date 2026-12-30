@@ -16,6 +16,7 @@ import {
 } from './voices-tools'
 
 export const sampleKinds = [
+  'instrumentBank',
   'sampler',
   'drumPlayer',
   'seaOfGrain',

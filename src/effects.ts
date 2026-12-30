@@ -3,6 +3,7 @@ import type { PatchNode, Unit } from './patchTypes.ts'
 import { effectSpecs } from './effects-specs.ts'
 import { customEffect } from './effects-worklet.ts'
 import { formulaSelected } from './formula.ts'
+import { padded, fixedLatency } from './effects-latency.ts'
 import { convolution } from './effects-space.ts'
 import { formulaUnit, presetControls } from './formula-worklet.ts'
 export { effectSpecs }
@@ -98,7 +99,7 @@ export function createEffect(
       wet = gain(0)
     amount.connect(wet.gain)
     amount.connect(gain(-1)).connect(dry.gain)
-    input.connect(dry).connect(output)
+    padded(ctx, input, fixedLatency(node, ctx.sampleRate)).connect(dry).connect(output)
     processed.connect(wet).connect(output)
   }
 

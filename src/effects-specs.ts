@@ -1,6 +1,7 @@
 import type { ModuleSpec, ParamSpec } from './patchTypes'
 import { formulaParams } from './formula.ts'
 import { spaceSpecs } from './effects-space.ts'
+import { mixSpecs } from './effects-mix.ts'
 
 const n = (
   label: string,
@@ -61,6 +62,7 @@ function fx(
 import { tapeSpec } from './effects-tape.ts'
 export const effectSpecs: Record<string, ModuleSpec> = {
   ...spaceSpecs,
+  ...mixSpecs,
   analogTape: tapeSpec,
   gain: fx(
     'Gain',

@@ -1,4 +1,5 @@
 import type { Note } from './types'
+import type { InstrumentBank } from './voices-regions.ts'
 
 export type ParamSpec = {
   label: string
@@ -63,6 +64,8 @@ export type PatchNode = {
   sample?: string
   clips?: AudioClip[]
   pads?: Record<string, string>
+  bank?: InstrumentBank
+  pedals?: { down: number; up: number }[]
   songs?: Record<string, StemSong>
   name?: string
   cc?: Record<string, number>

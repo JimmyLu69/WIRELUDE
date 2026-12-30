@@ -1,4 +1,4 @@
-import { encodeWav } from './audio.ts'
+import { encodeTake } from './audio.ts'
 import { performanceIO } from './patchAudio.ts'
 import { msg } from './util.ts'
 
@@ -129,7 +129,10 @@ const installed = new WeakMap<AudioContext, Promise<void>>()
 function install(ctx: AudioContext) {
   if (!ctx.audioWorklet) throw Error('Threshold capture needs localhost or HTTPS with AudioWorklet support.')
   if (!installed.has(ctx)) {
-    const url = URL.createObjectURL(new Blob([thresholdProcessor], { type: 'text/javascript' }))
+    const url =
+      location.protocol === 'file:'
+        ? 'data:text/javascript;charset=utf-8,' + encodeURIComponent(thresholdProcessor)
+        : URL.createObjectURL(new Blob([thresholdProcessor], { type: 'text/javascript' }))
     installed.set(
       ctx,
       ctx.audioWorklet
@@ -206,7 +209,7 @@ export function armThreshold(id: string, options: ThresholdOptions, callbacks: C
           }
         chunks = []
         if (at !== data.frames) throw Error('Incomplete capture. Arm the recorder again.')
-        callbacks.take(encodeWav(buf), at / rate)
+        callbacks.take(encodeTake(buf), at / rate)
         if (data.done) close()
       } catch (e) {
         close(msg(e))

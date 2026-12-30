@@ -1,0 +1,186 @@
+dialog:has(.mix-check) {
+  width: min(640px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+}
+.mix-check {
+  display: grid;
+  gap: 14px;
+  font-size: 13px;
+  color: var(--ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mix-check fieldset,
+.mix-line,
+.mix-actions,
+.mix-edits {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.mix-check fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  align-items: flex-end;
+}
+.mix-check label {
+  flex: 1 1 95px;
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.mix-check label,
+.mix-check small,
+.mix-standby,
+.mix-check summary {
+  color: var(--secondary);
+  font-size: 12px;
+}
+.mix-check select,
+.mix-check button {
+  min-height: 34px;
+  min-width: 0;
+  width: 100%;
+  font-size: 12px;
+  padding: 5px 10px;
+  white-space: normal;
+}
+.mix-check select {
+  background: var(--fill);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: var(--ink);
+}
+.mix-check button {
+  width: auto;
+  gap: 6px;
+}
+.mix-check :disabled {
+  opacity: 0.6;
+}
+.mix-line {
+  justify-content: space-between;
+}
+.mix-line b,
+.mix-hot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mix-line svg,
+.mix-data strong {
+  color: var(--blue);
+}
+.mix-standby {
+  display: grid;
+  gap: 15px;
+  place-items: center;
+  padding: 30px 14px;
+  background: var(--fill);
+  border-radius: 14px;
+  text-align: center;
+}
+.mix-data,
+.mix-freq {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.mix-data > div {
+  background: var(--fill);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.mix-data > div div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 17px;
+  margin-top: 5px;
+  letter-spacing: -0.4px;
+  flex-wrap: wrap;
+}
+.mix-data svg {
+  opacity: 0.45;
+}
+.mix-check .mix-hot,
+.mix-check [role='alert'] {
+  color: light-dark(#aa480d, #ffb064);
+}
+.mix-freq {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  text-align: center;
+  font-size: 11px;
+}
+.mix-freq > div > div {
+  height: 48px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 3px;
+  background: linear-gradient(transparent, var(--fill));
+  border-radius: 5px;
+}
+.mix-freq i {
+  background: var(--secondary);
+  opacity: 0.55;
+  width: 24%;
+  border-radius: 4px 4px 1px 1px;
+}
+.mix-freq i + i {
+  background: var(--blue);
+  opacity: 0.85;
+}
+.mix-freq small {
+  display: block;
+  margin: 5px 0 2px;
+  font-size: 11px;
+}
+.mix-check summary {
+  cursor: pointer;
+}
+.mix-check details .mix-line {
+  font-size: 12px;
+  margin-top: 6px;
+}
+.mix-edits {
+  font-size: 12px;
+  justify-content: space-between;
+}
+.mix-actions > div {
+  display: flex;
+  gap: 2px;
+}
+.mix-actions .primary {
+  margin-inline-start: auto;
+}
+.mix-actions [aria-pressed='true'] {
+  background: var(--blue);
+  color: white;
+}
+@media (max-width: 570px) {
+  dialog:has(.mix-check) .modal-body {
+    padding: 15px;
+  }
+  .mix-data {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mix-data > div div {
+    font-size: 15px;
+  }
+  .mix-freq {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .mix-actions .primary {
+    width: 100%;
+  }
+}
+@media (max-width: 670px) {
+  footer button.check-mix {
+    display: none;
+  }
+}

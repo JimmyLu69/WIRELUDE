@@ -4,6 +4,8 @@ import { performanceIO as io, stopInput } from './patchAudio.ts'
 import { specs, noteStream, stepsFor, outlet } from './patch.ts'
 import { storeSample, listSamples, decodeSample, type Sample } from './samples.ts'
 import { SpacePanel } from './SpacePanel.tsx'
+import { MixMeter } from './MixMeter.tsx'
+import { InstrumentLab } from './InstrumentLab.tsx'
 import { irError, validImpulse } from './effects-space.ts'
 import { ThresholdCapture } from './ThresholdCapture.tsx'
 import { Controllers } from './Controllers.tsx'
@@ -220,7 +222,7 @@ export function PatternEditor({
   )
 }
 const sampleNodes: readonly string[] = [
-  ...sampleKinds,
+  ...sampleKinds.filter((k) => k !== 'instrumentBank'),
   ...extraSampleKinds,
   'sampleFinder',
   'beatBloks',
@@ -452,6 +454,12 @@ export function ModuleTools(props: ToolProps) {
       )}
       {['eq', 'basicEq', 'biquad', 'butterworth'].includes(node.kind) && <FilterResponse node={node} />}
       <SpacePanel node={node} />
+      {['dynamicEq', 'bandCompressor'].includes(node.kind) && (
+        <MixMeter key={node.id} id={node.id} bands={node.kind === 'dynamicEq' ? 1 : 3} />
+      )}
+      {(node.kind === 'acoustic' || node.kind === 'instrumentBank') && (
+        <InstrumentLab key={node.id} {...{ node, set, span, engine, notify }} />
+      )}
       <Controllers {...{ node, set, play }} />
       <ExtraPanel {...props} />
       {!node.rings?.length && <SequencerPanel key={node.id} {...props} />}

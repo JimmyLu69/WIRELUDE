@@ -4,6 +4,28 @@ import type { PatchNode } from './patchTypes.ts'
 export type Sample = { id: string; name: string; blob: Blob }
 const memory = new Map<string, Sample>()
 const buffers = new Map<string, AudioBuffer>()
+let pcmBytes = 0
+function remember(id: string, buffer: AudioBuffer) {
+  const size = (b: AudioBuffer) => b.length * b.numberOfChannels * 4
+  const bytes = size(buffer),
+    max = 144 * 1024 * 1024
+  if (bytes > max) return
+  const old = buffers.get(id)
+  if (old) {
+    pcmBytes -= size(old)
+    buffers.delete(id)
+  }
+  while (buffers.size >= 256 || pcmBytes + bytes > max) {
+    const oldest = buffers.keys().next().value!
+    pcmBytes -= size(buffers.get(oldest)!)
+    buffers.delete(oldest)
+  }
+  buffers.set(id, buffer)
+  pcmBytes += bytes
+}
+export function samplesReady(node: PatchNode) {
+  return sampleIds(node).every((id) => buffers.has(id))
+}
 function bank<T>(op: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     const db = indexedDB.open('wirelude-audio', 1)
@@ -23,8 +45,9 @@ export async function storeSample(name: string, blob: Blob) {
   const id = crypto.randomUUID()
   const item = { id, name, blob }
   const probe = new OfflineAudioContext(2, 1, 48000)
-  buffers.set(id, await probe.decodeAudioData(await blob.arrayBuffer()))
+  const buffer = await probe.decodeAudioData(await blob.arrayBuffer())
   await bank((s) => s.put(item))
+  remember(id, buffer)
   memory.set(id, item)
   return id
 }
@@ -37,9 +60,8 @@ export async function decodeSample(ctx: BaseAudioContext, id: string) {
   let buf = buffers.get(id)
   if (!buf) {
     buf = await ctx.decodeAudioData(await (await lookup(id)).blob.arrayBuffer())
-    if (buffers.size > 32) buffers.delete(buffers.keys().next().value!)
-    buffers.set(id, buf)
   }
+  remember(id, buf)
   return buf
 }
 export async function listSamples(): Promise<Sample[]> {
@@ -50,10 +72,29 @@ export async function listSamples(): Promise<Sample[]> {
 }
 export function sampleIds(node: PatchNode) {
   return [
+    ...(node.bank?.zones ?? []).map((z) => z.sample),
     ...(node.sample ? [node.sample] : []),
     ...Object.values(node.pads ?? {}),
     ...(node.clips ?? []).map((c) => c.sample),
   ]
+}
+// Validate/decode an entire instrument before committing a single transaction.
+// No half-written bank is left behind on decode, quota or persistence errors.
+export async function storeInstrument(entries: { name: string; blob: Blob; buffer: AudioBuffer }[]) {
+  if (entries.length > 256 || entries.reduce((sum, e) => sum + e.blob.size, 0) > 64 * 1024 * 1024)
+    throw Error('Bank too large')
+  const items = entries.map(({ name, blob }) => ({ id: crypto.randomUUID(), name, blob }))
+  if (!items.length) return []
+  await bank((s) => {
+    const requests = items.map((item) => s.add(item))
+    return requests[requests.length - 1]
+  })
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    memory.set(item.id, item)
+    remember(item.id, entries[i].buffer)
+  }
+  return items.map((s) => s.id)
 }
 export async function bundleSamples(...projects: (Project | undefined)[]) {
   const ids = new Set(projects.flatMap((p) => p?.patch?.nodes.flatMap(sampleIds) ?? []))

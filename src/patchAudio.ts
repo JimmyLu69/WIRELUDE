@@ -11,6 +11,7 @@ import { miscUnit } from './sections.ts'
 import { audioRouterUnit } from './audioRouter.ts'
 import { createHardware, hardwareSpecs } from './hardware.ts'
 import { prepareEffects, createEffect } from './effects.ts'
+import { latencyPlan, padded } from './effects-latency.ts'
 import { connectRewriteSends } from './effects-loop-control.ts'
 import { createVoice, prepareAcoustic } from './voices.ts'
 import { decodeSample, sampleIds } from './samples.ts'
@@ -138,6 +139,7 @@ export function buildGraph(
   start: number,
   offset: number,
   offline = false,
+  range?: [number, number],
 ) {
   const patch = project.patch!
   const dt = 15 / project.bpm
@@ -148,8 +150,14 @@ export function buildGraph(
   const origin = at(offset)
   const timeOf = (step: number) => start + (at(step) - origin)
   const positionAt = (time: number) => stepAt(origin + Math.max(0, time - start))
-  const liveStep = () => positionAt(ctx.currentTime) % count
+  // Keep the graph, oscillators, delays and releases alive at a loop boundary.
+  // Event positions stay in project coordinates while audio time never wraps.
+  const from = range?.[0] ?? 0
+  const until = range?.[1] ?? count
+  const period = until - from
+  const liveStep = () => from + ((positionAt(ctx.currentTime) - from) % period)
   const controlled = scheduledGates(patch)
+  const latency = latencyPlan(patch, ctx.sampleRate)
   if (!offline) configureSpeakers(ctx, patch, controlled)
   const byId = samples.byId ?? new Map<string, AudioBuffer>()
   const units = new Map<string, Unit>()
@@ -193,7 +201,7 @@ export function buildGraph(
       return providerUnit(
         ctx,
         n,
-        project,
+        range ? { ...project, patch: { ...patch, bars: (until * (patch.bars ?? 8)) / count } } : project,
         start,
         offset,
         offline,
@@ -213,13 +221,13 @@ export function buildGraph(
     if (kind === 'vocoderCarrier' && patch.cables.some((c) => c.to === n.id && c.port === 'audio'))
       return externalCarrier(ctx, n)
     if (n.clips?.length && ['beats', 'sampleCanvas'].includes(kind))
-      return clipUnit(ctx, n, byId, dt, count, clock)
+      return clipUnit(ctx, n, byId, dt, until, clock)
     if (['trackIn', 'input', 'bus', 'output'].includes(kind)) {
       const g = makeGain(n.params.gain)
       if (kind === 'output') {
         const insert = makeGain(patch.nodes.find((v) => v.id === n.id)?.bypass ? 0 : 1)
         permissions.set(n.id, insert.gain)
-        assignOutput(ctx, g.connect(insert), master, n, offline)
+        assignOutput(ctx, padded(ctx, g.connect(insert), latency.outputs.get(n.id)), master, n, offline)
       }
       if (kind === 'trackIn') tracks[n.params.track].connect(g)
       if (kind === 'input' && performanceIO.input?.active && ctx instanceof AudioContext) {
@@ -352,6 +360,7 @@ export function buildGraph(
       'oscillator',
       'fmSynth',
       'acoustic',
+      'instrumentBank',
       'karplusStrong',
       'additive',
       'sampler',
@@ -457,6 +466,7 @@ export function buildGraph(
             'oscillator',
             'fmSynth',
             'acoustic',
+            'instrumentBank',
             'karplusStrong',
             'additive',
             'sampler',
@@ -485,9 +495,9 @@ export function buildGraph(
     scheduled = Math.max(scheduled, stepAt(at(now) - 0.045))
     const horizon = offline ? count : stepAt(at(now) + 0.21)
     while (scheduled < horizon) {
-      const cycle = Math.floor(scheduled / count)
-      const base = cycle * count
-      const end = Math.min(horizon, base + count)
+      const cycle = Math.floor((scheduled - from) / period)
+      const base = cycle * period
+      const end = Math.min(horizon, base + until)
       if (cycle !== currentCycle) {
         streams = noteStream(project, cycle)
         currentCycle = cycle
@@ -496,7 +506,7 @@ export function buildGraph(
           for (const [key, points] of Object.entries(n.automation ?? {})) {
             const params = paramsFor(n.id, key)
             if (!params.length || !points.length) continue
-            const sorted = points.toSorted((a, b) => a.step - b.step).filter((p) => p.step < count)
+            const sorted = points.toSorted((a, b) => a.step - b.step).filter((p) => p.step < until)
             const first = sorted.findLast((p) => base + p.step <= scheduled)
             const origin = timeOf(scheduled)
             for (const param of params) {
@@ -519,7 +529,7 @@ export function buildGraph(
             const value = key === '$enabled' ? Number(!target.bypass) : target.params[key]
             if (value != null) change({ target: id, key, value, step: 0 }, begin)
           }
-          for (const c of commands) if (c.step < count) change(c, Math.max(begin, timeOf(base + c.step)))
+          for (const c of commands) if (c.step < until) change(c, Math.max(begin, timeOf(base + c.step)))
         }
       }
       for (const [id] of sinks())
@@ -625,7 +635,7 @@ export function buildGraph(
         source.connect(amp)
         if (dest instanceof AudioParam)
           for (const param of paramsFor(c.to, c.port.slice(1))) amp.connect(param)
-        else amp.connect(dest)
+        else padded(ctx, amp, latency.delays.get(c)).connect(dest)
         dispose.push(() => amp.disconnect())
       }
     }
@@ -650,6 +660,7 @@ export function buildGraph(
   let previous = patch
   return {
     tracks,
+    latency,
     keys,
     outputs,
     refresh(next: Patch) {
@@ -687,6 +698,7 @@ export function buildGraph(
         if (patch.nodes.some((n) => n.kind === 'midiOutput' || Object.hasOwn(hardwareSpecs, n.kind)))
           muteNotes()
         master.gain.cancelAndHoldAtTime(time)
+        master.gain.setValueAtTime(Math.max(0, Math.min(1, (time - start) / 0.012)), time)
         master.gain.linearRampToValueAtTime(0, time + 0.012)
         window.setTimeout(cleanup, Math.max(0, (time - ctx.currentTime) * 1000) + 65)
       } else cleanup()

@@ -76,13 +76,20 @@ class TestInstrument:
         return audio
 
 
-def host(effect, label: str, studio_port: int, *, instrument=False):
+def host(effect, label: str, studio_port: int, *, instrument=False, controls=()):
     import numpy as np
     from websockets.exceptions import ConnectionClosed
     from websockets.sync.server import serve
 
     token = secrets.token_urlsafe(24)
     lock = threading.Lock()
+    if len(controls) > 24:
+        raise ValueError("Choose at most 24 live controls")
+    exposed = {}
+    for key in controls:
+        if not key or len(key) > 96 or key not in effect.parameters:
+            raise ValueError(f"Invalid live parameter {key!r}. Check vst-info.")
+        exposed[key] = effect.parameters[key]
 
     def receive(ws):
         acquired = False
@@ -109,9 +116,22 @@ def host(effect, label: str, studio_port: int, *, instrument=False):
             reply = {"ready": True, "frames": FRAMES, "effect": label}
             if instrument:
                 reply["instrument"] = True
+            if exposed:
+                reply["controls"] = {key: float(v.raw_value) for key, v in exposed.items()}
             ws.send(json.dumps(reply))
             reset = True
             for packet in ws:
+                if exposed and isinstance(packet, str) and packet.startswith("{"):
+                    control = json.loads(packet)
+                    if not isinstance(control, dict) or set(control) != {"control", "value"}:
+                        raise ValueError("Invalid parameter request")
+                    key, value = control["control"], control["value"]
+                    if (not isinstance(key, str) or key not in exposed or
+                            type(value) not in (float, int) or not 0 <= value <= 1):
+                        raise ValueError("Parameter unavailable or outside 0..1")
+                    exposed[key].raw_value = value
+                    ws.send(json.dumps({"control": key, "value": float(exposed[key].raw_value)}))
+                    continue
                 if instrument:
                     result = effect.process(midi_messages=decode_notes(packet, rate),
                                             duration=FRAMES / rate, sample_rate=rate, num_channels=2,
@@ -161,10 +181,14 @@ def main():
     mode.add_argument("--gain-db", type=float, help="Pedalboard gain for a local loop test, -60 to 6 dB")
     parser.add_argument("--name", help="For a bundle containing multiple plugins")
     parser.add_argument("--set", action="append", default=[], metavar="PARAM=RAW_VALUE")
+    parser.add_argument("--control", action="append", default=[], metavar="PARAM",
+                        help="Expose one normalized VST3 control to the paired studio. Repeat for more.")
     parser.add_argument("--studio-port", type=_port, default=os.getenv("WIRELUDE_PORT", "4317"))
     args = parser.parse_args()
     instrument = args.instrument is not None or args.test_instrument
     path = args.instrument or args.plugin
+    if args.control and not path:
+        parser.error("--control requires --plugin or --instrument")
     if path is not None:
         effect = load_vst3(path, args.name, instrument=instrument)
         set_vst_params(effect, args.set)
@@ -180,7 +204,7 @@ def main():
         from pedalboard import Gain
         effect = Gain(gain_db=args.gain_db)
         label = f"Gain {args.gain_db:g} dB"
-    host(effect, label, args.studio_port, instrument=instrument)
+    host(effect, label, args.studio_port, instrument=instrument, controls=args.control)
 
 
 if __name__ == "__main__":

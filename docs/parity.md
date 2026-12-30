@@ -4,7 +4,7 @@
 
 逐项核对 [ModuleFactory](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/ModuleFactory.cpp) 与 [EffectFactory](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/EffectFactory.cpp) 的注册标识，参考[官方手册](https://www.bespokesynth.com/docs/)和[上游功能说明](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/autodoc/module_documentation.json)。[库存快照](inventory.json)包含 204 个常规模块、17 个效果和 30 个隐藏项。隐藏项单列，可能含内部工具和实验功能。
 
-WIRELUDE 目前注册 256 种[图节点](../src/patch.ts)。在 Find module 中搜索表内的代码名，或按给出的菜单路径操作。界面名称与代码名差异较大时两者并列。多项可共享入口，同一任务也可能需要多个节点。表中数量按上游条目统计，不能换算成功能或音质还原率。
+WIRELUDE 目前注册 259 种[图节点](../src/patch.ts)。在 Find module 中搜索表内的代码名，或按给出的菜单路径操作。界面名称与代码名差异较大时两者并列。多项可共享入口，同一任务也可能需要多个节点。表中数量按上游条目统计，不能换算成功能或音质还原率。
 
 ## 对接方式
 
@@ -301,7 +301,7 @@ WIRELUDE 目前注册 256 种[图节点](../src/patch.ts)。在 Find module 中�
 | `loopstorer` | Loop bank<br>`loopStorer` | 节点 | 支持 16 个按需分配的立体声槽位，可存入、调用、切换或重写关联循环。项目保存包含各槽实际波形和长度。 槽位固定为 16 个可选位置。使用独立样本 ID，不能读取上游二进制存档。 | [专项 46](verification.md#loopstorer) |
 | `pitchchorus` | `pitchChorus` | 节点 | 五声部按序分配，满员不抢音。默认等增益起落各 100 毫秒，保留原声。可选八声部力度响应。Spectral 共用立体声频谱分析，Legacy 保留原双读头算法。 移调限制在正负两个八度。音符开关按渲染块调度，频谱窗随采样率采用 1024、2048 或 4096 帧，移调声部有处理延迟。未与上游作逐样本对照。 | [专项 47](verification.md#pitchchorus) |
 | `combogrid` | `comboGrid` | 外接 | 最多四个 8×8 MIDI 网格横排、竖排或 2×2 组合，须指定设备与地址。未连真机。 | [模拟](../tests/controllers.test.ts) |
-| `plugin` | VST3 bridge<br>`plugin` | 外接 | 显式本机配对后可接立体声 VST3 效果或乐器，支持音符和力度。无原生界面，导出需先录回。测试使用内置增益和测试振荡器。 | [乐器与效果桥](../tests/plugin-browser.mjs) |
+| `plugin` | VST3 bridge<br>`plugin` | 外接 | 显式本机配对后可接立体声 VST3 效果或乐器，支持音符和力度。无原生界面，导出需先录回。测试含内置增益、测试振荡器和 Windows x64 自编 VST3 增益插件。 | [乐器与效果桥](../tests/plugin-browser.mjs) |
 | `samplefinder` | `sampleFinder` | 节点 | Sample finder 支持波形拖选、局部放大、偏移、反转、调速、1–16 小节适配、按键试听和保存切片。 保存到浏览器采样库的切片取自调速前素材。按小节对齐会同时改变音高。 | [专项 48](verification.md#samplefinder) |
 | `producer` | Bar editor<br>`producer` | 节点 | Bar editor 从所选时段及标记的小节数推算 BPM，按键触发保留的小节或连续播放，可跳过指定小节、适配工程速度并保存或导出拼接结果。 按等长小节切分，未实现独立缩放编辑器、逐段滤波或原版文件写回。导出保留原速。 | [专项 49](verification.md#producer) |
 | `chaosengine` | Chord progression<br>`chaosEngine` | 节点 | Chord progression 可编辑四个段落，插入、替换或删除和弦，选择三和弦或七和弦、转位、停留时长、固定位置及种子变异。 仅在当前节点内使用四种调式。没有原版歌曲数据库、全局调性切换或吉他指板。 | [专项 50](verification.md#chaosengine) |
@@ -331,6 +331,6 @@ WIRELUDE 目前注册 256 种[图节点](../src/patch.ts)。在 Find module 中�
 
 另有以下注册名没有作为对照表的主入口或接线组成项单列。它们不计入上游条目，也不代表独有功能。
 
-`acoustic`、`additive`、`analogTape`、`bus`、`chordFollow`、`chorus`、`convolutionRoom`、`crossfade`、`diatonicChord`、`flanger`、`mastering`、`noise`、`noteScript`、`noteSwing`、`phaser`、`pitchMirror`、`pulseDivider`、`pulseLogic`、`pulseMultiply`、`randomWalk`、`retrograde`、`sampleHold`、`scale`、`sidechain`、`stereoSpace`、`stereoWidth`、`trackIn`、`trackNotes`
+`acoustic`、`additive`、`analogTape`、`bandCompressor`、`bus`、`chordFollow`、`chorus`、`convolutionRoom`、`crossfade`、`diatonicChord`、`dynamicEq`、`flanger`、`instrumentBank`、`mastering`、`noise`、`noteScript`、`noteSwing`、`phaser`、`pitchMirror`、`pulseDivider`、`pulseLogic`、`pulseMultiply`、`randomWalk`、`retrograde`、`sampleHold`、`scale`、`sidechain`、`stereoSpace`、`stereoWidth`、`trackIn`、`trackNotes`
 
 在项目根目录执行 `node scripts/parity.mjs`，从本地库存和注册表重建此文件。执行 `node scripts/parity.mjs --check` 只核对内容。若升级上游版本，先审阅[库存提取脚本](../scripts/inventory.mjs)和注册变化，再修改[逐项说明](../scripts/parity.mjs)。生成器检查重复、遗漏、入口、引用和已注册名称。对本轮 11 项还会检查对应源码和测试中的关键语句。行为描述仍需人工复核。

@@ -68,14 +68,14 @@ const code = await build({
   `,
   },
 })
-const server = spawn(
-  python,
-  ['-B', 'scripts/plugin.py', '--gain-db', '-6.0206', '--studio-port', studioPort],
-  {
-    windowsHide: true,
-    stdio: ['ignore', 'pipe', 'inherit'],
-  },
-)
+const probe = process.argv[2] === '--probe' ? process.argv[3] : undefined
+const args = probe
+  ? ['--plugin', probe, '--set', 'probe=0.5', '--control', 'probe']
+  : ['--gain-db', '-6.0206']
+const server = spawn(python, ['-B', 'scripts/plugin.py', ...args, '--studio-port', studioPort], {
+  windowsHide: true,
+  stdio: ['ignore', 'pipe', 'inherit'],
+})
 const instrument = spawn(
   python,
   ['-B', 'scripts/plugin.py', '--test-instrument', '--studio-port', studioPort],
@@ -103,7 +103,7 @@ try {
   browser = await chromium.launch({
     channel: process.env.WIRELUDE_BROWSER || 'chrome',
     headless: true,
-    args: ['--autoplay-policy=no-user-gesture-required'],
+    args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'],
   })
   const page = await browser.newPage({ locale: 'en-US' })
   const errors = []
@@ -123,6 +123,13 @@ try {
   await page.waitForFunction(() => Math.abs(window.amplitude() - 0.1) < 0.001, null, { timeout: 5000 })
   assert.equal(sockets, 1)
   assert.equal(await input.count(), 0)
+  if (probe) {
+    const slider = page.getByRole('slider', { name: 'probe' })
+    await slider.fill('0.25')
+    await page.waitForFunction(() => Math.abs(window.amplitude() - 0.05) < 0.001, null, { timeout: 5000 })
+    await page.getByText('0.250', { exact: true }).waitFor({ timeout: 3000 })
+    console.log('VST3 native probe · gain 0.5 → 0.25, browser return 0.1 → 0.05')
+  }
   await page.getByText('Disconnect plugin', { exact: true }).click()
   await page.waitForFunction(() => window.amplitude() === 0, null, { timeout: 3000 })
   await input.fill(JSON.parse((await codeLine)[0]).code)

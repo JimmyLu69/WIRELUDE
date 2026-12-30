@@ -1,0 +1,46 @@
+export const mixPresets: Record<string, Record<string, Record<string, number>>> = {
+  dynamicEq: {
+    'De-esser': {
+      frequency: 6750,
+      q: 1.25,
+      threshold: -32,
+      ratio: 5,
+      attack: 1,
+      release: 65,
+      range: -9,
+      lookahead: 2,
+    },
+    'Low resonance': {
+      frequency: 135,
+      q: 2.2,
+      threshold: -21,
+      range: -6,
+      ratio: 4,
+      attack: 15,
+      release: 150,
+    },
+    Presence: { frequency: 2450, q: 0.8, threshold: -38, ratio: 1.6, range: 3, attack: 9, release: 125 },
+  },
+  bandCompressor: {
+    'Low end': { lowCut: 145, lowThreshold: -27, lowRatio: 4, midRatio: 1, highRatio: 1, lowAttack: 18 },
+    Percussion: {
+      lowAttack: 32,
+      midAttack: 22,
+      highAttack: 6,
+      lowRatio: 3,
+      midRatio: 3,
+      highRatio: 3,
+      mix: 0.7,
+    },
+    Mastering: {
+      lowThreshold: -16,
+      midThreshold: -17,
+      highThreshold: -22,
+      lowRatio: 1.4,
+      midRatio: 1.3,
+      highRatio: 1.5,
+      knee: 12,
+      lookahead: 3,
+    },
+  },
+}

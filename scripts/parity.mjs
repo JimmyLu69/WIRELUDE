@@ -280,7 +280,7 @@ takerecorder=+ 整合 可手动录取所选信号，重录后在采样库中选�
 loopStorer 专项
 pitchChorus 专项
 comboGrid 外接 最多四个 8×8 MIDI 网格横排、竖排或 2×2 组合，须指定设备与地址。未连真机。
-plugin 外接 显式本机配对后可接立体声 VST3 效果或乐器，支持音符和力度。无原生界面，导出需先录回。测试使用内置增益和测试振荡器。
+plugin 外接 显式本机配对后可接立体声 VST3 效果或乐器，支持音符和力度。无原生界面，导出需先录回。测试含内置增益、测试振荡器和 Windows x64 自编 VST3 增益插件。
 sampleFinder 专项
 producer 专项
 chaosEngine 专项
@@ -825,7 +825,7 @@ const report = [
   '',
   '## 音色与效果器专项',
   '',
-  '0.6 增加五类扩展模块。它们用于补齐声音制作流程，单独验证，不计入上游模块数量。',
+  '0.6 和 0.7 增加实录音色、处理与测量模块。它们用于补齐声音制作流程，单独验证，不计入上游模块数量。',
   '',
   '| 上游对照 | WIRELUDE 新增能力 | 复核 |',
   '| --- | --- | --- |',
@@ -835,8 +835,13 @@ const report = [
   '| Compressor、Output | [母带处理](space.md)，电平、响度、预读与峰值控制 | [已知电平的合成信号](../tests/space.browser.mjs) |',
   '| Pitch Shift、Pitch Chorus | [低延迟模式与整链性能](latency.md) | [四种采样率](../tests/pitch-latency.browser.mjs) |',
   '| 听感评测 | [ABX 盲听](listening.md)，工程、实录音色与本地音频 | [盲标、统计和工程不变性](../tests/listening.browser.mjs) |',
+  '| Output、Gain Stage | [真峰值保护、平滑切换与过载定位](safety.md) | [监听与离线输出](../tests/safety.browser.mjs) |',
+  '| Sampler、Sample Player | [SFZ、SF2、自制音区与踏板](instrument-lab.md) | [导入、打包、重载和演奏](../tests/instrument-lab.browser.mjs) |',
+  '| EQ、Compressor、Recorder | [动态均衡、分段压缩、分轨、延迟补偿](mix-tools.md) | [频响与同步](../tests/mix-tools.browser.mjs) |',
+  '| VST Plugin | [本机插件桥](mix-tools.md) | [Windows 测试插件往返](../tests/vst3-native.mjs) |',
+  '| Agent 反馈 | [混音检查与复测](feedback.md) | [MCP、CLI、离线网页与等响度文件](../tests/feedback.browser.mjs) |',
   '',
-  '构建后运行 `npm run test:production`。新算法与自带录音不属于下表的原生逐样本比较，性能数据不代表声卡往返延迟。',
+  '构建后运行 `npm run test:production`、`npm run test:mix`。VST3 测试单独执行。`npm run test:mix` 覆盖其余四项。 新算法与自带录音不属于下表的原生逐样本比较，性能数据不代表声卡往返延迟。',
   '',
   '本组在[完整对照表](parity.md)中覆盖 ' +
     soundCases.size +

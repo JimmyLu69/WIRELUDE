@@ -1,5 +1,6 @@
 import { acousticPresets } from './voices-acoustic.ts'
 import { spacePresets } from './space-presets.ts'
+import { mixPresets } from './mix-presets.ts'
 import { tapePresets } from './tape-presets.ts'
 import type { PatchNode } from './patchTypes'
 import { makeNode } from './patch.ts'
@@ -13,6 +14,7 @@ const recipes: Record<string, Record<string, Params>> = {
   acoustic: acousticPresets,
   analogTape: tapePresets,
   ...spacePresets,
+  ...mixPresets,
   oscillator: {
     'Glass filament': {
       wave: 0,

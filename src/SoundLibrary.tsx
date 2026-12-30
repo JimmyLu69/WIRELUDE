@@ -19,6 +19,8 @@ const bank = [
   'analogTape',
   'stereoSpace',
   'mastering',
+  'dynamicEq',
+  'bandCompressor',
   'freeverb',
   'delay',
   'multiTapDelay',

@@ -13,6 +13,8 @@ const usage = `node --import tsx server/cli.ts <command>
   playback play|stop|original|preview [step]
   template chamber                      Print the acoustic ensemble patch
   modules [kind]                        List modules or get one module's ports and parameters
+  listen <revision> [--propose|--preview|--compare] [--export] [--target -16] [--ceiling -1.5] [--passes 0..3] [--focus bass]
+                                       Measure, adjust and re-render. No session writes without --propose.
   render <revision> [preview]           Export current project or draft to artifacts/
 
 edits = a JSON array, its file path, or - for stdin. Steps are absolute sixteenths (0–127).
@@ -34,6 +36,29 @@ async function main([command, arg, data, ...rest]: string[]) {
   if (!Number.isSafeInteger(revision) || revision < 0) throw new Error(usage)
   const author = 'CLI'
   switch (command) {
+    case 'listen': {
+      const opts: Record<string, unknown> = { revision }
+      const flags = data === undefined ? [] : [data, ...rest]
+      const names = new Map([
+        ['--target', 'targetLufs'],
+        ['--ceiling', 'ceilingDb'],
+        ['--passes', 'passes'],
+        ['--focus', 'focus'],
+      ])
+      while (flags.length) {
+        const flag = flags.shift()!
+        if (flag === '--compare' || flag === '--propose' || flag === '--preview' || flag === '--export')
+          opts[flag === '--export' ? 'exportPair' : flag.slice(2)] = true
+        else {
+          const key = names.get(flag)
+          if (!key || !flags.length) throw Error(usage)
+          const value = flags.shift()!
+          opts[key] = key === 'focus' ? value : Number(value)
+        }
+      }
+      const { listen, listenSchema } = await import('./render.ts')
+      return listen(listenSchema.parse(opts), author)
+    }
     case 'render':
       if (rest.length || (data !== undefined && data !== 'preview')) throw Error(usage)
       return (await import('./render.ts')).bounce(revision, data === 'preview')

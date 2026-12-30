@@ -5,6 +5,10 @@ import { songClock, type SongClock } from './songClock.ts'
 import { MonitorClick, clickMeter, type ClickMeter, type ClickSettings } from './metronome.ts'
 import type { Note, Project, Track, Wave } from './types.ts'
 import { drumChoke, drumIndex, trackDrum } from './voices-drums.ts'
+import { protectMonitor, protectRender, type OutputStats, type OutputMeter } from './output-safety.ts'
+import { latencyPlan } from './effects-latency.ts'
+import { decodeSample, sampleIds } from './samples.ts'
+export type { OutputStats } from './output-safety.ts'
 
 const STEPS = 128
 const TAU = 2 * Math.PI
@@ -15,6 +19,15 @@ const gain = (ctx: BaseAudioContext, value = 1) => {
   const node = ctx.createGain()
   node.gain.value = value
   return node
+}
+
+// An explicit anchor matters when the last event is a completed linear ramp.
+// A second ramp alone would begin at that old endpoint, jumping at Stop.
+function glide(param: AudioParam, value: number, now: number, duration: number) {
+  const held = param.value
+  param.cancelScheduledValues(now)
+  param.setValueAtTime(held, now)
+  param.linearRampToValueAtTime(value, now + duration)
 }
 
 function drumWave(wave: Wave, phase: number) {
@@ -190,18 +203,49 @@ export async function instrument(track: Track, bpm: number, rate: number, clock?
   }
 }
 
-function masterBus(ctx: BaseAudioContext, output: AudioNode, volume: number) {
-  // Unity up to the knee, then gentle saturation with headroom for WAV output.
-  const sat = ctx.createWaveShaper()
-  sat.curve = Float32Array.from({ length: 8193 }, (_, i) => {
-    const x = (i / 4096 - 1) * 3
-    const a = Math.abs(x)
-    return a <= 0.58 ? x : Math.sign(x) * (0.58 + 0.4 * Math.tanh((a - 0.58) / 0.4))
-  })
-  const input = gain(ctx, 1 / 3)
+function masterBus(ctx: BaseAudioContext, volume: number) {
+  const input = gain(ctx)
   const master = gain(ctx, clamp(volume))
-  input.connect(sat).connect(master).connect(output)
-  return { input, master }
+  const sum = gain(ctx)
+  input.connect(master).connect(sum)
+  return { input, master, sum }
+}
+
+// Keep the native source's exact period. At a cut, splice a few milliseconds
+// of the material immediately preceding loopStart into the tail. No shortened
+// bar, no second transient at the downbeat, and no changes to the cached stem.
+const joins = new WeakMap<AudioBuffer, { start: number; end: number; buffer: AudioBuffer }>()
+export function joinLoop(buffer: AudioBuffer, range?: [number, number]) {
+  const start = range ? Math.round((buffer.length * range[0]) / STEPS) : 0
+  const end = range ? Math.round((buffer.length * range[1]) / STEPS) : buffer.length
+  const n = Math.min(Math.round(buffer.sampleRate * 0.005), Math.floor((end - start) / 4))
+  if (n < 2) return buffer
+  const prior = joins.get(buffer)
+  if (prior?.start === start && prior.end === end) return prior.buffer
+  let discontinuity = false
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch)
+    if (Math.abs(data[end - 1] - data[start]) > 0.0001) discontinuity = true
+  }
+  if (!discontinuity) return buffer
+  const copy = new AudioBuffer({
+    numberOfChannels: buffer.numberOfChannels,
+    length: buffer.length,
+    sampleRate: buffer.sampleRate,
+  })
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch)
+    const out = copy.getChannelData(ch)
+    out.set(data)
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1)
+      const w = t * t * (3 - 2 * t)
+      const j = end - n + i
+      out[j] += w * (data[Math.max(0, start - n + i)] - data[j])
+    }
+  }
+  joins.set(buffer, { start, end, buffer: copy })
+  return copy
 }
 
 // This exact graph also runs in the offline WAV renderer.
@@ -213,13 +257,14 @@ export function channel(
   step: number,
   range?: [number, number],
   clock?: SongClock,
+  singlePass: boolean | number = false,
 ) {
   const source = ctx.createBufferSource()
-  source.buffer = buffer
-  source.loop = true
+  source.buffer = singlePass === true ? buffer : joinLoop(buffer, range)
+  source.loop = singlePass !== true
   if (range) {
-    source.loopStart = (buffer.duration * range[0]) / STEPS
-    source.loopEnd = (buffer.duration * range[1]) / STEPS
+    source.loopStart = Math.round((buffer.length * range[0]) / STEPS) / buffer.sampleRate
+    source.loopEnd = Math.round((buffer.length * range[1]) / STEPS) / buffer.sampleRate
   }
   const filter = ctx.createBiquadFilter()
   filter.type = 'lowpass'
@@ -255,6 +300,7 @@ export function channel(
   const offset = clock ? clock.at(step) : (step / STEPS) * buffer.duration
   if (clock) source.playbackRate.value = buffer.duration / clock.duration
   source.start(start, offset)
+  if (typeof singlePass === 'number') source.stop(start + singlePass)
   lfo.start(start)
   fade.gain.setValueAtTime(0, start)
   fade.gain.linearRampToValueAtTime(1, start + (step ? 0.016 : 0.002))
@@ -266,7 +312,10 @@ export function channel(
       const now = ctx.currentTime
       function ramp(param: AudioParam, value: number) {
         if (initial) param.value = value
-        else param.setTargetAtTime(value, now, 0.01)
+        else {
+          param.cancelAndHoldAtTime(now)
+          param.setTargetAtTime(value, now, 0.01)
+        }
       }
       const depth = track.lfoTarget === 'volume' ? 0.5 * track.lfoDepth : 0
       ramp(filter.frequency, track.cutoff)
@@ -283,16 +332,45 @@ export function channel(
       initial = false
     },
     stop(when: number) {
-      fade.gain.cancelAndHoldAtTime(when)
-      fade.gain.linearRampToValueAtTime(0, when + 0.016)
+      glide(fade.gain, 0, when, 0.016)
       source.stop(when + 0.02)
       lfo.stop(when + 0.02)
-      window.setTimeout(() => fade.disconnect(), 80)
+      source.onended = () => fade.disconnect()
     },
   }
 }
 
 type Channel = ReturnType<typeof channel>
+
+function fitTrack(buffer: AudioBuffer, span: number, range: [number, number] | undefined, step: number) {
+  const [a, b] = range ?? [0, span]
+  const from = wrap(a),
+    length = b - a
+  if (length % STEPS === 0) return { buffer, step: wrap(step), range: undefined }
+  if (from + length <= STEPS)
+    return { buffer, step: wrap(step), range: [from, from + length] as [number, number] }
+  // A region can cross the end of the eight-bar arrangement. Materialize
+  // only that region, within the same duration limit as tempo-mapped input.
+  const frames = Math.round((buffer.length * length) / STEPS)
+  if (frames > buffer.sampleRate * 300) return { buffer, step: wrap(step), range: undefined }
+  const cut = new AudioBuffer({
+    length: frames,
+    numberOfChannels: buffer.numberOfChannels,
+    sampleRate: buffer.sampleRate,
+  })
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch)
+    const out = cut.getChannelData(ch)
+    let start = Math.round((buffer.length * from) / STEPS)
+    for (let i = 0; i < frames;) {
+      const n = Math.min(data.length - start, frames - i)
+      out.set(data.subarray(start, start + n), i)
+      i += n
+      start = 0
+    }
+  }
+  return { buffer: cut, step: ((step - a) * STEPS) / length, range: undefined }
+}
 type Run = {
   project: Project
   start: number
@@ -322,6 +400,8 @@ function position(run: Run, time: number) {
 export class Engine {
   private ctx?: AudioContext
   private mix?: ReturnType<typeof masterBus>
+  private guard?: ReturnType<typeof protectMonitor>
+  private warmTimer?: number
   private meter?: AnalyserNode
   private spectrum = new Uint8Array(1024)
   private volume = 0.8
@@ -342,9 +422,76 @@ export class Engine {
       this.meter.maxDecibels = -14
       this.meter.minDecibels = -84
       this.meter.connect(ctx.destination)
-      this.mix = masterBus(ctx, this.meter, this.volume)
+      this.mix = masterBus(ctx, this.volume)
+      this.guard = protectMonitor(ctx, this.mix.sum, this.meter)
     }
     return ctx
+  }
+
+  getOutputStatus(): OutputMeter {
+    return (
+      this.guard?.read() ?? {
+        mode: 'idle',
+        truePeak: 0,
+        reductionDb: 0,
+        warning: false,
+        gaps: 0,
+        rate: 0,
+        latency: 0,
+      }
+    )
+  }
+
+  // Decode only the selected local sources. Do not initialize MIDI, plugins,
+  // live inputs or a device output as a side effect of opening a document.
+  prewarm(project: Project) {
+    window.clearTimeout(this.warmTimer)
+    if (this.run) return
+    this.warmTimer = window.setTimeout(() => {
+      if (this.run) return
+      const rate = this.ctx?.sampleRate ?? 48000
+      const clock = songClock(project.patch)
+      const work: Promise<unknown>[] = []
+      const ctx = new OfflineAudioContext(2, 1, rate)
+      const nodes = project.patch?.nodes.filter((n) => !n.bypass) ?? []
+      const banks = new Set(nodes.filter((n) => n.kind === 'acoustic').map((n) => n.params.instrument))
+      for (const id of [...banks].slice(0, 3)) work.push(prepareAcoustic(ctx, id))
+      for (const id of [...new Set(nodes.flatMap(sampleIds))].slice(0, 4)) work.push(decodeSample(ctx, id))
+      if (
+        (!project.patch || nodes.some((n) => n.kind === 'trackIn')) &&
+        (clock?.duration ?? stepTime(project.bpm) * STEPS) <= 32
+      )
+        work.push(...this.dryTracks(project, rate, clock))
+      void Promise.allSettled(work)
+    }, 300)
+  }
+
+  private dryTracks(project: Project, rate: number, clock?: SongClock) {
+    const { bpm, tracks, patch } = project
+    if (patch && !patch.nodes.some((n) => n.kind === 'trackIn')) return []
+    return tracks.map((track, i) => {
+      const { id, wave, attack, release, notes } = track
+      const key = JSON.stringify([
+        rate,
+        bpm,
+        id,
+        wave,
+        attack,
+        release,
+        track.drumKit,
+        track.acoustic,
+        notes,
+        clock?.signature,
+      ])
+      if (this.cache[i]?.key !== key) {
+        const buffer = instrument(track, bpm, rate, clock)
+        this.cache[i] = { key, buffer }
+        void buffer.catch(() => {
+          if (this.cache[i]?.buffer === buffer) delete this.cache[i]
+        })
+      }
+      return this.cache[i].buffer
+    })
   }
 
   // Monitor through the same mute, gain and safety stage as the session.
@@ -352,7 +499,7 @@ export class Engine {
   audition(render: () => Promise<AudioBuffer>, done: (error?: unknown) => void) {
     this.preview?.cancel()
     const ctx = this.audioContext()
-    let source: AudioBufferSourceNode | undefined
+    let source: AudioBufferSourceNode | undefined, level: GainNode | undefined
     const finish = (error?: unknown) => {
       if (this.preview !== request) return
       this.preview = undefined
@@ -361,27 +508,35 @@ export class Engine {
     const request = {
       cancel: () => {
         if (this.preview !== request) return
-        if (source) {
-          source.onended = null
-          source.stop()
-          source.disconnect()
+        if (source && level) {
+          const now = ctx.currentTime + 0.003
+          glide(level.gain, 0, now, 0.006)
+          source.stop(now + 0.007)
         }
         finish()
       },
     }
     this.preview = request
-    void Promise.all([ctx.resume(), render()])
+    void Promise.all([ctx.resume(), render(), this.guard!.ready])
       .then(([, buffer]) => {
         if (this.preview !== request) return
         const player = ctx.createBufferSource()
         source = player
         player.buffer = buffer
-        player.connect(this.mix!.input)
+        const now = ctx.currentTime + 0.005
+        const edge = Math.min(0.004, buffer.duration / 3)
+        const envelope = (level = gain(ctx, 0))
+        envelope.gain.setValueAtTime(0, now)
+        envelope.gain.linearRampToValueAtTime(1, now + edge)
+        envelope.gain.setValueAtTime(1, now + buffer.duration - edge)
+        envelope.gain.linearRampToValueAtTime(0, now + buffer.duration)
+        player.connect(envelope).connect(this.mix!.input)
         player.onended = () => {
           player.disconnect()
+          envelope.disconnect()
           finish()
         }
-        player.start()
+        player.start(now)
       })
       .catch(finish)
     return request.cancel
@@ -433,35 +588,25 @@ export class Engine {
               },
             ])
           : undefined
-        const rebuild = run.topology !== topology
-        const samples = await prepareGraph(ctx, p)
-        const buffers = await Promise.all(
-          (clock && !patch?.nodes.some((n) => n.kind === 'trackIn') ? [] : tracks).map((track, i) => {
-            const { id, wave, attack, release, notes } = track
-            const key = JSON.stringify([
-              bpm,
-              id,
-              wave,
-              attack,
-              release,
-              track.drumKit,
-              track.acoustic,
-              notes,
-              clock?.signature,
-            ])
-            if (this.cache[i]?.key !== key) {
-              this.cache[i] = { key, buffer: instrument(track, bpm, ctx.sampleRate, clock) }
-            }
-            return this.cache[i].buffer
-          }),
-        )
+        const range =
+          !clock && this.arrangementLoop && this.arrangementLoop[1] <= span ? this.arrangementLoop : undefined
+        const changed = run.range !== range
+        const rebuild = run.topology !== topology || (!!patch && changed)
+        const [samples, buffers] = await Promise.all([
+          prepareGraph(ctx, p),
+          Promise.all(this.dryTracks(p, ctx.sampleRate, clock)),
+          this.guard!.ready,
+        ])
         if (this.run !== run) return
         if (tracks !== run.project.tracks || bpm !== run.project.bpm || patch !== run.project.patch) continue
         const start = ctx.currentTime + 0.018
-        // Direct tracks can repeat a bar range on the audio clock, even when
-        // the browser suspends painting. Patch graphs have their own clocks.
-        const range = patch ? undefined : this.arrangementLoop
-        const changed = run.range !== range
+        if (
+          range !==
+          (!clock && this.arrangementLoop && this.arrangementLoop[1] <= span
+            ? this.arrangementLoop
+            : undefined)
+        )
+          continue
         let step = wrap(position(run, start), span)
         const newSong = clock && Number.isFinite(run.start) && clock.selection !== run.clock?.selection
         if (
@@ -478,7 +623,10 @@ export class Engine {
         if (clock || !patch) run.pausedSong = undefined
         if (range && (step < range[0] || step >= range[1])) step = range[0]
         if (rebuild) {
-          const next = patch ? buildGraph(ctx, p, this.mix!.input, samples, start, step) : undefined
+          const next = patch
+            ? buildGraph(ctx, p, this.mix!.input, samples, start, step, false, range)
+            : undefined
+          this.guard!.configure()
           run.graph?.stop(start)
           run.graph = next
           run.topology = topology
@@ -491,15 +639,20 @@ export class Engine {
         buffers.forEach((buffer, i) => {
           if (!rebuild && !changed && run.channels[i]?.buffer === buffer) return
           run.channels[i]?.stop(start)
+          const source =
+            !clock && patch
+              ? fitTrack(buffer, span, range, step)
+              : { buffer, step: clock ? step : wrap(step), range }
           const row = channel(
             ctx,
             run.graph?.tracks[i] ?? this.mix!.input,
-            buffer,
+            source.buffer,
             start,
-            clock ? step : wrap(step),
-            range,
+            source.step,
+            source.range,
             clock,
           )
+          row.buffer = buffer
           row.set(tracks[i], anySolo)
           run.channels[i] = row
         })
@@ -564,17 +717,18 @@ export class Engine {
       if (before.level !== this.clickSettings.level) this.click?.level(this.volume * this.clickSettings.level)
     }
   }
-  setArrangementLoop(range?: [number, number]) {
+  setArrangementLoop(range?: [number, number], patch?: Project['patch']) {
+    const span = stepsFor(patch)
+    const bar = span / (patch?.bars ?? 8)
     if (
       range &&
-      (range[0] < 0 || range[1] > STEPS || range[0] >= range[1] || range.some((v) => v % 16 !== 0))
+      (range[0] < 0 || range[1] > span || range[0] >= range[1] || range.some((v) => v % bar !== 0))
     )
       throw Error('Select complete bars within the arrangement.')
     if (this.arrangementLoop?.[0] === range?.[0] && this.arrangementLoop?.[1] === range?.[1]) return
     this.arrangementLoop = range
     const run = this.run
-    if (run && !run.project.patch)
-      void this.refresh(run).catch((error) => console.error('Loop update failed', error))
+    if (run) void this.refresh(run).catch((error) => console.error('Loop update failed', error))
   }
   setClickEnd(step?: number) {
     if (this.clickEnd === step) return
@@ -585,8 +739,9 @@ export class Engine {
     const { run, ctx, clickSettings } = this
     if (!run?.meter || !ctx || !clickSettings.enabled) return
     const time = at ?? Math.max(run.start, ctx.currentTime + 0.003)
-    // Monitor only. Never feed track effects, capture nodes, meters or the WAV graph.
-    this.click ??= new MonitorClick(ctx.destination)
+    // Monitor only. The click shares the final safety ceiling, downstream
+    // of master volume. It never enters track effects, recordings or exports.
+    this.click ??= new MonitorClick(this.mix!.sum)
     this.click.sync(
       run.meter,
       time,
@@ -619,9 +774,14 @@ export class Engine {
   }
 
   setMaster(value: number) {
+    if (!Number.isFinite(value)) return
     this.volume = clamp(value)
     this.click?.level(this.volume * this.clickSettings.level)
-    this.mix?.master.gain.setTargetAtTime(this.volume, this.ctx!.currentTime, 0.012)
+    if (this.mix) {
+      const now = this.ctx!.currentTime
+      const param = this.mix.master.gain
+      glide(param, this.volume, now + 0.003, 0.009)
+    }
   }
 
   getLevels(): number[] {
@@ -638,16 +798,22 @@ export class Engine {
   }
 }
 
-export async function exportWav(project: Project, master = 0.8): Promise<Blob> {
+export async function exportWav(
+  project: Project,
+  master = 0.8,
+  onStats?: (stats: OutputStats) => void,
+): Promise<Blob> {
   const rate = 48000
   const clock = songClock(project.patch)
   const frames = Math.round(rate * (clock?.duration ?? stepsFor(project.patch) * stepTime(project.bpm)))
   if (frames > rate * 300)
     throw Error('WAV export limit is five minutes. Shorten the patch or increase the tempo.')
-  const ctx = new OfflineAudioContext(2, frames, rate)
-  const mix = masterBus(ctx, ctx.destination, master)
+  const lead = latencyPlan(project.patch, rate).total
+  const ctx = new OfflineAudioContext(2, frames + lead, rate)
+  const mix = masterBus(ctx, master)
+  mix.sum.connect(ctx.destination)
   const solo = project.tracks.some((t) => t.solo)
-  const tracks = clock && !project.patch?.nodes.some((n) => n.kind === 'trackIn') ? [] : project.tracks
+  const tracks = project.patch && !project.patch.nodes.some((n) => n.kind === 'trackIn') ? [] : project.tracks
   const buffers = await Promise.all(tracks.map((track) => instrument(track, project.bpm, rate, clock)))
   const graph = project.patch
     ? buildGraph(ctx, project, mix.input, await prepareGraph(ctx, project), 0, 0, true)
@@ -656,17 +822,27 @@ export async function exportWav(project: Project, master = 0.8): Promise<Blob> {
   tracks.forEach((track, i) =>
     channel(ctx, graph?.tracks[i] ?? mix.input, buffers[i], 0, 0, undefined, clock).set(track, solo),
   )
-  mix.master.gain.setValueAtTime(clamp(master), frames / rate - 0.008)
-  mix.master.gain.linearRampToValueAtTime(0, frames / rate)
-  const result = await ctx.startRendering()
-  graph?.stop(0)
-
+  mix.master.gain.setValueAtTime(clamp(master), ctx.length / rate - 0.008)
+  mix.master.gain.linearRampToValueAtTime(0, ctx.length / rate)
+  const result = await ctx.startRendering().finally(() => graph?.stop(0))
+  const stats = await protectRender(result, lead)
+  onStats?.(stats)
+  return encodeWav(result, lead)
+}
+// Raw single-take capture is upstream of the master. Preserve hot values as
+// floating point rather than normalizing or silently clipping the performance.
+export function encodeTake(result: AudioBuffer) {
+  for (let c = 0; c < result.numberOfChannels; c++) {
+    const data = result.getChannelData(c)
+    for (let i = 0; i < data.length; i++) if (Math.abs(data[i]) > 1) return encodeWav(result, 0, true)
+  }
   return encodeWav(result)
 }
-export function encodeWav(result: AudioBuffer) {
+export function encodeWav(result: AudioBuffer, skip = 0, floating = false) {
   const rate = result.sampleRate
-  const frames = result.length
-  const file = new ArrayBuffer(44 + frames * 4)
+  const frames = result.length - skip
+  const stride = floating ? 8 : 4
+  const file = new ArrayBuffer(44 + frames * stride)
   const header = new DataView(file)
   function tag(at: number, name: string) {
     for (let i = 0; i < name.length; i++) header.setUint8(at + i, name.charCodeAt(i))
@@ -675,18 +851,20 @@ export function encodeWav(result: AudioBuffer) {
   header.setUint32(4, file.byteLength - 8, true)
   tag(8, 'WAVEfmt ')
   header.setUint32(16, 16, true)
-  header.setUint16(20, 1, true)
+  header.setUint16(20, floating ? 3 : 1, true)
   header.setUint16(22, 2, true)
   header.setUint32(24, rate, true)
-  header.setUint32(28, rate * 4, true)
-  header.setUint16(32, 4, true)
-  header.setUint16(34, 16, true)
+  header.setUint32(28, rate * stride, true)
+  header.setUint16(32, stride, true)
+  header.setUint16(34, stride * 4, true)
   tag(36, 'data')
-  header.setUint32(40, frames * 4, true)
+  header.setUint32(40, frames * stride, true)
   for (let ch = 0; ch < 2; ch++) {
     const audio = result.getChannelData(Math.min(ch, result.numberOfChannels - 1))
     for (let i = 0; i < frames; i++) {
-      header.setInt16(44 + i * 4 + ch * 2, Math.round(32767 * Math.max(-1, Math.min(1, audio[i]))), true)
+      const sample = audio[i + skip]
+      if (floating) header.setFloat32(44 + i * 8 + ch * 4, Number.isFinite(sample) ? sample : 0, true)
+      else header.setInt16(44 + i * 4 + ch * 2, Math.round(32767 * Math.max(-1, Math.min(1, sample))), true)
     }
   }
   return new Blob([file], { type: 'audio/wav' })

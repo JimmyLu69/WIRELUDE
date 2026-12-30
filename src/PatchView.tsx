@@ -1,4 +1,4 @@
-import { acousticInfo } from './voices-acoustic.ts'
+import { acousticInfo, supportsBow } from './voices-acoustic.ts'
 import { chamberPatch } from './chamber.ts'
 import { SoundPicker } from './SoundPicker'
 import { DrumPanel } from './DrumPanel'
@@ -1584,6 +1584,11 @@ export function PatchView(props: Props) {
                       return false
                     if (node.kind === 'acoustic' && (k === 'alternate' || k === 'loop'))
                       return acousticInfo(node.params.instrument)[k]
+                    if (node.kind === 'acoustic' && ['bow', 'friction', 'bowRate'].includes(k))
+                      return (
+                        supportsBow(node.params.instrument) &&
+                        (k === 'bow' || (k === 'friction' ? node.params.bow > 0 : node.params.bow === 3))
+                      )
                     if (node.kind === 'drumSynth' && (k === 'kit' || /^d[0-7][A-Z]/.test(k))) return false
                     if (
                       node.kind === 'basicEq' &&

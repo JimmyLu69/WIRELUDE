@@ -303,6 +303,7 @@ type Props = {
   omitted: string[]
   setOmitted: (ids: string[]) => void
   valid: boolean
+  mixCheck: () => void
   listen: (draft: boolean) => void
   openSettings: () => void
   close: () => void
@@ -316,6 +317,7 @@ export function Agent({
   connected,
   preview,
   listen,
+  mixCheck,
   openSettings,
   close,
   staticMode,
@@ -410,6 +412,9 @@ export function Agent({
           />
         </div>
         <div className="lineup">
+          <button className="icon" aria-label="Mix check" title="Mix check" onClick={mixCheck}>
+            <AudioLines />
+          </button>
           <button
             className={'icon' + (history ? ' active' : '')}
             title="Session history"

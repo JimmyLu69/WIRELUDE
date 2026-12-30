@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CircleDot, Download, X } from 'lucide-react'
-import { channel, instrument, type Engine } from './audio'
-import { songClock } from './songClock'
-import { directPatch, outlet, specs, stepsFor } from './patch'
-import { buildGraph, performanceIO, prepareGraph } from './patchAudio'
+import { exportStems, renderStemBuffers, type StemOptions } from './stemExport'
+import { latencyPlan } from './effects-latency'
+import { translate as tr } from './i18n'
+import type { Engine } from './audio'
+import { directPatch, outlet, specs } from './patch'
+import { performanceIO } from './patchAudio'
 import { storeSample } from './samples'
 import { download, msg } from './util'
 import type { Project } from './types'
@@ -17,40 +19,42 @@ const maxTaps = 8
 const secondsLimit = (rate: number, count: number) =>
   Math.floor(Math.min(300, (Math.min(60, 96 / count) * 1024 * 1024) / (rate * 4)))
 
-function header(rate: number, frames: number) {
+function header(rate: number, frames: number, floating = false) {
+  const stride = floating ? 8 : 4
   const buf = new ArrayBuffer(44)
   const h = new DataView(buf)
   const tag = (at: number, s: string) => new Uint8Array(buf).set(new TextEncoder().encode(s), at)
   tag(0, 'RIFF')
-  h.setUint32(4, frames * 4 + 36, true)
+  h.setUint32(4, frames * stride + 36, true)
   tag(8, 'WAVEfmt ')
   h.setUint32(16, 16, true)
-  h.setUint16(20, 1, true)
+  h.setUint16(20, floating ? 3 : 1, true)
   h.setUint16(22, 2, true)
   h.setUint32(24, rate, true)
-  h.setUint32(28, rate * 4, true)
-  h.setUint16(32, 4, true)
-  h.setUint16(34, 16, true)
+  h.setUint32(28, rate * stride, true)
+  h.setUint16(32, stride, true)
+  h.setUint16(34, stride * 4, true)
   tag(36, 'data')
-  h.setUint32(40, frames * 4, true)
+  h.setUint32(40, frames * stride, true)
   return buf
 }
 
-function writer(taps: Tap[], rate: number) {
+function writer(taps: Tap[], rate: number, floating = false) {
   const parts: ArrayBuffer[][] = taps.map(() => [])
   const peaks = taps.map(() => 0)
   let frames = 0
   return {
     append(channels: Float32Array[], count: number) {
       for (let i = 0; i < taps.length; i++) {
-        const wav = new DataView(new ArrayBuffer(count * 4))
+        const wav = new DataView(new ArrayBuffer(count * (floating ? 8 : 4)))
         let peak = peaks[i]
         for (let ch = 0; ch < 2; ch++) {
           const input = channels[i * 2 + ch]
           for (let j = 0; j < count; j++) {
             const v = Number.isFinite(input[j]) ? input[j] : 0
             peak = Math.max(peak, Math.abs(v))
-            wav.setInt16(4 * j + 2 * ch, Math.round(Math.max(-1, Math.min(1, v)) * 32767), true)
+            if (floating) wav.setFloat32(8 * j + 4 * ch, v, true)
+            else wav.setInt16(4 * j + 2 * ch, Math.round(Math.max(-1, Math.min(1, v)) * 32767), true)
           }
         }
         peaks[i] = peak
@@ -66,7 +70,7 @@ function writer(taps: Tap[], rate: number) {
         ...tap,
         peak: peaks[i],
         filename: stamp + '_' + (i + 1) + '_' + tap.id + '.wav',
-        file: new Blob([header(rate, frames), ...parts[i]], { type: 'audio/wav' }),
+        file: new Blob([header(rate, frames, floating), ...parts[i]], { type: 'audio/wav' }),
       }))
       return { stems, rate, seconds: frames / rate, saved: new Set() }
     },
@@ -131,7 +135,10 @@ async function install(ctx: AudioContext) {
   if (!ctx.audioWorklet)
     throw Error('Live recording requires a secure browser context. Use localhost or HTTPS.')
   if (!ready.has(ctx)) {
-    const url = URL.createObjectURL(new Blob([captureProcessor], { type: 'text/javascript' }))
+    const url =
+      location.protocol === 'file:'
+        ? 'data:text/javascript;charset=utf-8,' + encodeURIComponent(captureProcessor)
+        : URL.createObjectURL(new Blob([captureProcessor], { type: 'text/javascript' }))
     const task = ctx.audioWorklet
       .addModule(url)
       .catch(() => {
@@ -153,7 +160,7 @@ function lookup(taps: Tap[], map: Map<string, AudioNode>) {
   })
 }
 
-export async function recordTaps(taps: Tap[], tick: (seconds: number) => void) {
+export async function recordTaps(taps: Tap[], tick: (seconds: number) => void, floating = false) {
   const sources = lookup(taps, performanceIO.outputs)
   const ctx = sources[0].context as AudioContext
   if (ctx.state !== 'running') throw Error('Press Play to enable recording.')
@@ -167,7 +174,7 @@ export async function recordTaps(taps: Tap[], tick: (seconds: number) => void) {
     channelCountMode: 'explicit',
     processorOptions: { limit: ctx.sampleRate * limit },
   })
-  const data = writer(taps, ctx.sampleRate)
+  const data = writer(taps, ctx.sampleRate, floating)
   let stopping = false
   let timer: number, timeout: number
   let finish: (problem?: string) => void
@@ -238,50 +245,34 @@ export async function recordTaps(taps: Tap[], tick: (seconds: number) => void) {
 }
 
 export async function renderTaps(project: Project, taps: Tap[]) {
-  const p = { ...project, patch: project.patch ?? directPatch() }
   const rate = 48000
-  const clock = songClock(p.patch)
-  const length = clock?.duration ?? (stepsFor(p.patch) * 15) / p.bpm
   if (!taps.length || taps.length > maxTaps) throw Error('Choose 1–8 outputs.')
-  if (length > secondsLimit(rate, taps.length))
-    throw Error('This render exceeds the memory budget. Choose fewer taps or a shorter loop.')
-  const frames = Math.round(length * rate)
-  const count = 2 * taps.length
-  const ctx = new OfflineAudioContext(count, frames, rate)
-  const samples = await prepareGraph(ctx, p)
-  const active = p.patch.nodes.some((node) => node.kind === 'trackIn')
-  const buffers = active ? await Promise.all(p.tracks.map((t) => instrument(t, p.bpm, rate, clock))) : []
-  const graph = buildGraph(ctx, p, ctx.createGain(), samples, 0, 0, true)
-  try {
-    const anySolo = p.tracks.some((t) => t.solo)
-    buffers.forEach((buf, i) =>
-      channel(ctx, graph.tracks[i], buf, 0, 0, undefined, clock).set(p.tracks[i], anySolo),
-    )
-    const merger = ctx.createChannelMerger(count)
-    lookup(taps, graph.outputs).forEach((output, i) => {
-      const pair = ctx.createGain()
-      pair.channelCountMode = 'explicit'
-      pair.channelCount = 2
-      const split = ctx.createChannelSplitter(2)
-      output.connect(pair).connect(split)
-      split.connect(merger, 0, 2 * i)
-      split.connect(merger, 1, 2 * i + 1)
-    })
-    merger.connect(ctx.destination)
-    const rendered = await ctx.startRendering()
-    const data = writer(taps, rate)
+  const {
+    rendered,
+    taps: positions,
+    frames,
+  } = await renderStemBuffers(project, {
+    rate,
+    format: 'f32',
+    tracks: false,
+    modules: taps,
+    tail: 0,
+  })
+  const data = writer(taps, rate)
+  for (let start = 0; start < frames; start += 65536) {
+    const count = Math.min(frames - start, 65536)
     data.append(
-      Array.from({ length: count }, (_, i) => rendered.getChannelData(i)),
-      frames,
+      positions.flatMap(({ skip }, i) =>
+        [0, 1].map((ch) => rendered.getChannelData(2 * i + ch).subarray(skip + start, skip + start + count)),
+      ),
+      count,
     )
-    return data.finish()
-  } finally {
-    graph.stop(0)
   }
+  return data.finish()
 }
 
-// Store-only ZIP avoids repeated browser download prompts and leaves the WAV data untouched.
-export async function stemZip(stems: Stem[]) {
+// Keep store mode for legacy takes. Archive exports may deflate each entry.
+export async function stemZip(stems: Pick<Stem, 'filename' | 'file'>[], compress = false) {
   const table = Uint32Array.from({ length: 256 }, (_, i) => {
     for (let bit = 0; bit < 8; bit++) i = i & 1 ? 0xedb88320 ^ (i >>> 1) : i >>> 1
     return i
@@ -296,24 +287,36 @@ export async function stemZip(stems: Stem[]) {
     let crc = -1
     const bytes = new Uint8Array(await file.arrayBuffer())
     for (let i = 0; i < bytes.length; i++) crc = table[(crc ^ bytes[i]) & 255] ^ (crc >>> 8)
+    let payload = file
+    if (compress && typeof CompressionStream !== 'undefined') {
+      try {
+        const zipped = await new Response(
+          file.stream().pipeThrough(new CompressionStream('deflate-raw')),
+        ).blob()
+        if (zipped.size < file.size) payload = zipped
+      } catch {
+        /* Store original bytes on browsers without raw DEFLATE. */
+      }
+    }
     const local = new DataView(new ArrayBuffer(30))
     local.setUint32(0, 0x04034b50, true)
     local.setUint16(4, 20, true)
     local.setUint16(6, 0x0800, true)
+    local.setUint16(8, payload === file ? 0 : 8, true)
     local.setUint16(10, (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1), true)
     local.setUint16(12, ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate(), true)
     local.setUint32(14, ~crc, true)
-    local.setUint32(18, file.size, true)
+    local.setUint32(18, payload.size, true)
     local.setUint32(22, file.size, true)
     local.setUint16(26, name.length, true)
-    parts.push(local.buffer, name, file)
+    parts.push(local.buffer, name, payload)
     const record = new DataView(new ArrayBuffer(46))
     record.setUint32(0, 0x02014b50, true)
     record.setUint16(4, 20, true)
     new Uint8Array(record.buffer).set(new Uint8Array(local.buffer, 4), 6)
     record.setUint32(42, offset, true)
     directory.push(record.buffer, name)
-    offset += 30 + name.length + file.size
+    offset += 30 + name.length + payload.size
     size += 46 + name.length
   }
   const end = new DataView(new ArrayBuffer(22))
@@ -363,6 +366,14 @@ export function Recorder({ project, engine, notify, playing }: Props) {
   )
   const [take, show] = useState<Take | undefined>(() => latest.get(engine))
   const [seconds, tick] = useState(0)
+  const [pack, setPack] = useState<Omit<StemOptions, 'modules'> & { include: boolean }>({
+    tracks: true,
+    include: false,
+    rate: 48000,
+    format: 'f32',
+    tail: 0,
+  })
+  const plan = latencyPlan(patch, pack.rate)
   const [message, say] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
   const live = useRef<Capture | null>(null)
@@ -385,6 +396,26 @@ export function Recorder({ project, engine, notify, playing }: Props) {
   function feedback(text: string) {
     say(text)
     if (!dialog.current?.open) notify(text)
+  }
+  async function archive() {
+    if (busy) return
+    setStatus('rendering')
+    say('')
+    try {
+      const result = await exportStems(project, { ...pack, modules: pack.include ? selected : [] })
+      setStatus('saving')
+      download(await stemZip(result.files, true), 'WIRELUDE-' + pack.rate + '-stems.zip')
+      const clipped = result.manifest.stems.filter((s) => s.clipped).map((s) => s.id)
+      feedback(
+        clipped.length
+          ? tr('Clipped') + ' · ' + clipped.join(', ')
+          : tr('Project stems') + ' · ' + result.manifest.stems.length + ' WAV',
+      )
+    } catch (error) {
+      feedback(msg(error))
+    } finally {
+      setStatus('idle')
+    }
   }
   async function run(mode: 'live' | 'render') {
     if (busy || !selected.length) return
@@ -553,6 +584,83 @@ export function Recorder({ project, engine, notify, playing }: Props) {
                 ? 'You can close this panel to perform. Stopping playback ends the take.'
                 : 'Live capture needs an active patch and playback. Render loop starts at bar 1 and excludes live inputs.'}
             </small>
+            <details className="pt-box">
+              <summary style={{ cursor: 'pointer' }}>{tr('Project stems')} · ZIP</summary>
+              <div className="pt-row" style={{ flexWrap: 'wrap' }}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={pack.tracks}
+                    disabled={busy}
+                    onChange={(e) => setPack({ ...pack, tracks: e.target.checked })}
+                  />{' '}
+                  All tracks
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={pack.include}
+                    disabled={busy}
+                    onChange={(e) => setPack({ ...pack, include: e.target.checked })}
+                  />{' '}
+                  Selected modules
+                </label>
+              </div>
+              <div className="pt-row" style={{ flexWrap: 'wrap' }}>
+                <select
+                  aria-label="Sample rate"
+                  value={pack.rate}
+                  disabled={busy}
+                  onChange={(e) => setPack({ ...pack, rate: +e.target.value })}
+                >
+                  {[44100, 48000, 96000].map((r) => (
+                    <option key={r} value={r}>
+                      {r / 1000} kHz
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Format"
+                  value={pack.format}
+                  disabled={busy}
+                  onChange={(e) => setPack({ ...pack, format: e.target.value as StemOptions['format'] })}
+                >
+                  <option value="f32">Float 32</option>
+                  <option value="pcm24">PCM 24</option>
+                </select>
+                <label>
+                  {tr('Tail')}{' '}
+                  <select
+                    aria-label="Tail"
+                    value={pack.tail}
+                    disabled={busy}
+                    onChange={(e) => setPack({ ...pack, tail: +e.target.value })}
+                  >
+                    {[0, 1, 3, 6].map((t) => (
+                      <option key={t} value={t}>
+                        {t} s
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <small>
+                {tr('Latency compensation')} · {plan.total} ({((1000 * plan.total) / pack.rate).toFixed(2)}{' '}
+                ms)
+              </small>
+              <button
+                type="button"
+                className="pt-btn"
+                disabled={
+                  busy ||
+                  (!pack.tracks && (!pack.include || !selected.length)) ||
+                  (pack.include && !selected.length)
+                }
+                onClick={() => void archive()}
+              >
+                <Download /> {tr('Export stems')} · ZIP
+              </button>
+            </details>
             {message && (
               <p role="status" style={{ color: 'var(--mint)' }}>
                 {message}

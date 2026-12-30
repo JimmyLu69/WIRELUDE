@@ -72,6 +72,7 @@ export function bank(ctx: BaseAudioContext, level: number, param = 'level') {
   let liveReleases: ((at: number) => number)[] | undefined
   function onRelease(handler: (at: number) => number) {
     liveReleases?.push(handler)
+    return !!liveReleases
   }
   let disposed = false
   function play(

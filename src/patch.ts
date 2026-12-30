@@ -15,6 +15,7 @@ import { hardwareSpecs } from './hardware.ts'
 import { effectSpecs } from './effects.ts'
 import { eventSpecs, processEvents, eventTextExamples } from './events.ts'
 import { voiceSpecs, modSpecs, sourceSpecs } from './voices.ts'
+import { instrumentSchema, pedalSchema, holdPedals } from './voices-regions.ts'
 
 const slider = (
   label: string,
@@ -472,6 +473,8 @@ const nodeSchema = z
     sample: sampleId.optional(),
     songs: z.record(z.string().regex(/^[0-8]$/), songSchema).optional(),
     pads: z.record(z.string().regex(/^(?:[0-9]|[1-5][0-9]|6[0-3])$/), sampleId).optional(),
+    bank: instrumentSchema.optional(),
+    pedals: pedalSchema.optional(),
     clips: z.array(clipSchema).max(64).optional(),
     cc14: z.record(nodeId, finite.int().min(0).max(31)).optional(),
     cc: z.record(nodeId, finite.int().min(0).max(127)).optional(),
@@ -516,6 +519,8 @@ export const patchSchema = z
       if (n.songs && n.kind !== 'controllingSong') return fail('A playlist requires a Stem leader')
       if (n.kind === 'controllingSong' && n.params.speed > 0 && n.params.speed < 0.01)
         return fail('Use zero to pause or a speed of at least 0.01×')
+      if (n.bank && n.kind !== 'instrumentBank') return fail('Unexpected sample map')
+      if (n.pedals && !['acoustic', 'instrumentBank'].includes(n.kind)) return fail('Unexpected pedal lane')
       if (
         n.pads &&
         !['drumPlayer', 'samplerGrid', 'loopStorer', 'controllingSong', 'followingSong'].includes(n.kind)
@@ -648,7 +653,8 @@ export function noteStream(
         ].includes(n.kind)
       )
         streams.set(n.id, [live.note])
-      else if (!n.bypass && input.length) streams.set(n.id, input)
+      else if (!n.bypass && input.length)
+        streams.set(n.id, !live && n.pedals?.length ? holdPedals(input, n.pedals, steps) : input)
       continue
     }
     const side = collect('side')

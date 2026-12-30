@@ -19,7 +19,7 @@ import { SongPanel } from './SongPanel.tsx'
 import { makeNode } from './patch.ts'
 import { detectorLevels } from './liveDetection.ts'
 import { recordTaps } from './Recorder.tsx'
-import { encodeWav } from './audio.ts'
+import { encodeTake, encodeWav } from './audio.ts'
 import { noteName, msg, download } from './util.ts'
 
 type Props = {
@@ -140,9 +140,13 @@ function RecordInput(props: Props) {
     arm(true)
     tick(0)
     try {
-      const capture = await recordTaps([{ id: source, name: 'Sampler input' }], (seconds) => {
-        if (live.current) tick(seconds)
-      })
+      const capture = await recordTaps(
+        [{ id: source, name: 'Sampler input' }],
+        (seconds) => {
+          if (live.current) tick(seconds)
+        },
+        true,
+      )
       stop.current = capture.stop
       if (!live.current) capture.stop()
       const { stems } = await capture.result
@@ -168,7 +172,7 @@ function RecordInput(props: Props) {
           notify('No stable pitch found. Kept the existing root.')
         }
       }
-      const sample = await storeSample('Take ' + new Date().toLocaleTimeString(), encodeWav(audio))
+      const sample = await storeSample('Take ' + new Date().toLocaleTimeString(), encodeTake(audio))
       if (live.current) set({ params, text, sample }, 'Use recorded take')
     } catch (e) {
       if (live.current) notify(msg(e))

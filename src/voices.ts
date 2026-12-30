@@ -1,4 +1,5 @@
 import { createAcoustic, acousticSpec } from './voices-acoustic.ts'
+import { instrumentBankSpec, createInstrumentBank } from './voices-regions.ts'
 export { prepareAcoustic } from './voices-acoustic.ts'
 import { analogParams, createAnalog } from './voices-analog'
 import type { ModuleSpec, PatchNode, Unit } from './patchTypes'
@@ -110,6 +111,7 @@ export const voiceSpecs: Record<string, ModuleSpec> = {
     },
   ),
   acoustic: acousticSpec,
+  instrumentBank: instrumentBankSpec,
   ...sampleVoices,
 }
 
@@ -183,6 +185,7 @@ export function createVoice(
   const { kind, params: p } = node
   const elapsed = (offset * 15) / bpm
   if (kind === 'acoustic') return createAcoustic(ctx, p)
+  if (kind === 'instrumentBank') return createInstrumentBank(ctx, node, samplesById, buffer)
   if (kind === 'drumSynth') return createDrums(ctx, node)
   if (kind === 'karplusStrong') return createString(ctx, node)
   if (Object.hasOwn(modSpecs, kind)) return modUnit(ctx, node, bpm, start, elapsed, beats)

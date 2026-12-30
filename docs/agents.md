@@ -1,5 +1,9 @@
 # WIRELUDE 本机 Agent 接入指南
 
+## 让 Agent 听到修改结果
+
+使用 [混音检查与复测](feedback.md) 串起读取、渲染、调整、试听和保留。用 `wirelude_read` 拿最新修订号，在 `wirelude_listen` 指定 `passes: 0` 只测量，或用 `propose: true` 把复测通过的调整放入草稿。已有草稿时用 `compare: true, exportPair: true` 渲染两份等响度 WAV，不改工程。
+
 ## 试奏室内乐合奏
 
 用 `wirelude_modules` 查询 `{"template":"chamber"}` 或执行 `npm run cli -- template chamber`。返回的接线图使用当前工程已有音符。先检查锁定轨和现有路由，再用 `op: "patch"` 提议整图。仅需修改一个设备时使用 `op: "module"`。内置实录音色可直接由 Agent 渲染。导入个人脉冲响应后，需在浏览器中导出。查看[乐器编号、处理链和验证说明](instruments.md)。

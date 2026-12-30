@@ -10,6 +10,7 @@ export const pluginSpec: ModuleSpec = {
   params: {
     send: { label: 'Send', min: 0, max: 2, step: 0.01, initial: 1 },
     level: { label: 'Return', min: 0, max: 2, step: 0.01, initial: 1 },
+    compensation: { label: 'Latency compensation', min: 0, max: 32768, step: 1, initial: 0, unit: 'samples' },
   },
 }
 
@@ -26,6 +27,7 @@ class LocalEffect extends AudioWorkletProcessor {
       if(data==='off'){this.enabled=false;this.queue=[];return}
       if(data==='on'||data==='instrument'){
         this.instrument=data==='instrument'
+        this.pending=0
         this.enabled=true;this.queue=[];this.playing=false;this.at=0;this.credit=12
         this.block=new Float32Array(1024)
         return
@@ -33,7 +35,7 @@ class LocalEffect extends AudioWorkletProcessor {
       if(this.enabled&&data instanceof ArrayBuffer){
         this.credit++
         this.queue.push(new Float32Array(data))
-        if(this.queue.length>8)this.queue.splice(1,this.queue.length-6)
+        if(this.queue.length>8)this.pending-=this.queue.splice(1,this.queue.length-6).length
       }
     }
   }
@@ -43,7 +45,10 @@ class LocalEffect extends AudioWorkletProcessor {
     const l=inputs[0][0],r=inputs[0][1]||l
     const out=outputs[0]
     for(let i=0;i<out[0].length;i++){
-      if(!this.at&&!this.playing&&this.queue.length>=3)this.playing=true
+      if(!this.at&&!this.playing&&this.queue.length>=3){
+        this.playing=true
+        this.port.postMessage({latency:this.pending*512})
+      }
       const k=this.at*2
       if(this.playing){
         out[0][i]=this.queue[0][k];out[1][i]=this.queue[0][k+1]
@@ -54,13 +59,14 @@ class LocalEffect extends AudioWorkletProcessor {
         this.at=0
         if(this.credit>0){
           this.credit--
+          this.pending++
           if(this.instrument) this.port.postMessage(currentFrame+i+1-512)
           else {
             this.port.postMessage(this.block.buffer,[this.block.buffer])
             this.block=new Float32Array(1024)
           }
         }
-        if(this.playing){this.queue.shift();if(!this.queue.length)this.playing=false}
+        if(this.playing){this.pending--;this.queue.shift();if(!this.queue.length)this.playing=false}
       }
     }
     return true
@@ -95,6 +101,8 @@ type Session = {
   instrument: boolean
   notes: MidiEvent[]
   message: string
+  controls: Map<string, number>
+  latency?: number
 }
 const running = new Map<string, Session>()
 const observers = new Set<() => void>()
@@ -110,6 +118,8 @@ export const pluginStatus = (id: string) => {
   return {
     available: !!session,
     connected: !!session?.ws,
+    controls: session ? Array.from(session.controls.entries()) : [],
+    latency: session?.latency,
     message: session?.message ?? 'Press Play first. Turn off bypass to enable pairing.',
   }
 }
@@ -122,6 +132,8 @@ function close(session: Session, message: string) {
   session.active = false
   session.instrument = false
   session.notes = []
+  session.controls.clear()
+  session.latency = undefined
   session.message = message
   session.effect.port.postMessage('off')
   socket?.close()
@@ -130,6 +142,14 @@ function close(session: Session, message: string) {
 export function disconnectPlugin(id: string) {
   const session = running.get(id)
   if (session) close(session, 'Disconnected · return silent')
+}
+
+export function setPluginControl(id: string, key: string, value: number) {
+  const session = running.get(id)
+  if (!session?.active || !session.controls.has(key) || !Number.isFinite(value) || value < 0 || value > 1)
+    return
+  if (session.ws?.readyState === WebSocket.OPEN && session.ws.bufferedAmount < 65536)
+    session.ws.send(JSON.stringify({ control: key, value }))
 }
 
 export function connectPlugin(id: string, code: string) {
@@ -158,11 +178,32 @@ export function connectPlugin(id: string, code: string) {
       try {
         const hello = JSON.parse(data)
         if (!hello.ready || hello.frames !== 512 || typeof hello.effect !== 'string') throw Error()
+        for (const [key, v] of Object.entries(hello.controls ?? {})) {
+          if (
+            !key ||
+            key.length > 96 ||
+            session.controls.size >= 24 ||
+            typeof v !== 'number' ||
+            !(v >= 0 && v <= 1)
+          )
+            throw Error()
+          session.controls.set(key, v)
+        }
         window.clearTimeout(timeout)
         session.active = true
         session.instrument = hello.instrument === true
         session.message = (session.instrument ? 'Instrument · ' : 'Connected · ') + hello.effect.slice(0, 80)
         session.effect.port.postMessage(session.instrument ? 'instrument' : 'on')
+        notify()
+      } catch {
+        close(session, 'Unexpected bridge response')
+      }
+    } else if (typeof data === 'string' && data.length < 1024) {
+      try {
+        const { control, value } = JSON.parse(data)
+        if (!session.controls.has(control) || typeof value !== 'number' || !(value >= 0 && value <= 1))
+          throw Error()
+        session.controls.set(control, value)
         notify()
       } catch {
         close(session, 'Unexpected bridge response')
@@ -200,11 +241,17 @@ export function createPlugin(ctx: BaseAudioContext, node: PatchNode): Unit {
     instrument: false,
     notes: [],
     message: 'Ready to pair · return silent',
+    controls: new Map(),
   }
   running.set(node.id, session)
   notify()
   effect.port.onmessage = ({ data }) => {
     if (!session.active || session.ws?.readyState !== WebSocket.OPEN) return
+    if (data?.latency) {
+      session.latency = data.latency
+      notify()
+      return
+    }
     if (session.instrument) {
       if (typeof data !== 'number') return
       const messages: MidiEvent[] = []

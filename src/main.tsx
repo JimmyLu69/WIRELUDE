@@ -1,3 +1,6 @@
+import { OutputStatus } from './OutputStatus'
+import { MixCheck } from './MixCheck'
+import { renderCheck, wav64, type ListenOptions } from './mix-feedback.ts'
 import { ListeningTest } from './ListeningTest'
 import { SoundLibrary } from './SoundLibrary'
 import { AudioLines } from 'lucide-react'
@@ -27,6 +30,7 @@ import {
   FileJson,
   FilePlus2,
   Headphones,
+  AudioWaveform,
   Keyboard,
   Link,
   LoaderCircle,
@@ -76,7 +80,18 @@ const portable = !!(window as Window & { __WIRELUDE_PORTABLE__?: boolean }).__WI
 import { syncScripts } from './scriptHost.ts'
 const engine = new Engine()
 type Dialog =
-  'sounds' | 'listen' | 'slots' | 'connect' | 'rename' | 'share' | 'new' | 'demo' | 'keyboard' | 'fork' | null
+  | 'sounds'
+  | 'mix'
+  | 'listen'
+  | 'slots'
+  | 'connect'
+  | 'rename'
+  | 'share'
+  | 'new'
+  | 'demo'
+  | 'keyboard'
+  | 'fork'
+  | null
 type ClockSignal = { bpm: number; beat: number; at: number; running: boolean; source: string }
 type Playback = { command: 'preview' | 'original' | 'stop' | 'play'; step?: number }
 const initial: Session = {
@@ -195,6 +210,9 @@ function App() {
     [external, extBpm, original],
   )
   useEffect(() => {
+    engine.prewarm(project)
+  }, [project])
+  useEffect(() => {
     syncScripts(project.patch)
     reconcileControllers(
       project.patch,
@@ -225,6 +243,10 @@ function App() {
     setRegion(undefined)
   }, [barSize, span, unit])
   const hasRuler = barSize === 16 && stride === 4 && span === 128 && !external
+  // Free-running song stems own their own tempo map and seek together.
+  const seekRegion = !!project.patch?.nodes.some(
+    (n) => !n.bypass && (n.kind === 'controllingSong' || n.kind === 'followingSong'),
+  )
   function selectRegion(r?: [number, number]) {
     setRegion(r)
     if (!r) return
@@ -241,9 +263,9 @@ function App() {
     const bounds: [number, number] | undefined = partial
       ? [region[0] * barSize, region[1] * barSize]
       : undefined
-    engine.setArrangementLoop(!project.patch ? bounds : undefined)
-    engine.setClickEnd(!loop ? span : project.patch ? bounds?.[1] : undefined)
-  }, [loop, span, region, external, barSize, project.patch])
+    engine.setArrangementLoop(seekRegion ? undefined : bounds, project.patch)
+    engine.setClickEnd(!loop ? span : seekRegion ? bounds?.[1] : undefined)
+  }, [loop, span, region, external, barSize, project.patch, seekRegion])
   const track = findTrack(project, selected)
   const dragRevision = useRef<number | null>(null)
 
@@ -467,7 +489,7 @@ function App() {
     function draw() {
       const pos = engine.getStep()
       if (
-        project.patch &&
+        seekRegion &&
         region &&
         loop &&
         !external &&
@@ -614,7 +636,7 @@ function App() {
       setAudition(false)
       setStep(0)
     }
-    if ((dialog === 'sounds' || dialog === 'listen') && location.hash === '#' + dialog)
+    if ((dialog === 'sounds' || dialog === 'mix' || dialog === 'listen') && location.hash === '#' + dialog)
       history.replaceState(null, '', location.pathname + location.search)
     if (dialog === 'fork' && location.hash.startsWith('#patch='))
       history.replaceState(null, '', location.pathname)
@@ -641,10 +663,10 @@ function App() {
   }
   useEffect(() => {
     async function openLink() {
-      if (location.hash === '#listen') {
+      if (location.hash === '#mix' || location.hash === '#listen') {
         engine.stop()
         setPlaying(false)
-        setDialog('listen')
+        setDialog(location.hash === '#mix' ? 'mix' : 'listen')
         return
       }
       if (location.hash === '#sounds') {
@@ -687,7 +709,7 @@ function App() {
     setPage(p)
   }
   const projectMenu = (d: Dialog) => {
-    if (d === 'listen') halt(false)
+    if (d === 'listen' || d === 'mix') halt(false)
     setMenu(null)
     setDialog(d)
     setTitle(d === 'rename' ? s.project.name : 'Untitled')
@@ -756,6 +778,14 @@ function App() {
         group: 'Transport',
         keywords: '紧急停止 全部静音 all notes off',
         run: panic,
+      },
+      {
+        id: 'mix',
+        label: 'Mix check',
+        group: 'Workspace',
+        icon: AudioWaveform,
+        keywords: '混音 检查 破音 失真 削波 响度 频谱 mix feedback agent clipping LUFS loudness masking',
+        run: () => projectMenu('mix'),
       },
       {
         id: 'listen',
@@ -1013,6 +1043,10 @@ function App() {
                   <AudioLines />
                   Sound library
                 </button>
+                <button onClick={() => projectMenu('mix')}>
+                  <AudioWaveform />
+                  Mix check
+                </button>
                 <button onClick={() => projectMenu('listen')}>
                   <Headphones />
                   ABX listening test
@@ -1267,6 +1301,7 @@ function App() {
             if (!modular && window.matchMedia('(min-width:1071px)').matches) collapse(true)
           }}
           listen={compare}
+          mixCheck={() => projectMenu('mix')}
           openSettings={() => setDialog('connect')}
         />
       </div>
@@ -1303,6 +1338,15 @@ function App() {
           {s.draft && <b className="mint">{preview ? 'B · Draft' : 'A · Original'}</b>}
         </div>
         <div className="lineup end">
+          <button
+            className="check-mix"
+            title="Mix check"
+            aria-label="Mix check"
+            onClick={() => projectMenu('mix')}
+          >
+            <AudioWaveform size={16} />
+          </button>
+          <OutputStatus engine={engine} />
           <button
             aria-label="Panic"
             className="panic"
@@ -1364,6 +1408,7 @@ function App() {
               fork: 'Open project',
               connect: 'Connect an agent',
               slots: 'Project slots',
+              mix: 'Mix check',
               listen: 'ABX listening test',
               sounds: 'Sound library',
               keyboard: 'Keyboard shortcuts',
@@ -1371,7 +1416,19 @@ function App() {
           }
           onClose={closeDialog}
         >
-          {dialog === 'listen' ? (
+          {dialog === 'mix' ? (
+            <MixCheck
+              key={s.revision}
+              project={s.project}
+              comparison={draftProject ?? undefined}
+              engine={engine}
+              master={master}
+              disabled={!!s.draft || sessionBusy || s.revision < 0}
+              propose={async (edits) => {
+                if (await send({ type: 'propose', edits, label: 'Mix check' }, s.revision)) closeDialog()
+              }}
+            />
+          ) : dialog === 'listen' ? (
             <ListeningTest engine={engine} bpm={project.bpm} project={project} master={master} />
           ) : dialog === 'sounds' ? (
             <SoundLibrary
@@ -1549,12 +1606,11 @@ function App() {
 
 if (portable && location.hash === '#render') {
   Object.assign(window, {
+    listenWirelude(raw: unknown, options: ListenOptions) {
+      return renderCheck(validateProject(raw), options)
+    },
     async renderWirelude(raw: unknown) {
-      const wav = await exportWav(validateProject(raw))
-      const bytes = new Uint8Array(await wav.arrayBuffer())
-      let data = ''
-      for (let i = 0; i < bytes.length; i += 8192) data += String.fromCharCode(...bytes.subarray(i, i + 8192))
-      return btoa(data)
+      return wav64(await exportWav(validateProject(raw)))
     },
   })
 } else createRoot(document.getElementById('root')!).render(<App />)

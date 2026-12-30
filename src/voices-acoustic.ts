@@ -1,5 +1,18 @@
 import { catalog } from './acoustic-catalog.ts'
-import { bank, choice, control, detune, gain, gate, clip } from './voices-tools.ts'
+import {
+  bank,
+  choice,
+  control,
+  detune,
+  gain,
+  gate,
+  clip,
+  random,
+  mono,
+  hz,
+  oscillator,
+} from './voices-tools.ts'
+import { phrase, phrasing } from './voices-regions.ts'
 import type { ModuleSpec, Unit } from './patchTypes.ts'
 
 export const instruments = [
@@ -31,6 +44,11 @@ export const acousticSpec: ModuleSpec = {
     tone: control('Tone', 0, -18, 12, 0.1, 'dB'),
     alternate: choice('Round robin', ['Off', 'On'], 1),
     loop: choice('Sustain loop', ['Off', 'On'], 1),
+    ...phrasing,
+    releaseSound: control('Release noise', 0),
+    bow: choice('Bowing', ['Off', 'Détaché', 'Spiccato', 'Tremolo']),
+    friction: control('Bow pressure', 0.45),
+    bowRate: control('Bow rate', 7, 2, 16, 0.1, 'Hz'),
   },
   modulatable: ['level', 'detune', 'cutoff', 'tone'],
 }
@@ -108,6 +126,15 @@ export function releaseAcoustic(ctx: BaseAudioContext, keep: Set<number>) {
   const current = prepared.get(ctx)
   if (current) for (const i of current.keys()) if (!keep.has(i)) current.delete(i)
 }
+export function acousticReady(index: number) {
+  return cache.has(index)
+}
+export function supportsBow(index: number) {
+  return [1, 2, 3, 6].includes(index)
+}
+export function preloadAcoustic(index: number) {
+  return prepareAcoustic(new OfflineAudioContext(2, 1, 44100), index)
+}
 export function acousticInfo(index: number) {
   const zones = catalog[index].zones
   const keys = [...new Set(zones.map((z) => z[0]))]
@@ -140,7 +167,15 @@ export function createAcoustic(ctx: BaseAudioContext, p: Record<string, number>)
   params.tone = shelf.gain
   const counts = new Map<number, number>()
   const roots = [...notes.keys()]
+  const transition = phrase(ctx, p)
+  const bow = supportsBow(p.instrument) ? p.bow || 0 : 0
+  const noise = random(317)
+  const friction = bow ? mono(ctx, 0.37, () => noise()) : undefined
   return unit((t, length, pitch, strength, note) => {
+    if (bow === 2) length = Math.min(0.14, length)
+    else if (bow === 1) length = Math.min(length * 0.8, Math.max(0.12, length - 0.055))
+    const link = transition(t, length, pitch)
+    const release = bow === 2 ? Math.min(p.release, 0.085) : bow === 1 ? Math.min(0.15, p.release) : p.release
     const root = roots.reduce((a, b) => (Math.abs(b - pitch) < Math.abs(a - pitch) ? b : a))
     const zones = notes.get(root)!
     const velocity = strength ** p.curve
@@ -148,15 +183,58 @@ export function createAcoustic(ctx: BaseAudioContext, p: Record<string, number>)
     const take = counts.get(root) ?? 0
     if (p.alternate) counts.set(root, take + 1)
     const coordinate = clip((velocity - 0.2) / 0.73, 0, 1) * (layers.length - 1)
-    const voice = gesture(t, length + p.release, shelf, note)
-    const amp = gate(ctx, t, length, velocity ** p.dynamics, p.attack, p.release)
-    amp.connect(voice.input)
-    onRelease((at) => {
+    const voice = gesture(t, length + release, shelf, note)
+    const amp = gate(ctx, t, length, velocity ** p.dynamics, link.join ? 0.003 : p.attack, release)
+    const amplitude = gain(ctx, bow === 3 ? 0.67 : 1)
+    amp.connect(amplitude).connect(link.fader).connect(voice.input)
+    if (friction) {
+      const src = ctx.createBufferSource(),
+        resin = ctx.createBiquadFilter()
+      src.buffer = friction
+      src.loop = true
+      resin.type = 'bandpass'
+      resin.Q.value = 0.8
+      resin.frequency.value = Math.min(7600, 600 + hz(pitch) * 3 + p.friction * 1900)
+      const scrape = gain(ctx, 0)
+      scrape.gain.setValueAtTime(0.032 * p.friction, t)
+      scrape.gain.setTargetAtTime(0.005 * p.friction, t + 0.012, 0.046)
+      src.connect(resin).connect(scrape).connect(amp)
+      play(src, t, t + length + release)
+      if (bow === 3) {
+        const motion = oscillator(ctx, p.bowRate)
+        motion.connect(gain(ctx, 0.3)).connect(amplitude.gain)
+        play(motion, t, t + length + release)
+      }
+    }
+    // A filtered, rapidly decaying excitation models the key and damper contact.
+    // It is scheduled on actual key-up (or pedal-up), never at live note-on.
+    function keyOff(at: number) {
+      if (!p.releaseSound) return
+      const rng = random(142 + root),
+        f = 95 + Math.min(670, hz(pitch) * 0.8)
+      const click = ctx.createBufferSource()
+      click.buffer = mono(
+        ctx,
+        0.108,
+        (s) =>
+          p.releaseSound *
+          (0.3 + 0.7 * velocity) *
+          Math.min(1, s * 1500) *
+          (Math.sin(2 * Math.PI * s * f) * Math.exp(-65 * s) * 0.1 + rng() * Math.exp(-150 * s) * 0.13),
+      )
+      click.connect(shelf)
+      play(click, at, at + 0.108)
+    }
+    const live = onRelease((at) => {
+      link.release(at)
+      keyOff(at)
+      if (at >= t + length) return 0.005
       amp.gain.cancelAndHoldAtTime(at)
-      amp.gain.setTargetAtTime(0, at, p.release / 6)
-      amp.gain.setValueAtTime(0, at + p.release)
-      return p.release
+      amp.gain.setTargetAtTime(0, at, release / 6)
+      amp.gain.setValueAtTime(0, at + release)
+      return release
     })
+    if (!live) keyOff(t + length)
     for (let i = 0; i < layers.length; i++) {
       const distance = Math.abs(i - coordinate)
       if (distance >= 1) continue
@@ -165,6 +243,7 @@ export function createAcoustic(ctx: BaseAudioContext, p: Record<string, number>)
       const src = ctx.createBufferSource()
       src.buffer = z.buffer
       src.playbackRate.value = 2 ** ((pitch - root) / 12)
+      link.tune(src)
       if (p.loop && z.loopEnd > 0) {
         src.loop = true
         src.loopStart = z.loopStart
@@ -173,7 +252,8 @@ export function createAcoustic(ctx: BaseAudioContext, p: Record<string, number>)
       fine.connect(src.detune)
       voice.cents.connect(src.detune)
       src.connect(gain(ctx, Math.cos((distance * Math.PI) / 2))).connect(amp)
-      play(src, t, t + length + p.release, undefined, () => fine.disconnect(src.detune))
+      const offset = link.join ? Math.min(0.07, z.buffer.duration * 0.12) : bow === 2 ? 0.01 : 0
+      play(src, t, t + length + release, offset || undefined, () => fine.disconnect(src.detune))
     }
   })
 }

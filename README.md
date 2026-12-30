@@ -12,9 +12,11 @@ Build a patch in the browser, lock a track and ask Codex, Claude Code or another
   <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
 </picture>
 
-**New in 0.6** · Play [ten acoustic instruments](docs/instruments.md) sampled from 335 stereo recordings. Try **Patch → Patches → Chamber ensemble** to hear the piano, bass and cellos through [tape](docs/tape.md), [convolution, positioning and mastering](docs/space.md). Open the [ABX listening test](docs/listening.md) to compare with the same audio at matched levels.
+**New in 0.7** · Open **Mix check** from the Agent panel. Render the project, inspect peaks before and after limiting, review overlapping sources and audition a level-matched draft. Agents can run the same [feedback loop](docs/feedback.md) with `wirelude_listen`. Explore [output protection](docs/safety.md), [SFZ, SF2 and instrument performance](docs/instrument-lab.md), and [dynamic EQ, three-band compression, stem export and delay compensation](docs/mix-tools.md).
 
-Click the project name and choose one of [19 languages](docs/languages.md). In Patch, search all 256 module types by local name, English name or ID. Switch audio destinations, reorder effects, blend two snapshots, import cue maps or follow a MIDI tempo map. **F8** stops playback and releases MIDI notes. [Release notes](CHANGELOG.md)
+**0.6 instruments** · Play [ten acoustic instruments](docs/instruments.md) sampled from 335 stereo recordings. Try **Patch → Patches → Chamber ensemble** to hear the piano, bass and cellos through [tape](docs/tape.md), [convolution, positioning and mastering](docs/space.md). Open the [ABX listening test](docs/listening.md) to compare with the same audio at matched levels.
+
+Click the project name and choose one of [19 languages](docs/languages.md). In Patch, search all 259 module types by local name, English name or ID. Switch audio destinations, reorder effects, blend two snapshots, import cue maps or follow a MIDI tempo map. **F8** stops playback and releases MIDI notes. [Release notes](CHANGELOG.md)
 
 ### Quick start
 
@@ -36,7 +38,13 @@ Open [the patch canvas](http://127.0.0.1:4317/#modular) and press Play. In a sec
 
 [下载单文件网页版](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html)，用 Chrome 或 Edge 打开即可试用。接入 Codex、Claude Code 或本机扩展请按下方步骤启动本地服务。
 
-**0.6 实录乐器** · 从[音色库](http://127.0.0.1:4317/#sounds)试听 39 个乐器音色和 54 个效果预设。在接线图打开预设，选择“室内乐合奏”，将当前乐句交给钢琴、低音提琴和大提琴组演奏。进入[盲听测试](http://127.0.0.1:4317/#listen)对比当前工程的干声和处理声。
+**0.7 混音检查** · 从 Agent 面板打开[混音检查](http://127.0.0.1:4317/#mix)，点“分析音频”。查看限幅前后的峰值、响度、峰均比、过载时间和可能互相遮盖的声源。没有草稿时会尝试调整并复测。有草稿时可以直接等响对比 A/B。[Codex 和 Claude Code 的操作示例](docs/feedback.md)使用相同的渲染器。
+
+- [输出保护](docs/safety.md)覆盖监听、试听和立体声 WAV，盾牌图标显示限幅、时钟、欠载与延迟。
+- [乐器演奏](docs/instrument-lab.md)增加踏板、连奏、滑音、弓法和离键。导入自己的 SFZ、SF2 或多层 WAV，编辑音区并重新导出。
+- [混音工具](docs/mix-tools.md)加入动态 EQ、三段压缩、分轨打包、固定延迟补偿与 VST3 实时参数。
+
+**0.6 实录乐器** · 从[音色库](http://127.0.0.1:4317/#sounds)试听 39 个乐器音色和 60 个效果预设。在接线图打开预设，选择“室内乐合奏”，将当前乐句交给钢琴、低音提琴和大提琴组演奏。进入[盲听测试](http://127.0.0.1:4317/#listen)对比当前工程的干声和处理声。
 
 [实录乐器与来源](docs/instruments.md) · [磁带与低延迟移调](docs/tape.md) · [卷积、空间与母带](docs/space.md) · [ABX 评测](docs/listening.md) · [整链性能](docs/latency.md) · [逐项验证](docs/verification.md#sound-cases)
 

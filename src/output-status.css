@@ -1,0 +1,92 @@
+button.output-guard {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 24px;
+  border-radius: 6px;
+  flex: none;
+  color: var(--secondary);
+}
+button.output-guard:hover {
+  background: var(--fill);
+}
+button.output-guard[data-state='guard'] {
+  color: var(--blue);
+}
+button.output-guard[data-state='limiting'],
+button.output-guard[data-state='basic'] {
+  color: var(--drums);
+}
+button.output-guard[data-state='hot'] {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+}
+section.output-readout {
+  position: fixed;
+  inset: auto 14px calc(44px + env(safe-area-inset-bottom)) auto;
+  margin: 0;
+  box-sizing: border-box;
+  width: min(300px, calc(100vw - 28px));
+  max-height: calc(100dvh - 72px);
+  padding: 16px;
+  color: var(--ink);
+  background: var(--glass);
+  backdrop-filter: blur(36px);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  box-shadow: var(--shadow);
+  font:
+    500 12px/1.4 -apple-system,
+    BlinkMacSystemFont,
+    Inter,
+    'Segoe UI',
+    sans-serif;
+  white-space: normal;
+}
+.output-readout > header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  background: none;
+  box-shadow: none;
+  height: auto;
+  padding: 0;
+  border: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+.output-readout dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  margin: 0;
+}
+.output-readout dt {
+  color: var(--secondary);
+}
+.output-readout dd {
+  margin: 0;
+  text-align: end;
+  font: 500 12px/1.4 var(--mono);
+  direction: ltr;
+}
+.output-readout strong {
+  display: block;
+  color: var(--warning);
+  font-size: 12px;
+  margin-top: 10px;
+}
+.output-bar {
+  height: 6px;
+  border-radius: 4px;
+  background: var(--fill);
+  margin: 14px 0;
+  overflow: hidden;
+}
+.output-bar > div {
+  height: 100%;
+  background: linear-gradient(90deg, var(--blue), var(--blue) 76%, var(--drums) 91%, var(--warning));
+  background-size: 268px 100%;
+  transition: width 95ms linear;
+}

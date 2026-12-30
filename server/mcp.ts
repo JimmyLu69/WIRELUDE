@@ -1,3 +1,4 @@
+import { listenSchema, listen } from './render.ts'
 import { chamberPatch } from '../src/chamber.ts'
 import { soundInfo } from '../src/sounds.ts'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -211,6 +212,17 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   async ({ command, step }) => reply(await playback(command, step)),
+)
+
+server.registerTool(
+  'wirelude_listen',
+  {
+    description:
+      'Measure rendered stereo audio, peaks before and after limiting, loudness, crest, clipping indicators and simultaneous spectral overlap. Re-render up to 3 gain corrections (default 2, 0 measures only). Defaults to -16 LUFS, -1.5 dBTP, master 80%. Optional focus prioritizes an arrangement track. compare measures the existing draft against the original without corrections. preview analyzes the draft on its own. exportPair writes matched A/B WAVs. propose stages verified changes only if there is no draft. Never commits.',
+    inputSchema: listenSchema.shape,
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  async (input) => reply(await listen(input, author)),
 )
 
 server.registerTool(

@@ -1,6 +1,14 @@
 import { useReducer, useState, useEffect } from 'react'
+import { translate as tr } from './i18n'
 import type { PatchNode } from './patchTypes.ts'
-import { watchPlugin, pluginStatus, connectPlugin, disconnectPlugin, isStudio } from './plugin.ts'
+import {
+  watchPlugin,
+  pluginStatus,
+  connectPlugin,
+  disconnectPlugin,
+  isStudio,
+  setPluginControl,
+} from './plugin.ts'
 
 export function PluginPanel({ node }: { node: PatchNode; restart: () => void }) {
   const [code, input] = useState('')
@@ -23,6 +31,27 @@ export function PluginPanel({ node }: { node: PatchNode; restart: () => void }) 
       <small role="status" style={{ overflowWrap: 'anywhere' }}>
         {error || status.message}
       </small>
+      {status.latency ? (
+        <small>
+          {tr('Buffer')} · {status.latency} {tr('samples')}
+        </small>
+      ) : null}
+      {status.controls.map(([key, value]) => (
+        <label key={key} style={{ display: 'grid', gap: 4, overflowWrap: 'anywhere' }}>
+          <span>
+            {key} <output>{value.toFixed(3)}</output>
+          </span>
+          <input
+            aria-label={key}
+            type="range"
+            min={0}
+            max={1}
+            step={0.001}
+            defaultValue={value}
+            onChange={(e) => setPluginControl(node.id, key, +e.target.value)}
+          />
+        </label>
+      ))}
       {!status.connected ? (
         <>
           <small>
