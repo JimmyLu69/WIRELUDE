@@ -5,9 +5,23 @@ import { rooms, dynamics } from './studio-dsp.ts'
 import { readRack } from './extensions.ts'
 import { download } from './util.ts'
 import { storeSample } from './samples.ts'
+import { Equalizer } from './Equalizer.tsx'
 import { Minus, ArrowUp, Plus } from 'lucide-react'
 export const word = (s: string, cn?: string) => (cn && getLanguage() === 'zh-Hans' ? cn : translate(s))
-export const title = (s: string) => word(s[0].toUpperCase() + s.slice(1))
+const names: Record<string, string> = {
+  silicon: 'Silicon diode',
+  deHum: 'Hum removal',
+  spectralRepair: 'Spectral repair',
+  multiband: 'Multiband mastering',
+  breathControl: 'Breath control',
+  matchEq: 'Match EQ',
+  earlyRoom: 'Early reflections',
+  palmMute: 'Palm mute',
+  ghost: 'Ghost note',
+  pop: 'String pop',
+  finger: 'Fingerstyle',
+}
+export const title = (s: string) => word(names[s] ?? s[0].toUpperCase() + s.slice(1))
 export function Numeric({
   name,
   value,
@@ -81,7 +95,7 @@ export function RackTools({
     '大厅混响',
     '回声室',
     '泛音混响',
-    '磁带漂移',
+    '磁带饱和',
     '多段失真 · 4×',
     '去齿音',
     '频谱降噪',
@@ -92,6 +106,15 @@ export function RackTools({
     '低频单声道',
     '真峰值与响度',
     '电平微调',
+    '硅二极管',
+    '电子管',
+    '去工频',
+    '频谱修复',
+    '共振峰',
+    '多段母带',
+    '呼吸声控制',
+    '匹配均衡',
+    '房间反射',
   ]
   const caption = (n: Processor['kind']) => word(title(n), names[processorNames.indexOf(n)])
   return (
@@ -195,6 +218,9 @@ export function RackTools({
                 <Minus size={13} />
               </button>
             </div>
+            {['equalizer', 'dynamicEq', 'linearEq', 'graphicEq', 'matchEq'].includes(fx.kind) && (
+              <Equalizer fx={fx} change={change} />
+            )}
             <div className="wl-fields">
               <Numeric name={word('Mix')} value={fx.amount} save={(amount) => change({ amount })} />
               {[
@@ -202,7 +228,6 @@ export function RackTools({
                 'transient',
                 'saturation',
                 'amp',
-                'compressor',
                 'master',
                 'dynamicEq',
                 'linearEq',
@@ -210,10 +235,12 @@ export function RackTools({
                 'tape',
                 'midSide',
                 'trim',
+                'silicon',
+                'tube',
                 ...dynamics,
               ].includes(fx.kind) && (
                 <Numeric
-                  name={fx.kind === 'compressor' ? word('Threshold') : 'dB'}
+                  name="dB"
                   min={-18}
                   max={18}
                   value={
@@ -221,7 +248,6 @@ export function RackTools({
                     (
                       {
                         equalizer: -3,
-                        compressor: -15,
                         master: 1,
                         linearEq: -3,
                         dynamicEq: -3,
@@ -248,6 +274,10 @@ export function RackTools({
                 'monoBass',
                 'deEss',
                 'dePlosive',
+                'deHum',
+                'spectralRepair',
+                'breathControl',
+                'earlyRoom',
                 ...rooms,
               ].includes(fx.kind) && (
                 <Numeric
@@ -264,6 +294,10 @@ export function RackTools({
                         linearEq: 1000,
                         deEss: 5100,
                         dePlosive: 125,
+                        deHum: 50,
+                        spectralRepair: 60,
+                        breathControl: 2900,
+                        earlyRoom: 6500,
                         spring: 3400,
                         plate: 9200,
                       } as Record<string, number>
@@ -293,11 +327,19 @@ export function RackTools({
                 </select>
               )}
               {['linearEq', 'equalizer', 'dynamicEq'].includes(fx.kind) && (
-                <Numeric name="Q" min={0.15} max={18} value={fx.q ?? 1} save={(q) => change({ q })} />
+                <Numeric
+                  name="Q"
+                  min={0.15}
+                  max={18}
+                  value={fx.q ?? (fx.kind === 'linearEq' ? 1 : 0.85)}
+                  save={(q) => change({ q })}
+                />
               )}
-              {fx.kind === 'graphicEq' &&
+              {['graphicEq', 'matchEq'].includes(fx.kind) &&
                 [63, 125, 250, 500, 1000, 2000, 4000, 8000].map((hz, k) => {
-                  const bands = fx.bands ?? [0, 0, -3, 0, 0, 0, 0, 0]
+                  const bands =
+                    fx.bands ??
+                    (fx.kind === 'matchEq' ? [0, 1, 2, -1, 0, 1, -1, -2] : [0, 0, -3, 0, 0, 0, 0, 0])
                   return (
                     <Numeric
                       key={k}
@@ -309,7 +351,7 @@ export function RackTools({
                     />
                   )
                 })}
-              {rooms.includes(fx.kind) && (
+              {(rooms.includes(fx.kind) || fx.kind === 'earlyRoom') && (
                 <Numeric
                   name="T60 (s)"
                   min={0.1}
@@ -318,7 +360,7 @@ export function RackTools({
                   save={(decay) => change({ decay })}
                 />
               )}
-              {(rooms.includes(fx.kind) || fx.kind === 'amp') && (
+              {(rooms.includes(fx.kind) || fx.kind === 'amp' || fx.kind === 'earlyRoom') && (
                 <label>
                   {word('Impulse response', '脉冲响应')}
                   {fx.ir ? (
@@ -340,43 +382,77 @@ export function RackTools({
                   )}
                 </label>
               )}
-              {['dePlosive', 'deEss', 'denoise', 'dynamicEq', ...dynamics].includes(fx.kind) && (
+              {[
+                'dePlosive',
+                'deEss',
+                'denoise',
+                'multiband',
+                'sidechain',
+                'compressor',
+                'breathControl',
+                'dynamicEq',
+                ...dynamics,
+              ].includes(fx.kind) && (
                 <Numeric
                   name={word('Threshold')}
                   min={-70}
                   max={0}
                   value={
-                    fx.threshold ?? (fx.kind === 'denoise' ? -52 : dynamics.includes(fx.kind) ? -18 : -24)
+                    fx.threshold ??
+                    (fx.kind === 'compressor'
+                      ? (fx.gain ?? -15)
+                      : fx.kind === 'multiband'
+                        ? -20
+                        : fx.kind === 'sidechain'
+                          ? -32
+                          : fx.kind === 'denoise'
+                            ? -52
+                            : dynamics.includes(fx.kind) || fx.kind === 'dynamicEq'
+                              ? -18
+                              : -24)
                   }
                   save={(threshold) => change({ threshold })}
                 />
               )}
-              {dynamics.includes(fx.kind) && (
+              {(dynamics.includes(fx.kind) ||
+                ['multiband', 'compressor', 'dynamicEq', 'sidechain'].includes(fx.kind)) && (
                 <>
                   <Numeric
                     name={word('Attack')}
                     min={0.1}
                     max={250}
-                    value={fx.attack ?? [0.36, 13, 4, 25][dynamics.indexOf(fx.kind)]}
+                    value={
+                      fx.attack ??
+                      [0.36, 13, 4, 25][dynamics.indexOf(fx.kind)] ??
+                      (fx.kind === 'multiband' ? 8 : 3)
+                    }
                     save={(attack) => change({ attack })}
                   />
                   <Numeric
                     name={word('Release')}
                     min={1}
                     max={2000}
-                    value={fx.release ?? [65, 420, 105, 275][dynamics.indexOf(fx.kind)]}
+                    value={
+                      fx.release ??
+                      [65, 420, 105, 275][dynamics.indexOf(fx.kind)] ??
+                      (fx.kind === 'multiband' ? 150 : 98)
+                    }
                     save={(release) => change({ release })}
                   />
                   <Numeric
                     name={word('Ratio')}
                     min={1}
                     max={30}
-                    value={fx.ratio ?? [8, 3, 4, 2][dynamics.indexOf(fx.kind)]}
+                    value={
+                      fx.ratio ??
+                      [8, 3, 4, 2][dynamics.indexOf(fx.kind)] ??
+                      (fx.kind === 'multiband' ? 2.2 : 4)
+                    }
                     save={(ratio) => change({ ratio })}
                   />
                 </>
               )}
-              {fx.kind === 'truePeak' && (
+              {(fx.kind === 'truePeak' || fx.kind === 'multiband') && (
                 <>
                   <Numeric
                     name="LUFS"
@@ -394,6 +470,63 @@ export function RackTools({
                   />
                 </>
               )}
+              {fx.kind === 'formant' && (
+                <Numeric
+                  name={word('Semitones', '半音')}
+                  value={fx.shift ?? 3}
+                  min={-12}
+                  max={12}
+                  step={0.1}
+                  save={(shift) => change({ shift })}
+                />
+              )}
+              {fx.kind === 'spectralRepair' && (
+                <>
+                  <Numeric
+                    name={word('High', '上限') + ' Hz'}
+                    min={30}
+                    max={22000}
+                    value={fx.high ?? 2000}
+                    save={(high) => change({ high })}
+                  />
+                  <Numeric
+                    name={word('Start') + ' (s)'}
+                    max={600}
+                    value={fx.at ?? 0}
+                    save={(at) => change({ at })}
+                  />
+                  <Numeric
+                    name={word('End') + ' (s)'}
+                    max={1200}
+                    value={fx.end ?? 1200}
+                    save={(end) => change({ end })}
+                  />
+                </>
+              )}
+              {fx.kind === 'earlyRoom' && (
+                <>
+                  <Numeric
+                    name={word('Width', '宽度')}
+                    value={fx.width ?? 0.4}
+                    save={(width) => change({ width })}
+                  />
+                  <Numeric
+                    name={word('Depth', '深度')}
+                    value={fx.depth ?? 0.5}
+                    save={(depth) => change({ depth })}
+                  />
+                  <Numeric
+                    name={word('Height', '高度')}
+                    value={fx.height ?? 0.42}
+                    save={(height) => change({ height })}
+                  />
+                  <Numeric
+                    name={word('Position', '位置')}
+                    value={fx.mic ?? 0.31}
+                    save={(mic) => change({ mic })}
+                  />
+                </>
+              )}
               {fx.kind === 'freeze' && (
                 <Numeric
                   name={word('Hold at (s)', '冻结秒数')}
@@ -402,7 +535,7 @@ export function RackTools({
                   save={(at) => change({ at })}
                 />
               )}
-              {['sidechain', 'phase', 'compressor', ...dynamics].includes(fx.kind) && (
+              {['sidechain', 'phase', 'compressor', 'dynamicEq', ...dynamics].includes(fx.kind) && (
                 <select
                   aria-label={word('Sidechain')}
                   value={fx.key ?? ''}

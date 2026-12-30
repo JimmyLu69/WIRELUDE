@@ -641,3 +641,171 @@ dialog:has(.wl-production) .modal-title {
 .wl-production .wl-toolbar > * {
   flex-shrink: 0;
 }
+
+.wl-eq {
+  margin: 8px 0;
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.wl-eq svg {
+  display: block;
+  width: 100%;
+  max-height: 172px;
+  min-height: 108px;
+  touch-action: none;
+  cursor: crosshair;
+  color: var(--accent, #4292df);
+  background: rgba(126, 142, 162, 0.08);
+  border-radius: 10px;
+}
+.wl-eq text {
+  user-select: none;
+}
+
+.wl-packs p,
+.wl-packs output {
+  margin: 6px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.wl-packs select,
+.wl-packs input {
+  max-width: 100%;
+}
+.wl-packs a {
+  color: var(--accent, #3084db);
+}
+
+.wl-page.wl-coach section {
+  gap: 12px;
+}
+.wl-coach .wl-coach-settings {
+  display: flex;
+  gap: 12px 26px;
+  flex-wrap: wrap;
+}
+.wl-coach .wl-coach-settings details[open] {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+.wl-coach summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 500;
+}
+.wl-coach .wl-coach-settings fieldset {
+  border: none;
+  padding: 8px 0;
+  min-width: 0;
+}
+.wl-coach .wl-taste .wl-row {
+  margin-top: 6px;
+}
+.wl-coach section.wl-blind {
+  padding: 16px;
+  width: 100%;
+  margin: 2px 0;
+  box-sizing: border-box;
+  border-color: color-mix(in srgb, var(--blue) 20%, var(--line));
+  background: color-mix(in srgb, var(--blue) 3%, var(--surface));
+}
+.wl-blind .wl-table :is(td, th) {
+  text-align: center;
+}
+.wl-blind .wl-row:last-child {
+  justify-content: flex-end;
+}
+.wl-blind .wl-row:last-child input {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.wl-blind tbody button {
+  min-width: 54px;
+}
+.wl-coach .wl-contour div {
+  max-width: 130px;
+  min-width: 80px;
+}
+.wl-coach .wl-contour i {
+  background: linear-gradient(
+    0deg,
+    color-mix(in srgb, var(--blue) 35%, transparent),
+    color-mix(in srgb, var(--blue) 78%, transparent)
+  );
+}
+.wl-alerts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.wl-alerts span {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, #f69523 11%, transparent);
+}
+.wl-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 4px 0;
+}
+.wl-line svg {
+  color: var(--blue);
+  height: 42px;
+  max-width: 100%;
+}
+@media (max-width: 650px) {
+  .wl-production .wl-bar nav {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    flex-wrap: nowrap;
+  }
+  .wl-production .wl-bar nav button {
+    flex: 0 0 auto;
+  }
+  .wl-coach section.wl-blind {
+    padding: 12px;
+  }
+  .wl-coach .wl-blind .wl-row {
+    gap: 8px;
+  }
+  .wl-coach .wl-blind .wl-row input {
+    flex-basis: 100%;
+  }
+  .wl-coach .wl-blind .wl-row button {
+    flex: 1;
+  }
+  /* Keep the entire rating scale in view on phones. The cells retain
+     the same source order and accessible names as the desktop table. */
+  .wl-coach .wl-blind table {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(6, minmax(42px, auto));
+    grid-auto-flow: column;
+    padding-bottom: 3px;
+  }
+  .wl-coach .wl-blind :is(thead, tbody, tr) {
+    display: contents;
+  }
+  .wl-coach .wl-blind :is(th, td) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    padding: 4px;
+    overflow-wrap: anywhere;
+  }
+  .wl-coach .wl-blind th {
+    justify-content: flex-start;
+    text-align: start;
+  }
+  .wl-coach .wl-blind td :is(button, select) {
+    min-height: 34px;
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

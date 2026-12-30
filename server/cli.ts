@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { playback, readSession, writeSession } from './client.ts'
 
 const usage = `node --import tsx server/cli.ts <command>
+  compare <revision>                    Compare current draft with committed mix
   music <revision> [goal] [passes]       Analyze score and render candidates (0–8)
   read                                  Current session including notes and pending draft
   propose <revision> <edits> [label]    Stage one batch for A/B listening
@@ -41,6 +42,8 @@ async function main([command, arg, data, ...rest]: string[]) {
   if (!Number.isSafeInteger(revision) || revision < 0) throw new Error(usage)
   const author = 'CLI'
   switch (command) {
+    case 'compare':
+      return (await import('./render.ts')).analyzeStudio(revision, 'music', {}, true)
     case 'music': {
       const goal = data ?? 'balanced',
         budget = Number(rest[0] ?? 0)

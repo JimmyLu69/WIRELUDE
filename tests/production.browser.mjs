@@ -531,6 +531,38 @@ try {
     assert.ok(review.audio.spectralPeaks > 0 && review.trials.length > 0)
     assert.ok(review.trials.every((t) => !t.accepted || t.safe))
     assert.equal((await session()).revision, revision)
+    for (const aspect of ['harmony', 'melody', 'groove', 'arrangement', 'timbre', 'emotion']) {
+      const response = await A('analyze_' + aspect, { revision })
+      assert.equal(response.revision, revision)
+      assert.ok(response[aspect], aspect)
+    }
+    const critique = await A('critique', { revision })
+    assert.ok(Array.isArray(critique.critique) && critique.roles.length === 8)
+    const next = await B('improve', { revision, budget: 2, only: [lane.id] })
+    assert.ok(next.trials.length > 0 && next.trials.length <= 2)
+    assert.ok(next.trials.every((t) => !t.accepted || (t.safe && t.musicalDelta > 0)))
+    assert.equal((await session()).revision, revision)
+    await assert.rejects(A('compare', { revision }), /No draft/)
+    const beforeDraft = await session()
+    const proposal = await A('propose', {
+      revision,
+      label: 'Compare',
+      edits: [
+        {
+          op: 'production',
+          value: { ...beforeDraft.project.production, master: [{ kind: 'trim', amount: 1, gain: -3 }] },
+        },
+      ],
+    })
+    await assert.rejects(B('analyze_melody', { revision }), /revision/)
+    revision = proposal.revision
+    const comparison = await B('compare', { revision })
+    assert.ok(Math.abs(comparison.comparison.gainsDb[0] + 3) < 0.2)
+    assert.ok(Math.abs(comparison.comparison.musicalDelta) < 0.04)
+    assert.equal((await session()).revision, revision)
+    revision = (await A('reject', { revision })).revision
+    assert.deepEqual((await session()).project, beforeDraft.project)
+    console.log('9 music tools · same-revision compare, stale guard and proposal rollback')
     const variants = await B('mix', { revision })
     assert.equal(variants.variants.length, 3)
     assert.ok(variants.variants.every((v) => v.verified))

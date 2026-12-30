@@ -274,6 +274,9 @@ export type OutputMeter = {
   clockResyncs: number
   frameDiscontinuities: number
   underruns?: number
+  underrunMs?: number
+  baseMs?: number
+  deviceMs?: number
   rate: number
   latency: number
   clock?: number
@@ -388,8 +391,13 @@ export function protectMonitor(ctx: AudioContext, source: AudioNode, destination
       if (elapsed > 750) {
         // Reading playbackStats takes the audio graph lock in Chromium. Poll
         // this cumulative counter at clock speed, independent of UI refresh.
-        const stats = (ctx as AudioContext & { playbackStats?: { underrunEvents?: number } }).playbackStats
+        const stats = (
+          ctx as AudioContext & { playbackStats?: { underrunEvents?: number; underrunDuration?: number } }
+        ).playbackStats
         status.underruns = stats?.underrunEvents
+        status.underrunMs = stats?.underrunDuration === undefined ? undefined : stats.underrunDuration * 1000
+        status.baseMs = ctx.baseLatency === undefined ? undefined : ctx.baseLatency * 1000
+        status.deviceMs = ctx.outputLatency === undefined ? undefined : ctx.outputLatency * 1000
         const current = ctx.currentTime
         status.clock =
           ctx.state === 'running' && elapsed < 2000

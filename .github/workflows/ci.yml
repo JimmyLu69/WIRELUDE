@@ -40,3 +40,4 @@ jobs:
         if: runner.os == 'Linux'
         run: npx playwright install --with-deps --no-shell chromium
       - run: npm run test:studio
+      - run: npm run bench:quality

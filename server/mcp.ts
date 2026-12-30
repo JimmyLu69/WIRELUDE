@@ -1,3 +1,4 @@
+import type { musicReview } from '../src/music-critic.ts'
 import { listenSchema, listen, analyzeStudio } from './render.ts'
 import { request } from './client.ts'
 import { designSound } from '../src/design.ts'
@@ -255,24 +256,104 @@ server.registerTool(
     return reply({ last, ageMs: last ? Date.now() - last.received : null })
   },
 )
-server.registerTool(
-  'wirelude_music',
-  {
-    description:
-      'Compare score and audio estimates, chord and energy map, phrasing, masking and production roles. Optional bounded trial renders return only safer, improved edits for wirelude_propose. No session writes.',
-    annotations: inspect,
-    inputSchema: {
-      revision,
-      goal: z.enum(['balanced', 'warm', 'clear', 'punch', 'natural']).optional(),
-      target: z.number().min(-30).max(-10).optional(),
-      ceiling: z.number().min(-9).max(-1.2).optional(),
-      budget: z.number().int().min(0).max(8).optional(),
-      budgetMs: z.number().min(1000).max(240000).optional(),
-      master: z.number().min(0).max(1).optional(),
+const musicSchema = {
+  revision,
+  goal: z.enum(['balanced', 'warm', 'clear', 'punch', 'natural']).optional(),
+  target: z.number().min(-30).max(-10).optional(),
+  ceiling: z.number().min(-9).max(-1.2).optional(),
+  budget: z.number().int().min(0).max(8).optional(),
+  budgetMs: z.number().min(1000).max(240000).optional(),
+  master: z.number().min(0).max(1).optional(),
+  only: z
+    .array(z.string().min(1).max(80))
+    .nonempty()
+    .max(128)
+    .optional()
+    .describe('Restrict edits to these unlocked lane or track IDs. Disallows master changes.'),
+  from: z
+    .number()
+    .min(0)
+    .max(16383)
+    .optional()
+    .describe('Inclusive absolute sixteenth step. Range edits affect notes only.'),
+  to: z.number().positive().max(16384).optional().describe('Exclusive end step.'),
+  allowPitch: z
+    .boolean()
+    .optional()
+    .describe('Allow the composer to reduce large octave leaps. Off by default.'),
+  preferredRole: z.string().max(40).optional(),
+  usePreferences: z
+    .boolean()
+    .optional()
+    .describe('Use an explicitly shared local role preference. No vote history is exposed.'),
+}
+for (const [name, description] of Object.entries({
+  music: 'Full score, acoustic evidence and optional verified edit proposals.',
+  analyze_harmony: 'Bar-level chords, functions, cadences, modulation evidence, alternative keys.',
+  analyze_melody: 'Phrases, relative-interval motifs, leaps and contour for each melodic voice.',
+  analyze_groove: 'Kick and bass alignment, swing, offbeat proportion and accents.',
+  analyze_arrangement:
+    'Heuristic sections with ranges, density, recurrence, confidence, active parts and energy.',
+  analyze_timbre: 'Rendered spectral and spatial balance, transients, sustain, and likely masking pairs.',
+  analyze_emotion: 'Interpretive mood cues with uncertainty from tempo, key and measured activity.',
+  critique: 'Return music problems, evidence, roles and suggested actions without changing anything.',
+  compare:
+    'Compare committed audio with the pending proposal at the same revision. Reports loudness offsets and music changes.',
+  improve:
+    'Audition bounded role proposals, independently verify output, return safe improvements to propose.',
+})) {
+  server.registerTool(
+    'wirelude_' + name,
+    {
+      description: description + ' Read-only. Use wirelude_propose separately for edits.',
+      annotations: inspect,
+      inputSchema: musicSchema,
     },
-  },
-  async ({ revision, ...options }) => reply(await analyzeStudio(revision, 'music', options)),
-)
+    async ({ revision, ...options }) => {
+      const budget = name === 'improve' ? (options.budget ?? 3) : name === 'music' ? (options.budget ?? 0) : 0
+      const role =
+        options.preferredRole ??
+        (options.usePreferences
+          ? (await request<Record<string, string>>('preferences'))[options.goal ?? 'balanced']
+          : undefined)
+      const r = (await analyzeStudio(
+        revision,
+        'music',
+        { ...options, preferredRole: role, budget },
+        name === 'compare',
+      )) as Awaited<ReturnType<typeof musicReview>> & { revision: number }
+      const { score, audio, sources, timbre, emotion, critique, roles, flags, comparison } = r
+      const view = { revision, partial: score.partial, elapsedMs: r.elapsedMs }
+      const { harmony, melody, groove, arrangement } = score.music
+      switch (name) {
+        case 'analyze_harmony':
+          return reply({
+            ...view,
+            harmony,
+            declared: score.declaredKey,
+            score: score.inferredKey,
+            audio: audio.audioKey,
+          })
+        case 'analyze_melody':
+          return reply({ ...view, melody })
+        case 'analyze_groove':
+          return reply({ ...view, groove, tempo: score.tempo, attacksPerSecond: audio.attacksPerSecond })
+        case 'analyze_arrangement':
+          return reply({ ...view, arrangement, barDb: audio.barDb })
+        case 'analyze_timbre':
+          return reply({ ...view, timbre, sources })
+        case 'analyze_emotion':
+          return reply({ ...view, emotion })
+        case 'critique':
+          return reply({ ...view, critique, roles, flags })
+        case 'compare':
+          return reply({ ...view, comparison })
+        default:
+          return reply(r)
+      }
+    },
+  )
+}
 server.registerTool(
   'wirelude_mix',
   {

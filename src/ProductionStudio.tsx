@@ -295,7 +295,7 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
     move(step)
     if (playing) start(step)
   }
-  function listen(buffer: AudioBuffer) {
+  function listen(buffer: AudioBuffer, completed?: () => void) {
     idle()
     setAud(true)
     cancel.current = engine.audition(
@@ -304,6 +304,7 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
         setAud(false)
         if (e) fail(msg(e))
       },
+      completed,
     )
   }
   async function write(edits: Edit[], label: string, proposal = false) {
@@ -415,7 +416,7 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
         </p>
       )}
       {page === 0 ? (
-        <ProductionTimeline {...{ p, prod, save, run, fail, position: pos, seek }} />
+        <ProductionTimeline {...{ p, prod, save, run, fail, position: pos, seek, listen }} />
       ) : page === 1 ? (
         <div className="wl-page">
           <section>

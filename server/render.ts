@@ -38,7 +38,9 @@ async function sessionFor(revision: number, preview: boolean, propose = false) {
   if (propose && s.draft) throw Error('Review the existing draft before proposing a mix')
   const p = validateProject(preview ? s.draft?.project : s.project)
   const personal =
-    productionSamples(p).length > 0 || !!p.patch?.nodes.some((n) => !n.bypass && sampleIds(n).length)
+    !!p.production?.timeline?.lanes.some((l) => l.pack && !l.frozen) ||
+    productionSamples(p).length > 0 ||
+    !!p.patch?.nodes.some((n) => !n.bypass && sampleIds(n).length)
   if (p.patch?.nodes.some((n) => !n.bypass && ['plugin', 'input'].includes(n.kind)))
     throw Error('Record or bypass live sources first.')
   const seconds = p.production?.timeline
@@ -93,9 +95,16 @@ export async function analyzeStudio(
   revision: number,
   mode: 'mix' | 'diagnose' | 'music',
   options: object = {},
+  compare = false,
 ) {
   const { p, personal } = await sessionFor(revision, false)
-  if (personal) return { revision, ...(await request<object>('measure', { mode, revision, options })) }
+  const other = compare ? await sessionFor(revision, true) : undefined
+  if (personal || other?.personal) {
+    const report = await request<object>('measure', { mode, revision, options, compare })
+    if ((await readSession()).revision !== revision) throw Error('Stale revision after measurement')
+    return { revision, ...report }
+  }
+  if (other) options = { ...options, compareWith: other.p }
   const result = await withRenderer((tab) =>
     tab.evaluate(
       async ({ p, mode, options }) => {

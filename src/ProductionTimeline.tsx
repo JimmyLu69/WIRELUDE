@@ -1,3 +1,4 @@
+import { PackShelf } from './PackShelf.tsx'
 import { useEffect, useState, useRef } from 'react'
 import { conductor } from './conductor.ts'
 import { PerformanceGrid, EditAudio, Moves } from './PerformanceGrid.tsx'
@@ -70,6 +71,7 @@ function Preview({ c, l, p }: { c: Clip; l: Lane; p: Project }) {
   return <canvas ref={canvas} width={480} height={34} />
 }
 type Props = {
+  listen: (b: AudioBuffer) => void
   p: Project
   prod: Production
   save: (value: Production) => void
@@ -78,7 +80,7 @@ type Props = {
   position: number
   seek: (step: number) => void
 }
-export function ProductionTimeline({ p, prod, save, run, fail, position, seek }: Props) {
+export function ProductionTimeline({ p, prod, save, run, fail, position, seek, listen }: Props) {
   const song = prod.timeline
   const [source, selectSource] = useState<Lane['source']>('piano')
   const drag = useRef<{ clip: Clip; pointer: number; x: number; edge: number; result?: Clip }>(undefined)
@@ -516,6 +518,9 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
               </button>
             </div>
             <fieldset disabled={l.locked}>
+              {l.source !== 'group' && !l.frozen && (
+                <PackShelf key={l.id} lane={l} change={change} listen={listen} run={run} />
+              )}
               <div className="wl-fields">
                 <Numeric name={w('Level')} value={l.volume} max={2} save={(volume) => change({ volume })} />
                 <Numeric name={w('Pan')} value={l.pan} min={-1} save={(pan) => change({ pan })} />
@@ -776,7 +781,13 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
                       <select
                         aria-label={w('Source')}
                         value={l.source}
-                        onChange={(e) => change({ source: e.target.value as Lane['source'] })}
+                        onChange={(e) =>
+                          change({
+                            source: e.target.value as Lane['source'],
+                            pack: undefined,
+                            bank: undefined,
+                          })
+                        }
                       >
                         {laneSources
                           .filter((s) => s !== 'group')
@@ -810,6 +821,18 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
                                 '击弦',
                                 '分弓',
                                 '气声',
+                                '勾弦弹响',
+                                '幽灵音',
+                                '指弹',
+                                '跳弓',
+                                '震音',
+                                '颤音',
+                                '啊',
+                                '咿',
+                                '哦',
+                                '泛音',
+                                '掌根闷音',
+                                '延音',
                               ][i],
                             )}
                           </option>
@@ -847,7 +870,10 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
                         accept="audio/*"
                         onChange={(e) => {
                           const f = e.target.files?.[0]
-                          if (f) run(async () => change({ releaseSample: await storeSample(f.name, f) }))
+                          if (f)
+                            run(async () =>
+                              change({ pack: undefined, releaseSample: await storeSample(f.name, f) }),
+                            )
                         }}
                       />
                     </label>
@@ -873,6 +899,7 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek }:
                                 const kit = await inspectBank(files)
                                 if (!kit.programs[program]) throw Error('Program 1–' + kit.programs.length)
                                 change({
+                                  pack: undefined,
                                   bank: await installBank(await kit.load(program)),
                                   source: 'sample',
                                   from: l.from ?? 'lead',

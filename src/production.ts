@@ -1,3 +1,4 @@
+import { packs, packSource } from './packs.ts'
 import { z } from 'zod'
 import { conductor } from './conductor.ts'
 import { instrumentSchema } from './voices-regions.ts'
@@ -46,6 +47,15 @@ export const processorNames = [
   'monoBass',
   'truePeak',
   'trim',
+  'silicon',
+  'tube',
+  'deHum',
+  'spectralRepair',
+  'formant',
+  'multiband',
+  'breathControl',
+  'matchEq',
+  'earlyRoom',
 ] as const
 export const voices = [
   'piano',
@@ -89,12 +99,30 @@ export const styles = [
   'slap',
   'bow',
   'breath',
+  'pop',
+  'ghost',
+  'finger',
+  'spiccato',
+  'tremolo',
+  'vibrato',
+  'ah',
+  'ee',
+  'oh',
+  'harmonic',
+  'palmMute',
+  'sustain',
 ] as const
 export const processorSchema = z
   .object({
     kind: z.enum(processorNames),
     amount: unit,
     q: number(0.15, 18).optional(),
+    depth: unit.optional(),
+    height: unit.optional(),
+    width: unit.optional(),
+    end: number(0, 1200).optional(),
+    high: number(30, 22000).optional(),
+    shift: number(-12, 12).optional(),
     bands: z.array(number(-18, 18)).length(8).optional(),
     attack: number(0.1, 250).optional(),
     release: number(1, 2000).optional(),
@@ -202,6 +230,7 @@ const laneSchema = z
     id,
     name,
     source: z.enum(laneSources),
+    pack: z.enum(packs).optional(),
     from: z.enum(IDS).optional(),
     parent: id.optional(),
     vca: id.optional(),
@@ -282,6 +311,8 @@ export const productionSchema = z
       fail('Sort tempo events by bar and keep one per bar')
     const clips = new Set<string>()
     for (const l of lanes) {
+      if (l.pack && (l.bank || l.source !== packSource[l.pack] || l.releaseSample))
+        fail('Choose a compatible pack and lane source')
       if (l.vca && (map.get(l.vca)?.source !== 'group' || l.source === 'group' || l.vca === l.parent))
         fail('Choose a separate group as VCA')
       if (l.source === 'group' && l.frozen) fail('Freeze individual tracks before grouping')

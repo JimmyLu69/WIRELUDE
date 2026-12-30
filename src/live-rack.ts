@@ -1,0 +1,197 @@
+import { makeSpace, rooms } from './studio-dsp.ts'
+import { coefficients, kernelModule, kernelKinds } from './kernel.ts'
+import { curveValue, type Conductor } from './conductor.ts'
+import type { Lane, Processor } from './production.ts'
+
+export const realtime = (p: Processor) => !p.ir && (kernelKinds.includes(p.kind) || rooms.includes(p.kind))
+export function splitInserts(l: Lane) {
+  if (l.frozen) return { print: [], live: [] }
+  const at = l.chain.findLastIndex((f) => !f.bypass && !realtime(f)) + 1
+  return { print: l.chain.slice(0, at).filter((f) => !f.bypass), live: l.chain.slice(at).filter(realtime) }
+}
+function automation(points: Lane['automation'] | undefined, step: number, fallback: number) {
+  if (!points?.length) return fallback
+  let i = 0,
+    j = points.length
+  while (i < j) {
+    const m = (i + j) >>> 1
+    if (points[m].step <= step) i = m + 1
+    else j = m
+  }
+  const a = points[i - 1],
+    b = points[i]
+  return a && b
+    ? a.value + (b.value - a.value) * curveValue((step - a.step) / (b.step - a.step), a.bend)
+    : (a ?? b).value
+}
+function controls(l: Lane, vca: Lane | undefined, clock: Conductor) {
+  const dynamic =
+    l.automation.length || l.panAutomation?.length || l.sendAutomation?.length || vca?.automation.length
+  const n = dynamic ? Math.ceil(clock.duration * 200) : 1
+  const f = new Float32Array((n + 1) * 3)
+  for (let i = 0; i <= n; i++) {
+    const step = i === n ? clock.span : clock.step((i * clock.duration) / n)
+    const vol =
+      l.volume *
+      automation(l.automation, step, 1) *
+      (vca?.mute ? 0 : (vca?.volume ?? 1) * automation(vca?.automation, step, 1))
+    const pan = automation(l.panAutomation, step, l.pan)
+    f[i * 3] = vol * Math.sqrt(1 - pan)
+    f[i * 3 + 1] = vol * Math.sqrt(1 + pan)
+    f[i * 3 + 2] = automation(l.sendAutomation, step, l.sendGain ?? 0.25)
+  }
+  return f
+}
+// Two fixed banks let us change a live insert without a discontinuity or
+// allocating backing stores in process(). Timing is in render frames.
+const source = `
+const roomFactory=${makeSpace.toString()}
+class WLStrip extends AudioWorkletProcessor{
+ constructor({processorOptions:{mod}}){
+ super()
+ this.banks=[]
+ for(let i=0;i<2;i++){
+ const w=new WebAssembly.Instance(mod).exports
+ this.banks.push({w,rooms:[],l:new Float32Array(w.memory.buffer,w.samples(),128),r:new Float32Array(w.memory.buffer,w.samples()+512,128),io:new Float32Array(w.memory.buffer,w.samples(),512),params:new Float32Array(w.memory.buffer,w.params(),384),n:0})
+ }
+ this.bank=0;this.active=false;this.left=this.right=this.send=0;this.fade=0;this.ms=Math.ceil(sampleRate*.008)
+ this.eco=false;this.at=0;this.pending=null;this.f=null
+ this.port.onmessage=({data})=>{if(data.stop)this.dead=true;else if(data.eco!==undefined)this.eco=data.eco;else{
+ if(data.fx!==this.prepared){
+  this.prepared=data.fx
+  this.rooms=data.rooms.map(item=>({at:item.at,render:roomFactory(sampleRate,item.fx)}))
+ }
+ data.rooms=this.rooms
+ this.pending=data
+ }}
+ }
+ load(d){
+ if(d.params&&d.fx!==this.fx){this.fx=d.fx;
+ const b=this.banks[1-this.bank]
+ b.params.set(d.params);b.n=d.params.length/16;b.rooms=d.rooms
+ this.fade=this.ms
+ }
+ this.f=d.f;this.frames=d.frames;this.at=d.at
+ if(!this.active){
+   this.active=true
+   if(!d.f)this.left=this.right=this.send=1
+   else{
+    const j=Math.floor((((d.frame-d.at)%d.frames+d.frames)%d.frames)/d.frames*(d.f.length/3-1))*3
+    this.left=d.f[j];this.right=d.f[j+1];this.send=d.f[j+2]
+   }
+   if(this.fade){this.bank=1-this.bank;this.fade=0}
+ }
+ }
+ fill(b,inL,inR,keyL,keyR,n){
+ const v=b.io
+ if(inL){v.set(inL);v.set(inR,128)}else v.fill(0,0,256)
+ if(keyL){v.set(keyL,256);v.set(keyR,384)}else v.fill(0,256)
+ let start=0
+ for(let idx=0;idx<b.rooms.length;idx++){
+ const room=b.rooms[idx]
+ if(room.at>start)b.w.process(n,room.at,+this.eco,start)
+ room.render(b.l,b.r,n)
+ start=room.at+1
+ }
+ if(b.n>start)b.w.process(n,b.n,+this.eco,start)
+ }
+ process(inputs,outputs){
+ const l=outputs[0][0],r=outputs[0][1],n=l.length
+ const input=inputs[0],key=inputs[1]
+ if(this.dead||n>128)return false
+ if(this.pending&&currentFrame+n>this.pending.frame&&!this.fade){this.load(this.pending);this.pending=null}
+ if(!this.active)return true
+ const b=this.banks[this.bank],next=this.banks[1-this.bank]
+ this.fill(b,input[0],input[1]||input[0],key[0],key[1]||key[0],n)
+ if(this.fade)this.fill(next,input[0],input[1]||input[0],key[0],key[1]||key[0],n)
+ const f=this.f,changing=this.fade>0
+ for(let i=0;i<n;i++){
+ if(f){
+ const x=(((currentFrame+i-this.at)%this.frames+this.frames)%this.frames)/this.frames*(f.length/3-1)
+ const j=Math.floor(x)*3,q=x-Math.floor(x)
+ this.left+=.01*(f[j]+(f[j+3]-f[j])*q-this.left)
+ this.right+=.01*(f[j+1]+(f[j+4]-f[j+1])*q-this.right)
+ this.send+=.01*(f[j+2]+(f[j+5]-f[j+2])*q-this.send)
+ }
+ const a=changing?this.fade/this.ms:1
+ l[i]=(b.io[i]*a+next.io[i]*(1-a))*this.left
+ r[i]=(b.io[i+128]*a+next.io[128+i]*(1-a))*this.right
+ if(outputs.length>1){outputs[1][0][i]=l[i]*this.send;outputs[1][1][i]=r[i]*this.send}
+ if(this.fade>0&&!--this.fade)this.bank=1-this.bank
+ }
+ return true
+ }
+}
+registerProcessor('wirelude-rack',WLStrip)`
+const prepared = new WeakMap<AudioContext, Promise<void>>()
+export function prepareRack(c: AudioContext) {
+  if (!prepared.has(c)) {
+    const url =
+      location.protocol === 'file:'
+        ? 'data:text/javascript;charset=utf-8,' + encodeURIComponent(source)
+        : URL.createObjectURL(new Blob([source], { type: 'text/javascript' }))
+    prepared.set(
+      c,
+      c.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url)),
+    )
+  }
+  return prepared.get(c)!
+}
+export class LiveRack {
+  node: AudioWorkletNode
+  private last = ''
+  private lastFx = ''
+  private outstanding: Float32Array | undefined
+  constructor(
+    private c: AudioContext,
+    master = false,
+  ) {
+    this.node = new AudioWorkletNode(c, 'wirelude-rack', {
+      numberOfInputs: 2,
+      numberOfOutputs: master ? 1 : 2,
+      channelCount: 2,
+      channelCountMode: 'explicit',
+      outputChannelCount: master ? [2] : [2, 2],
+      processorOptions: { mod: kernelModule() },
+    })
+  }
+  set(chain: Processor[], clock: Conductor, time: number, offset: number, l?: Lane, vca?: Lane) {
+    const fx = JSON.stringify(chain)
+    const sig = JSON.stringify([
+      fx,
+      clock.signature,
+      l?.volume,
+      l?.pan,
+      l?.sendGain,
+      l?.automation,
+      l?.panAutomation,
+      l?.sendAutomation,
+      vca?.volume,
+      vca?.automation,
+      vca?.mute,
+    ])
+    if (sig === this.last) return
+    this.last = sig
+    if (this.lastFx !== fx) {
+      this.outstanding = coefficients(chain, this.c.sampleRate)
+      this.lastFx = fx
+    }
+    const frame = Math.round(time * this.c.sampleRate)
+    this.node.port.postMessage({
+      params: this.outstanding,
+      fx,
+      rooms: chain.flatMap((f, at) =>
+        rooms.includes(f.kind) && !f.bypass && f.amount ? [{ at, fx: f }] : [],
+      ),
+      frame,
+      at: frame - Math.round(offset * this.c.sampleRate),
+      frames: Math.round(clock.duration * this.c.sampleRate),
+      f: l ? controls(l, vca, clock) : null,
+    })
+  }
+  dispose() {
+    this.node.port.postMessage({ stop: true })
+    this.node.disconnect()
+    this.node.port.close()
+  }
+}

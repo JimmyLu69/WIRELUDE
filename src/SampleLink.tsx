@@ -32,7 +32,10 @@ export function SampleLink({ s, visible }: { s: Session; visible: boolean }) {
         // Only statistics and edit proposals cross the bridge. Never serialize PCM.
         const result =
           task.mode === 'music'
-            ? await musicReview(p, options)
+            ? await musicReview(p, {
+                ...options,
+                compareWith: task.compare ? snapshot.draft?.project : undefined,
+              })
             : task.mode === 'diagnose'
               ? await diagnoseProject(p, options.profile)
               : task.mode === 'mix'

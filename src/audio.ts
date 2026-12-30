@@ -419,8 +419,10 @@ export class Engine {
   private cache: { key: string; buffer: Promise<AudioBuffer> }[] = []
 
   private preview?: { cancel: () => void }
-  private audioContext() {
-    const ctx = (this.ctx ??= new AudioContext())
+  private audioContext(lanes = 0) {
+    // A long timeline needs more device headroom than a keyboard audition.
+    // Web Audio fixes the output buffer at context construction time.
+    const ctx = (this.ctx ??= new AudioContext({ latencyHint: lanes >= 16 ? 0.04 : 'interactive' }))
     if (!this.mix) {
       this.meter = ctx.createAnalyser()
       this.meter.fftSize = 2048
@@ -441,9 +443,35 @@ export class Engine {
       next ? (buffer, end) => next(buffer, this.run ? position(this.run, end) : 0) : undefined,
     )
   }
+  private lastFaults = 0
+  private reliefUntil = 0
+  private incidents: { at: number; gaps: number; underruns?: number; clock?: number }[] = []
+  performanceLog() {
+    return { economy: performance.now() < this.reliefUntil, incidents: this.incidents.slice() }
+  }
   getOutputStatus(): OutputMeter {
+    const reading = this.guard?.read()
+    if (reading && this.run?.live) {
+      const faults = reading.gaps + (reading.underruns ?? 0)
+      const now = performance.now()
+      if (
+        faults > this.lastFaults ||
+        (reading.clock !== undefined && reading.clock < 0.94 && now >= this.reliefUntil)
+      ) {
+        this.incidents.push({
+          at: this.ctx!.currentTime,
+          gaps: reading.gaps,
+          underruns: reading.underruns,
+          clock: reading.clock,
+        })
+        if (this.incidents.length > 64) this.incidents.shift()
+        this.reliefUntil = now + 12000
+      }
+      this.lastFaults = faults
+      this.run.live.quality(now < this.reliefUntil)
+    }
     return (
-      this.guard?.read() ?? {
+      reading ?? {
         mode: 'idle',
         truePeak: 0,
         reductionDb: 0,
@@ -511,7 +539,7 @@ export class Engine {
 
   // Monitor through the same mute, gain and safety stage as the session.
   // A pending offline render must never start after Stop, F8 or a new audition.
-  audition(render: () => Promise<AudioBuffer>, done: (error?: unknown) => void) {
+  audition(render: () => Promise<AudioBuffer>, done: (error?: unknown) => void, completed?: () => void) {
     this.preview?.cancel()
     const ctx = this.audioContext()
     let source: AudioBufferSourceNode | undefined, level: GainNode | undefined
@@ -538,7 +566,7 @@ export class Engine {
         const player = ctx.createBufferSource()
         source = player
         player.buffer = buffer
-        const now = ctx.currentTime + 0.005
+        const now = ctx.currentTime + Math.min(0.003, 128 / ctx.sampleRate)
         const edge = Math.min(0.004, buffer.duration / 3)
         const envelope = (level = gain(ctx, 0))
         envelope.gain.setValueAtTime(0, now)
@@ -549,6 +577,7 @@ export class Engine {
         player.onended = () => {
           player.disconnect()
           envelope.disconnect()
+          if (this.preview === request) completed?.()
           finish()
         }
         player.start(now)
@@ -559,7 +588,7 @@ export class Engine {
 
   async play(project: Project, step = 0): Promise<void> {
     this.stop()
-    const ctx = this.audioContext()
+    const ctx = this.audioContext(project.production?.timeline?.lanes.length)
     const run: Run = {
       project,
       step: wrap(
@@ -590,7 +619,7 @@ export class Engine {
       while (this.run === run) {
         const p = run.project
         const { tracks, bpm, patch } = p
-        if (directSong(p)) {
+        if (ctx.audioWorklet && directSong(p)) {
           await this.guard!.ready
           if (this.run !== run) return
           const first = !run.live
@@ -603,6 +632,7 @@ export class Engine {
           if (!timing) continue
           if (
             first ||
+            run.clock?.signature !== timing.clock.signature ||
             timing.duration !== run.duration ||
             run.span !== timing.span ||
             !Number.isFinite(run.start)
@@ -613,7 +643,7 @@ export class Engine {
             run.topology = undefined
             run.channels.forEach((row) => row.stop(timing.start))
             run.channels = []
-            Object.assign(run, timing, { clock: undefined, range: undefined })
+            Object.assign(run, timing, { range: undefined })
             run.meter = clickMeter(bpm, undefined)
             this.syncClick(timing.start)
           }

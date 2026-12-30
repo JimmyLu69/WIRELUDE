@@ -51,6 +51,7 @@ export function scoreMap(p: Project) {
   const song = p.production?.timeline,
     bars = song?.bars ?? p.patch?.bars ?? 8
   const clock = conductor(song ?? { bars }, p.bpm)
+  const events: ScoredEvent[] = []
   const summary = Array.from({ length: bars }, () => ({ chroma: bins(), pattern: [] as string[], notes: 0 }))
   const pcs = bins()
   const rows = new Map<
@@ -83,6 +84,8 @@ export function scoreMap(p: Project) {
     const bar = clock.barAt(at),
       b = summary[bar]
     b.notes++
+    if (events.length < 65536) events.push({ id, role, at, pitch: n.pitch, length, v: n.velocity, bar })
+    else partial = true
     if (b.pattern.length < 1024)
       b.pattern.push([role, round(at - clock.markers[bar].start), n.pitch, round(length)].join('/'))
     if (role === 'rhythm') return
@@ -108,7 +111,8 @@ export function scoreMap(p: Project) {
     for (const l of song.lanes) {
       let audible = !song.lanes.some((x) => x.solo)
       for (let a: Lane | undefined = l; a; a = a.parent ? byId.get(a.parent) : undefined) {
-        if (a.mute || a.volume === 0) {
+        const control = a.vca ? byId.get(a.vca) : undefined
+        if (a.mute || a.volume === 0 || control?.mute || control?.volume === 0) {
           audible = false
           break
         }
@@ -120,6 +124,7 @@ export function scoreMap(p: Project) {
         continue
       }
       for (const c of l.clips) {
+        if (!c.gain) continue
         if (c.samples.length) {
           audioOnly++
           continue
@@ -164,6 +169,7 @@ export function scoreMap(p: Project) {
     mechanical: notes >= 6 && grid / notes > 0.98 && square / notes - (sum / notes) ** 2 < 0.001,
   }))
   return {
+    music: readMusic(events, summary, sections, harmony(pcs), p.bpm),
     declaredKey: p.key,
     inferredKey: harmony(pcs),
     tempo: p.bpm,
@@ -171,5 +177,224 @@ export function scoreMap(p: Project) {
     sections,
     audioOnlyClips: audioOnly,
     partial: partial || !!audioOnly,
+  }
+}
+
+type ScoredEvent = {
+  id: string
+  role: string
+  at: number
+  length: number
+  pitch: number
+  v: number
+  bar: number
+}
+type Key = ReturnType<typeof harmony>
+const rootOf = (name: string) => names.indexOf(name.match(/^[A-G][♯♭]?/)?.[0] ?? '')
+const sum = (v: number[]) => v.reduce((a, b) => a + b, 0)
+function readMusic(
+  events: ScoredEvent[],
+  bars: { chroma: number[] }[],
+  sections: { bar: number; chord: Key; notes: number; repeatOf?: number }[],
+  key: Key,
+  bpm: number,
+) {
+  const tonic = key ? rootOf(key.name) : -1
+  const mode = key?.name.endsWith('minor') ? minor : scale
+  let previous = -1,
+    previousDegree: string | null = null
+  const functions = sections.map(({ bar, chord }, i) => {
+    const pitches = bars[i].chroma
+    const local = harmony(
+      pitches.map((v, n) => v + (bars[i - 1]?.chroma[n] ?? 0) + (bars[i + 1]?.chroma[n] ?? 0)),
+    )
+    const offset = chord && tonic >= 0 ? (rootOf(chord.name) + 12 - tonic) % 12 : -1
+    const index = mode.indexOf(offset)
+    const roman = index < 0 ? null : ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'][index]
+    const suffix = chord?.name.replace(/^[A-G][♯♭]?/, '') ?? ''
+    const degree: string | null = !roman
+      ? null
+      : suffix === 'dim'
+        ? roman.toLowerCase() + '°'
+        : suffix === 'm' || suffix === 'm7'
+          ? roman.toLowerCase()
+          : roman
+    const fn =
+      offset < 0
+        ? null
+        : offset === 0
+          ? 'tonic'
+          : [7, 11].includes(offset)
+            ? 'dominant'
+            : index === 1 || index === 3
+              ? 'predominant'
+              : index < 0
+                ? 'chromatic'
+                : 'tonic substitute'
+    const outside =
+      tonic < 0
+        ? null
+        : sum(pitches.map((v, n) => (mode.includes((n + 12 - tonic) % 12) ? 0 : v))) /
+          Math.max(1e-6, sum(pitches))
+    const cadence: string | null =
+      offset === 0 && previousDegree && (previous === 7 || previous === 5)
+        ? previousDegree + '–' + degree
+        : null
+    previous = offset
+    previousDegree = degree
+    return {
+      bar,
+      chord: chord?.name ?? null,
+      degree,
+      fn,
+      cadence,
+      fit: chord?.coverage ?? null,
+      nonScalePct: outside === null ? null : round(outside * 100),
+      tension: !chord
+        ? null
+        : round(
+            Math.min(
+              1,
+              1 -
+                chord.coverage +
+                (outside ?? 0) * 0.4 +
+                (fn === 'dominant' ? 0.42 : fn === 'predominant' ? 0.25 : 0),
+            ),
+          ),
+      local: local?.name ?? null,
+      modulationCandidate:
+        !!local &&
+        !!key &&
+        local.name !== key.name &&
+        local.name !== key.alternative &&
+        local.margin > 0.04 &&
+        local.coverage > 0.85,
+    }
+  })
+  const sorted = events.sort((a, b) => a.at - b.at || b.pitch - a.pitch)
+  const leads = new Map<string, ScoredEvent[]>(),
+    kicks: number[] = [],
+    bass: number[] = [],
+    swung: number[] = [],
+    accents = [0, 0, 0, 0]
+  let sync = 0,
+    drums = 0,
+    k = 0,
+    hat = 0
+  for (const e of sorted) {
+    if (e.role === 'melody') {
+      const line = leads.get(e.id) ?? []
+      if (line.at(-1)?.at !== e.at) line.push(e)
+      leads.set(e.id, line)
+    }
+    if (e.role === 'bass') bass.push(e.at)
+    if (e.role !== 'rhythm') continue
+    drums++
+    const beat = ((Math.round(e.at) % 4) + 4) % 4
+    accents[beat] += e.v
+    if (beat) sync++
+    if (e.pitch === 36) kicks.push(e.at)
+    if (e.pitch === 42 || e.pitch === 46) {
+      hat++
+      const off = (e.at % 4) / 4
+      if (off >= 0.375 && off <= 0.7) swung.push(off)
+    }
+  }
+  const offsets: number[] = []
+  for (const step of bass) {
+    while (k + 1 < kicks.length && Math.abs(kicks[k + 1] - step) <= Math.abs(kicks[k] - step)) k++
+    if (kicks.length && Math.abs(step - kicks[k]) <= 1) offsets.push(step - kicks[k])
+  }
+  const melody = Array.from(leads, ([id, line]) => {
+    const intervals = line.slice(1).map((n, i) => n.pitch - line[i].pitch)
+    const motifs = new Map<string, number[]>()
+    let phrases = +!!line.length,
+      maxLeap = 0,
+      unanswered = 0
+    for (let i = 0; i < intervals.length; i++) {
+      const d = intervals[i]
+      if (line[i + 1].at > line[i].at + line[i].length + 2) phrases++
+      if (Math.abs(d) > maxLeap) maxLeap = Math.abs(d)
+      if (Math.abs(d) >= 7 && d * (intervals[i + 1] ?? 0) >= 0) unanswered++
+      if (i + 3 > intervals.length) continue
+      const shape =
+        intervals.slice(i, i + 3).join(',') +
+        '@' +
+        line
+          .slice(i, i + 3)
+          .map((e, j) => round(line[i + j + 1].at - e.at))
+          .join(',')
+      const loc = motifs.get(shape) ?? []
+      loc.push(line[i].bar + 1)
+      motifs.set(shape, loc)
+    }
+    return {
+      id,
+      phrases,
+      maxLeap,
+      unanswered,
+      contour: intervals.slice(0, 48),
+      stepwisePct: intervals.length
+        ? round((100 * intervals.filter((x) => Math.abs(x) <= 2).length) / intervals.length)
+        : null,
+      motifs: Array.from(motifs)
+        .filter(([, v]) => v.length > 1)
+        .sort((a, b) => b[1].length - a[1].length)
+        .slice(0, 6)
+        .map(([shape, v]) => ({ shape, count: v.length, bars: [...new Set(v)].slice(0, 16) })),
+    }
+  })
+  const groove = {
+    kicks: kicks.length,
+    bass: bass.length,
+    hats: hat,
+    kickBassPct:
+      bass.length && kicks.length
+        ? round((100 * offsets.filter((v) => Math.abs(v) < 0.25).length) / bass.length)
+        : null,
+    bassLagSteps: offsets.length ? round(sum(offsets) / offsets.length) : null,
+    swingPct: swung.length ? round((100 * sum(swung)) / swung.length) : null,
+    offbeatPct: drums ? round((100 * sync) / drums) : null,
+    accents: accents.map(round),
+  }
+  const size = bars.length <= 8 ? 2 : bars.length <= 32 ? 4 : 8
+  const parts = sections.map(() => new Set<string>())
+  for (const e of events) parts[e.bar].add(e.id)
+  const average = sum(sections.map((s) => s.notes)) / sections.length
+  const arrangement = []
+  for (let i = 0; i < sections.length; i += size) {
+    const group = sections.slice(i, i + size),
+      density = sum(group.map((s) => s.notes)) / group.length
+    const recurrence = group.filter((v) => v.repeatOf && v.repeatOf <= i).length / group.length
+    const active = new Set(parts.slice(i, i + size).flatMap((t) => [...t]))
+    const prev = sections[Math.max(i - 1, 0)].notes
+    const label = !density
+      ? 'rest'
+      : !i && density < average * 0.8
+        ? 'intro'
+        : i > 0 && prev < average * 0.6 && density > average * 1.2
+          ? 'drop'
+          : recurrence >= 0.5 && density >= average
+            ? 'chorus'
+            : i >= bars.length * 0.55 && recurrence === 0 && density < average * 0.85
+              ? 'bridge'
+              : 'verse'
+    arrangement.push({
+      from: i + 1,
+      to: i + group.length,
+      label,
+      density: round(density),
+      recurrence: round(recurrence),
+      active: [...active],
+      confidence: !density ? 1 : label === 'verse' ? 0.35 : round(0.5 + 0.35 * recurrence),
+    })
+  }
+  return {
+    harmony: functions,
+    melody,
+    groove,
+    arrangement,
+    tempo: bpm,
+    method: 'Heuristic section and function estimates. Motifs use relative intervals and onset spacing.',
   }
 }

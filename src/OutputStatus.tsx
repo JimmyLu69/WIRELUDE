@@ -75,12 +75,45 @@ export function OutputStatus({ engine }: { engine: Engine }) {
           <dt>{tr('Main thread blocking')}</dt>
           <dd>{blocked === undefined ? '—' : blocked + '%'}</dd>
           <dt>{tr('Buffer underruns')}</dt>
-          <dd>{underruns ?? '—'}</dd>
+          <dd>
+            {underruns ?? '—'}
+            {value.underrunMs ? ' · ' + value.underrunMs.toFixed(1) + ' ms' : ''}
+          </dd>
+          {value.baseMs != null && (
+            <>
+              <dt>{tr('Buffer')}</dt>
+              <dd>{value.baseMs.toFixed(1)} ms</dd>
+            </>
+          )}
+          {value.deviceMs != null && (
+            <>
+              <dt>{tr('Output latency')}</dt>
+              <dd>{value.deviceMs.toFixed(1)} ms</dd>
+            </>
+          )}
           <dt>{tr('Callback gaps')}</dt>
           <dd>{protectedMode ? gaps : '—'}</dd>
           <dt>{tr('Clock resyncs')}</dt>
           <dd>{protectedMode ? value.clockResyncs : '—'}</dd>
         </dl>
+        {engine.performanceLog().incidents.length > 0 && (
+          <details>
+            <summary>
+              {tr('Audio clock')} · {engine.performanceLog().incidents.length}{' '}
+              {engine.performanceLog().economy ? '1×' : '4×'}
+            </summary>
+            {engine
+              .performanceLog()
+              .incidents.slice(-5)
+              .map((item, i) => (
+                <small key={i}>
+                  {item.at.toFixed(2)} s · {tr('Callback gaps')} {item.gaps} · {tr('Buffer underruns')}{' '}
+                  {item.underruns ?? '—'}
+                  <br />
+                </small>
+              ))}
+          </details>
+        )}
         {warning && <strong role="status">{alert}</strong>}
         {mode === 'basic' && <strong>{basic}</strong>}
       </section>

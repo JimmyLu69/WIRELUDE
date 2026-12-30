@@ -4,10 +4,12 @@ import { printMix, inspectSources } from './mix-feedback.ts'
 import { spectrum } from './voices-analog.ts'
 import { rounded } from './mix-analysis.ts'
 import type { Project, Edit } from './types.ts'
-import type { Production } from './production.ts'
+import { advise, ordered, scoped, wins, type Scope } from './committee.ts'
 
 export const goals = ['balanced', 'warm', 'clear', 'punch', 'natural'] as const
-export type MusicOptions = {
+export type MusicOptions = Scope & {
+  compareWith?: Project
+  preferredRole?: string
   goal?: (typeof goals)[number]
   target?: number
   ceiling?: number
@@ -131,196 +133,230 @@ export async function musicReview(
     ...((before.correlation ?? 0) < -0.12 ? ['mono risk'] : []),
     ...((audio.decayRetention ?? 0) > 0.93 && audio.attacksPerSecond < 2 ? ['sustained energy'] : []),
   ]
-  const roles = [
-    {
-      role: 'Composer',
-      evidence: score.inferredKey
-        ? [score.inferredKey.name, score.inferredKey.alternative].filter(Boolean).join(' / ')
-        : 'unknown',
-      decision: score.partial ? 'Check scored harmony against audio' : 'Review the chord changes',
-    },
-    {
-      role: 'Arranger',
-      evidence: repeat + ' repeated bars',
-      decision: repeat ? 'Compare repeated sections' : 'Keep the form',
-    },
-    {
-      role: 'Sound designer',
-      evidence: rounded(air) + '% above 2 kHz',
-      decision: goal === 'warm' ? 'Soften upper mids' : 'Preserve timbre',
-    },
-    {
-      role: 'Performer',
-      evidence: flat.join(', ') || 'varied',
-      decision: flat.length && goal === 'natural' ? 'Vary accents' : 'Keep phrasing',
-    },
-    {
-      role: 'Mix engineer',
-      evidence: crowded ? crowded.a + ' / ' + crowded.b + ' · ' + crowded.hz + ' Hz' : 'no overlap',
-      decision: crowded ? 'Try a narrow cut' : 'Check balance',
-    },
-    {
-      role: 'Mastering',
-      evidence: String(before.inputPeakDbtp) + ' dBTP',
-      decision: 'Aim for ' + target + ' LUFS within ' + ceiling + ' dBTP',
-    },
-    {
-      role: 'Critic',
-      evidence: flags.join(', ') || 'no threshold crossed',
-      decision: 'Discard overloads and regressions',
-    },
-    { role: 'Producer', evidence: goal, decision: budget ? 'Keep best verified proposal' : 'Analysis only' },
-  ]
-  const cost = (m: Metrics) => {
+  const roles = await advise(p, score, {
+    ...opts,
+    goal,
+    flags,
+    air,
+    low,
+    hz: crowded?.hz,
+    rival: crowded?.b,
+    peak: before.inputPeakDbtp,
+  })
+  const candidates = ordered(roles)
+  const { global } = scoped(p, opts)
+  const timbre = character(buffer, before, audio)
+  const emotion = mood(score, timbre)
+  const critique = flags.map((flag) => ({
+    flag,
+    detail:
+      flag === 'masking risk'
+        ? crowded
+        : flag === 'repeated bars'
+          ? score.sections.filter((b) => b.repeatOf).map((b) => b.bar)
+          : flag === 'uniform velocity and timing'
+            ? flat
+            : flag === 'ambiguous key'
+              ? [score.inferredKey, audio.audioKey]
+              : flag === 'mono risk'
+                ? before.correlation
+                : flag === 'low-mid buildup'
+                  ? low
+                  : flag === 'bright'
+                    ? air
+                    : flag === 'overload'
+                      ? before.inputPeakDbtp
+                      : audio.decayRetention,
+    action: roles.find(
+      (r) =>
+        r.role ===
+        (flag === 'masking risk'
+          ? 'Mix engineer'
+          : flag === 'repeated bars'
+            ? 'Arranger'
+            : flag === 'uniform velocity and timing'
+              ? 'Performer'
+              : flag === 'ambiguous key'
+                ? 'Composer'
+                : flag === 'overload'
+                  ? 'Mastering'
+                  : 'Sound designer'),
+    )?.decision,
+  }))
+  const assess = (m: Metrics, s: typeof score, contrast: number) => {
     const high = m.bands[4].percent + m.bands[5].percent
-    const color =
-      goal === 'warm'
-        ? high * 0.13
-        : goal === 'punch'
-          ? Math.max(0, 12 - (m.crestDb ?? 0)) * 0.45
-          : goal === 'clear'
-            ? m.bands[2].percent * 0.09
-            : 0
-    return rounded(
-      Math.abs((m.integratedLufs ?? -100) - target) +
-        color +
-        Math.max(0, (m.inputPeakDbtp ?? 0) - ceiling) * 4 +
-        10 * +(!!m.overloadFrames || !!m.clippedSamples || m.limiterReductionDb > 0.01),
+    const bass = m.bands[1].percent + m.bands[2].percent
+    const expression = s.parts.reduce(
+      (n, v) => n + Math.min(0.12, v.velocityDeviation) * Math.min(1, v.notes / 8),
+      0,
     )
+    const jumps = s.music.melody.reduce((n, v) => n + v.unanswered, 0)
+    const punch = Math.abs(13 - (m.crestDb ?? 0))
+    const balance =
+      Math.abs(52 - bass) * 0.026 + Math.abs(high - 16) * 0.019 + Math.abs(22 - m.bands[2].percent) * 0.034
+    const clarity = Math.max(0, m.bands[2].percent - 12) * 0.09 + Math.max(0, 7 - high) * 0.04
+    const warm = high * 0.11 + Math.max(0, 35 - bass) * 0.025
+    const performance = -expression * 3 + Math.min(6, jumps) * 0.02 - Math.min(5, contrast) * 0.06
+    const art =
+      (goal === 'warm'
+        ? warm
+        : goal === 'clear'
+          ? clarity + 0.08 * balance
+          : goal === 'punch'
+            ? punch * 0.4
+            : goal === 'natural'
+              ? performance + 0.03 * punch
+              : balance + 0.14 * punch + performance * 0.45) +
+      Math.max(0, -(m.correlation ?? 0)) * 0.8
+    const health =
+      Math.max(0, (m.inputPeakDbtp ?? 0) - ceiling) * 4 +
+      10 * +(!!m.overloadFrames || !!m.clippedSamples || m.limiterReductionDb > 0.01)
+    return { art, cost: health + art + Math.min(12, Math.abs((m.integratedLufs ?? -100) - target)) * 0.025 }
+  }
+  const contrast = (a: typeof audio) => {
+    const bars = a.barDb.filter((v): v is number => v !== null)
+    const mean = bars.reduce((s, v) => s + v, 0) / Math.max(1, bars.length)
+    return Math.sqrt(bars.reduce((s, v) => s + (v - mean) ** 2, 0) / Math.max(1, bars.length))
   }
   let best = before,
     edits: Edit[] = [],
-    reason = 'budget',
-    misses = 0
+    reason = budget ? 'budget' : 'analysis only'
+  const original = assess(before, score, contrast(audio))
+  let champion = original
   const trials: {
     round: number
+    role: string
     accepted: boolean
     cost: number
     lufs: number | null
     peak: number | null
     safe: boolean
+    musicalDelta: number
+    elapsedMs: number
+    reason: string
+    edits: Edit[]
+    matchedGainDb: number | null
   }[] = []
-  const locked = p.tracks.filter((t) => t.locked).map((t) => t.id)
-  const anyLock = locked.length || p.production?.timeline?.lanes.some((l) => l.locked)
-  const editable = (l: NonNullable<Production['timeline']>['lanes'][number]) =>
-    !l.locked &&
-    !l.mute &&
-    !l.frozen &&
-    l.source !== 'group' &&
-    !locked.some((id) => l.from === id || l.source === id || l.source === 'mix')
-  if (!budget) reason = 'analysis only'
-  for (let i = 0; i < budget; i++) {
+  const seen = new Set<string>()
+  let comparison: ReturnType<typeof compareReports> | undefined
+  if (opts.compareWith) {
+    const b = await printMix(opts.compareWith, master)
+    const bs = scoreMap(opts.compareWith)
+    const ba = evidence(
+      b.buffer,
+      bs.sections.length,
+      opts.compareWith.production?.timeline ? bs.sections.map((s) => s.seconds) : undefined,
+    )
+    comparison = compareReports(
+      before,
+      b.metrics,
+      score,
+      bs,
+      original.art - assess(b.metrics, bs, contrast(ba)).art,
+      ceiling,
+    )
+  }
+  for (let i = 0; i < Math.min(budget, 8); i++) {
     signal?.throwIfAborted()
-    if (performance.now() - start > budgetMs) {
+    if (performance.now() - start >= budgetMs) {
       reason = 'time limit'
       break
     }
-    if (best.integratedLufs == null || best.inputPeakDbtp == null) {
+    if (before.integratedLufs == null || before.inputPeakDbtp == null) {
       reason = 'silence'
       break
     }
-    show?.('A/B ' + (i + 1) + ' / ' + budget)
-    const move = clamp(
-      Math.min(target - best.integratedLufs, ceiling - 0.22 - best.inputPeakDbtp) - misses * 0.42,
-      -14,
-      8,
-    )
-    const ratio = 10 ** (move / 20)
-    const project = edits.length ? applyEdits(p, edits) : structuredClone(p)
-    const value: Production = project.production ?? { master: [] }
-    const candidate: Edit[] = []
-    const lanes = value.timeline?.lanes.filter(editable) ?? []
-    if (value.timeline && !lanes.length) {
-      reason = 'locked'
+    const branch = candidates[i]
+    if (!branch) {
+      reason = !i ? 'locked' : 'converged'
       break
     }
-    if (i === 0 && goal === 'natural') {
-      for (const l of lanes) if (flat.includes(l.id)) l.human = Math.max(l.human, 0.21)
-      if (!value.timeline)
-        for (const t of project.tracks)
-          if (!t.locked && flat.includes(t.id)) {
-            candidate.push({
-              op: 'replace',
-              track: t.id,
-              from: 0,
-              to: 128,
-              notes: t.notes.map((n) => ({
-                ...n,
-                velocity: clamp(n.velocity * (n.step % 4 ? 0.94 : 1.04), 0.01, 1),
-              })),
-            })
-          }
-    } else if (edits.length) candidate.push(...edits.filter((e) => e.op === 'replace'))
-    const chain =
-      lanes.find((l) => l.id === crowded?.b)?.chain ??
-      lanes[0]?.chain ??
-      (!anyLock ? value.master : undefined)
-    if (chain && chain.length < 22 && i === 0) {
-      if (goal === 'warm') chain.push({ kind: 'linearEq', amount: 0.65, frequency: 3800, gain: -2 })
-      if (goal === 'clear')
-        chain.push({
-          kind: 'dynamicEq',
-          amount: 0.7,
-          frequency: clamp(crowded?.hz ?? 330, 40, 15000),
-          gain: -3,
-          q: 1.6,
-          threshold: -30,
-        })
-      if (goal === 'punch') chain.push({ kind: 'transient', gain: 3, amount: 0.32 })
+    const round = performance.now()
+    show?.(branch.role + ' · ' + (i + 1) + ' / ' + budget)
+    const candidate = structuredClone(branch.edits)
+    if (global) {
+      const insert = candidate.find((e) => e.op === 'production')
+      const value = insert?.value ?? structuredClone(p.production ?? { master: [] })
+      const gain = clamp(
+        Math.min(target - before.integratedLufs, ceiling - before.inputPeakDbtp - 0.75),
+        -18,
+        9,
+      )
+      if (value.master.length < 24 && Math.abs(gain) > 0.05) {
+        value.master.push({ kind: 'trim', gain, amount: 1 })
+        // Set master compensation first so a later region edit cannot be overwritten.
+        if (!insert) candidate.unshift({ op: 'production', value })
+      }
     }
-    if (!anyLock && value.master.length < 24) {
-      // A transparent full-band trim follows the musical processing.
-      const last = value.master.at(-1)
-      if (i && edits.length && last?.kind === 'trim') last.gain = clamp((last.gain ?? 0) + move, -18, 18)
-      else value.master.push({ kind: 'trim', amount: 1, gain: move })
-    } else if (value.timeline) {
-      for (const l of lanes) l.volume = clamp(l.volume * ratio, 0, 2)
-    } else
-      for (const t of project.tracks)
-        if (!t.locked && !t.muted)
-          candidate.push({ op: 'track', track: t.id, set: { volume: clamp(t.volume * ratio, 0, 1) } })
-    if (value.timeline || value.master.length !== 0) candidate.push({ op: 'production', value })
-    if (!candidate.length) {
-      reason = 'locked'
-      break
-    }
-    const { metrics: m } = await printMix(applyEdits(p, candidate), master)
+    const project = applyEdits(p, candidate)
+    if (!hasMusicalChange(p, project)) continue
+    const signature = JSON.stringify(project)
+    if (seen.has(signature)) continue
+    seen.add(signature)
+    const { buffer: b, metrics: m } = await printMix(project, master)
     signal?.throwIfAborted()
+    const snapshot = scoreMap(project)
+    const acoustic = evidence(
+      b,
+      snapshot.sections.length,
+      project.production?.timeline ? snapshot.sections.map((s) => s.seconds) : undefined,
+    )
+    const test = assess(m, snapshot, contrast(acoustic))
     const safe =
       m.inputPeakDbtp != null &&
       m.inputPeakDbtp <= ceiling + 0.02 &&
       m.integratedLufs != null &&
       m.limiterReductionDb < 0.01 &&
       !m.overloadFrames &&
-      !m.clippedSamples
-    const accepted = safe && cost(m) < cost(best) - 0.01
+      !m.clippedSamples &&
+      (!before.correlation || before.correlation < 0 || (m.correlation ?? 0) >= -0.05)
+    const delta = champion.art - test.art
+    const accepted = wins(safe, champion.cost, test.cost, delta)
+    const expired = performance.now() - start > budgetMs
     trials.push({
       round: i + 1,
-      accepted,
-      cost: cost(m),
-      safe,
+      role: branch.role,
+      accepted: accepted && !expired,
+      cost: rounded(test.cost),
       lufs: m.integratedLufs,
       peak: m.inputPeakDbtp,
+      safe,
+      musicalDelta: Math.round((original.art - test.art) * 10000) / 10000,
+      elapsedMs: Math.round(performance.now() - round),
+      reason: expired
+        ? 'time limit'
+        : !safe
+          ? 'safety'
+          : accepted
+            ? 'improved'
+            : delta <= 0.001
+              ? 'no musical gain'
+              : 'tradeoff',
+      edits: safe ? candidate : [],
+      matchedGainDb: m.integratedLufs == null ? null : rounded(before.integratedLufs - m.integratedLufs),
     })
+    if (expired) {
+      reason = 'time limit'
+      break
+    }
     if (accepted) {
+      champion = test
       best = m
       edits = candidate
-      misses = 0
-    } else if (++misses >= 2) {
-      reason = 'no improvement'
-      break
-    }
-    if (accepted && Math.abs(move) < 0.15) {
-      reason = 'converged'
-      break
     }
   }
+  if (budget && trials.length && !edits.length && reason !== 'time limit') reason = 'no improvement'
   return {
     score,
     audio,
+    timbre,
+    emotion,
+    critique,
+    preferredRole: opts.preferredRole,
+    comparison,
     sources,
     flags,
-    roles,
+    roles: roles.map(({ edits, ...r }) => ({ ...r, changes: edits.length })),
     before,
     best,
     trials,
@@ -328,5 +364,105 @@ export async function musicReview(
     stop: reason,
     goal,
     elapsedMs: Math.round(performance.now() - start),
+    renders: 1 + trials.length + Number(!!comparison),
+    rubric: {
+      baseline: rounded(original.art),
+      selected: rounded(champion.art),
+      method: 'Goal-specific acoustic and score proxies. Lower is better. No listener preference assumed.',
+    },
   }
+}
+
+function character(b: AudioBuffer, m: Metrics, a: ReturnType<typeof evidence>) {
+  let mid = 0,
+    side = 0,
+    events = 0,
+    dark = 0,
+    bright = 0,
+    prev = 0,
+    energy = 0
+  const l = b.getChannelData(0),
+    r = b.getChannelData(1)
+  const hop = Math.round(b.sampleRate / 100)
+  for (let i = 0; i < l.length; i++) {
+    mid += (l[i] + r[i]) ** 2
+    side += (l[i] - r[i]) ** 2
+    energy += l[i] ** 2 + r[i] ** 2
+    if (i > 0) bright += (l[i] - l[i - 1]) ** 2 + (r[i] - r[i - 1]) ** 2
+    dark += l[i] ** 2 + r[i] ** 2
+    if (i % hop === hop - 1) {
+      if (energy > 0.0001 * hop && energy > 4 * prev) events++
+      prev = energy
+      energy = 0
+    }
+  }
+  return {
+    bands: m.bands,
+    crestDb: m.crestDb,
+    correlation: m.correlation,
+    sidePct: mid + side ? rounded((100 * side) / (mid + side)) : null,
+    brightness: dark ? rounded(Math.sqrt(bright / dark)) : null,
+    transientRate: rounded(events / b.duration),
+    decay: a.decayRetention,
+    attacksPerSecond: a.attacksPerSecond,
+  }
+}
+function mood(score: ReturnType<typeof scoreMap>, tone: ReturnType<typeof character>) {
+  const key = score.inferredKey
+  if (tone.brightness === null) return { label: 'unknown', confidence: 0, cues: [] }
+  const active = score.tempo >= 120 || tone.transientRate > 5
+  const minor = key?.name.endsWith('minor')
+  return {
+    label: key
+      ? active
+        ? minor
+          ? 'tense'
+          : 'energetic'
+        : minor
+          ? 'reflective'
+          : 'relaxed'
+      : active
+        ? 'active'
+        : 'subdued',
+    confidence: !key || key.alternative || score.partial ? 0.28 : 0.55,
+    cues: [score.tempo + ' BPM', key?.name, tone.transientRate + ' onsets/s'],
+    method: 'Descriptive cues only. Subjective interpretation may vary.',
+  }
+}
+function compareReports(
+  a: Metrics,
+  b: Metrics,
+  left: ReturnType<typeof scoreMap>,
+  right: ReturnType<typeof scoreMap>,
+  delta: number,
+  ceiling: number,
+) {
+  const level =
+    a.integratedLufs == null || b.integratedLufs == null ? null : Math.min(a.integratedLufs, b.integratedLufs)
+  return {
+    original: a,
+    draft: b,
+    matchLufs: level,
+    gainsDb: level === null ? null : [level - a.integratedLufs!, level - b.integratedLufs!],
+    musicalDelta: rounded(delta),
+    draftSafe:
+      b.integratedLufs != null &&
+      b.inputPeakDbtp != null &&
+      b.inputPeakDbtp <= ceiling &&
+      !b.overloadFrames &&
+      !b.clippedSamples &&
+      b.limiterReductionDb < 0.01,
+    originalScore: left.music,
+    draftScore: right.music,
+  }
+}
+
+export function hasMusicalChange(a: Project, b: Project) {
+  const stripped = (p: Project) => [
+    p.tracks,
+    p.patch,
+    p.production?.timeline,
+    p.production?.master.filter((f) => f.kind !== 'trim') ?? [],
+  ]
+  return JSON.stringify(stripped(a)) !== JSON.stringify(stripped(b))
 }

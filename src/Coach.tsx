@@ -2,8 +2,16 @@ import { useState, useRef, useEffect } from 'react'
 import type { Project, Edit } from './types.ts'
 import { musicReview, goals, type MusicOptions } from './music-critic.ts'
 import { word as w, Numeric } from './StudioTools.tsx'
-import { applyEdits } from './core.ts'
-import { printMix } from './mix-feedback.ts'
+import { BlindTest, Taste } from './ListeningLab.tsx'
+import {
+  restore,
+  saveVotes,
+  preferenceFor,
+  memoryKey,
+  shareKey,
+  tasteChanged,
+  type Vote,
+} from './preference.ts'
 const localDecision = (value: string) => {
   const text: Record<string, string> = {
     'Review the chord changes': '检查和弦进行',
@@ -11,7 +19,26 @@ const localDecision = (value: string) => {
     'Compare repeated sections': '对比重复段落',
     'Keep the form': '保留段落结构',
     'Soften upper mids': '减弱中高频',
-    'Preserve timbre': '保留音色',
+    'Add subtle tube saturation': '加入轻微电子管饱和',
+    'Shape the attack': '塑造起音',
+    'Resolve octave leaps': '收窄大跳',
+    tense: '紧张',
+    energetic: '活跃',
+    reflective: '沉思',
+    relaxed: '舒缓',
+    active: '动感',
+    subdued: '内敛',
+    rest: '休止',
+    intro: '前奏',
+    drop: '高潮',
+    chorus: '副歌',
+    bridge: '桥段',
+    verse: '主歌',
+    tonic: '主功能',
+    dominant: '属功能',
+    predominant: '下属功能',
+    'tonic substitute': '主功能替代',
+    chromatic: '调外和弦',
     'Vary accents': '变化重音',
     'Keep phrasing': '保留乐句',
     'Try a narrow cut': '尝试窄频段衰减',
@@ -24,7 +51,7 @@ const localDecision = (value: string) => {
     locked: '受锁定保护',
     converged: '已收敛',
     'time limit': '达到时间上限',
-    'no improvement': '连续两轮没有改善',
+    'no improvement': '没有候选通过复测',
     silence: '无声',
     'no threshold crossed': '未超出检测阈值',
     varied: '力度或时值有变化',
@@ -73,11 +100,26 @@ export function Coach({
   master: number
   stage: (edits: Edit[], label: string) => Promise<void>
   run: (job: () => Promise<void>) => void
-  listen: (b: AudioBuffer) => void
+  listen: (b: AudioBuffer, completed?: () => void) => void
 }) {
   const [config, set] = useState<MusicOptions>(prefs),
     [state, status] = useState(''),
     [report, show] = useState<Awaited<ReturnType<typeof musicReview>>>()
+  const [votes, record] = useState(restore),
+    [remember, persist] = useState(() => !!localStorage.getItem(memoryKey))
+  function save(a: Vote[], on: boolean) {
+    saveVotes(a, on)
+    record(a)
+    persist(on)
+    if (!on) localStorage.removeItem(shareKey)
+    window.dispatchEvent(new Event(tasteChanged))
+  }
+  const [scope, restrict] = useState<Pick<MusicOptions, 'only' | 'from' | 'to' | 'allowPitch'>>({})
+  const limits = p.production?.timeline?.lanes.filter((l) => l.source !== 'group') ?? p.tracks
+  function limit(options: typeof scope) {
+    show(undefined)
+    restrict({ ...scope, ...options })
+  }
   const controller = useRef<AbortController | undefined>(undefined)
   useEffect(() => () => controller.current?.abort(), [])
   function change(patch: MusicOptions) {
@@ -91,7 +133,18 @@ export function Coach({
       const ac = new AbortController()
       controller.current = ac
       try {
-        const result = await musicReview(p, { ...config, budget, master }, ac.signal, status)
+        const result = await musicReview(
+          p,
+          {
+            ...config,
+            ...scope,
+            budget,
+            master,
+            preferredRole: remember ? preferenceFor(votes, config.goal ?? 'balanced') : undefined,
+          },
+          ac.signal,
+          status,
+        )
         if (!ac.signal.aborted) show(result)
       } catch (e) {
         if (!ac.signal.aborted) throw e
@@ -114,7 +167,7 @@ export function Coach({
       )[v],
     )
   return (
-    <div className="wl-page">
+    <div className="wl-page wl-coach">
       <section>
         <div className="wl-row">
           <h3>{w('Listening notes', '听感分析')}</h3>
@@ -164,6 +217,75 @@ export function Coach({
             </>
           )}
         </div>
+        <div className="wl-coach-settings">
+          <details>
+            <summary>
+              {w('Edit scope', '修改范围')} ·{' '}
+              {scope.only ? limits.find((t) => t.id === scope.only![0])?.name : w('All tracks', '全部音轨')}
+            </summary>
+            <fieldset className="wl-row" disabled={!!state}>
+              <select
+                aria-label={w('Track')}
+                value={scope.only?.[0] ?? ''}
+                onChange={(e) => limit({ only: e.target.value ? [e.target.value] : undefined })}
+              >
+                <option value="">{w('All tracks', '全部音轨')}</option>
+                {limits.map((l) => (
+                  <option value={l.id} key={l.id} disabled={l.locked}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={scope.from != null}
+                  onChange={(e) =>
+                    limit(e.target.checked ? { from: 0, to: 16 } : { from: undefined, to: undefined })
+                  }
+                />
+                {w('Note range', '音符范围')}
+              </label>
+              {scope.from != null && (
+                <>
+                  <Numeric
+                    name={w('From')}
+                    value={scope.from}
+                    max={scope.to! - 1}
+                    step={1}
+                    save={(from) => limit({ from })}
+                  />
+                  <Numeric
+                    name={w('To')}
+                    value={scope.to!}
+                    min={scope.from + 1}
+                    max={p.production?.timeline ? 16384 : 128}
+                    step={1}
+                    save={(to) => limit({ to })}
+                  />
+                  <small>{w('Sixteenth steps. End excluded.', '按十六分音符计，结束位置不包含在内。')}</small>
+                </>
+              )}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!scope.allowPitch}
+                  onChange={(e) => limit({ allowPitch: e.target.checked })}
+                />
+                {w('Allow pitch edits', '允许改动音高')}
+              </label>
+              <Numeric
+                name={w('Time limit', '时间限制') + ' (s)'}
+                min={1}
+                max={240}
+                step={1}
+                value={(config.budgetMs ?? 60000) / 1000}
+                save={(v) => change({ budgetMs: v * 1000 })}
+              />
+            </fieldset>
+          </details>
+          <Taste {...{ votes, remember, save }} goal={config.goal ?? 'balanced'} />
+        </div>
         {!report ? (
           <small>
             {w(
@@ -180,11 +302,24 @@ export function Coach({
               {report.audio.attacksPerSecond} {w('attacks/s', '次起音/秒')}
               {report.score.partial && <small>{w('Partial score coverage', '部分声音未包含在乐谱中')}</small>}
             </div>
-            <div className="wl-contour">
+            <div className="wl-contour" aria-label={w('Energy', '能量')}>
               {report.score.sections.map((s, i) => (
-                <div key={i} title={[report.audio.barDb[i] ?? '—', 'dB', s.notes].join(' ')}>
-                  <span>{s.chord?.name ?? '–'}</span>
-                  <i style={{ height: Math.max(2, 68 + 2 * ((report.audio.barDb[i] ?? -120) - high)) }} />
+                <div
+                  key={i}
+                  title={[
+                    report.audio.barDb[i] ?? '—',
+                    'dB',
+                    localDecision(report.score.music.harmony[i]?.fn ?? 'unknown'),
+                    report.score.music.harmony[i]?.cadence,
+                    report.score.music.harmony[i]?.local,
+                  ]
+                    .filter((x) => x != null)
+                    .join(' ')}
+                >
+                  <span>
+                    {s.chord?.name ?? '–'} {report.score.music.harmony[i]?.degree ?? ''}
+                  </span>
+                  <i style={{ height: Math.max(2, 44 + 1.5 * ((report.audio.barDb[i] ?? -120) - high)) }} />
                   <small>
                     {s.bar}
                     {s.repeatOf ? ' ↺ ' + s.repeatOf : ''}
@@ -196,38 +331,88 @@ export function Coach({
               {report.before.integratedLufs} → {report.best.integratedLufs} LUFS ·{' '}
               {report.before.inputPeakDbtp} → {report.best.inputPeakDbtp} dBTP · {report.trials.length}{' '}
               {w('passes', '轮')} · {localDecision(report.stop)}
-              {report.edits.length > 0 && (
-                <>
-                  {[false, true].map((alt) => (
-                    <button
-                      key={+alt}
-                      onClick={() =>
-                        run(async () => {
-                          const audio = await printMix(alt ? applyEdits(p, report.edits) : p, master)
-                          const gain =
-                            10 **
-                            ((Math.min(report.before.integratedLufs!, report.best.integratedLufs!) -
-                              audio.metrics.integratedLufs!) /
-                              20)
-                          for (let ch = 0; ch < 2; ch++) {
-                            const x = audio.buffer.getChannelData(ch)
-                            for (let i = 0; i < x.length; i++) x[i] *= gain
-                          }
-                          listen(audio.buffer)
-                        })
-                      }
-                    >
-                      {alt ? 'B' : 'A'}
-                    </button>
-                  ))}
-                  <button
-                    className="primary"
-                    onClick={() => run(() => stage(report.edits, 'Coach · ' + report.goal))}
-                  >
-                    {w('Review draft', '审阅草稿')}
-                  </button>
-                </>
+            </div>
+            <div className="wl-row">
+              <strong>{w('Groove', '律动')}</strong>
+              <small>
+                {w('Kick / bass', '底鼓与贝斯')} {report.score.music.groove.kickBassPct ?? '—'}% ·{' '}
+                {w('Swing')} {report.score.music.groove.swingPct ?? '—'}% · {w('Mood estimate', '情绪推测')}{' '}
+                {localDecision(report.emotion.label)} ({Math.round(report.emotion.confidence * 100)}%) ·{' '}
+                {w('Side energy', '侧向能量')} {report.timbre.sidePct ?? '—'}%
+              </small>
+            </div>
+            <div className="wl-row">
+              {report.score.music.arrangement.map((r) => (
+                <span key={r.from} title={r.active.join(' · ')}>
+                  {r.from}–{r.to} {localDecision(r.label)} · {Math.round(r.confidence * 100)}%
+                </span>
+              ))}
+            </div>
+            {report.score.music.melody.length > 0 && (
+              <details>
+                <summary>
+                  {w('Melodic contour', '旋律走向')} · {report.score.music.melody.length}
+                </summary>
+                {report.score.music.melody.map((line) => {
+                  const levels = [0]
+                  for (const step of line.contour) levels.push(levels.at(-1)! + step)
+                  const lo = Math.min(...levels),
+                    hi = Math.max(...levels)
+                  return (
+                    <div className="wl-line" key={line.id}>
+                      <strong>{limits.find((t) => t.id === line.id)?.name ?? line.id}</strong>
+                      <svg viewBox="0 0 280 45">
+                        <polyline
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth={2}
+                          points={levels
+                            .map(
+                              (v, i) =>
+                                4 +
+                                (270 * i) / Math.max(1, levels.length - 1) +
+                                ',' +
+                                (40 - (34 * (v - lo)) / Math.max(1, hi - lo)),
+                            )
+                            .join(' ')}
+                        />
+                      </svg>
+                      <small>
+                        {w('Phrases', '乐句')} {line.phrases} · {w('Maximum leap', '最大跳进')} {line.maxLeap}{' '}
+                        · {w('Motifs', '动机')} {line.motifs.length}
+                      </small>
+                    </div>
+                  )
+                })}
+              </details>
+            )}
+            {report.flags.length > 0 && (
+              <div className="wl-alerts">
+                {report.flags.map((s) => (
+                  <span key={s}>{localDecision(s)}</span>
+                ))}
+              </div>
+            )}
+            <BlindTest
+              key={report.elapsedMs}
+              {...{ p, master, report, run, listen, stage }}
+              vote={(v) => save([...votes, v].slice(-500), remember)}
+            />
+            <div className="wl-row">
+              <strong>
+                {w('Proposals', '候选提案')} · {report.trials.length}
+              </strong>
+              {!!report.edits.length && (
+                <button
+                  className="primary"
+                  onClick={() => run(() => stage(report.edits, 'Coach · ' + report.goal))}
+                >
+                  {w('Review best draft', '审阅优选草稿')}
+                </button>
               )}
+              <small>
+                {report.renders} × · {report.elapsedMs} ms
+              </small>
             </div>
             <div className="wl-table">
               <table>

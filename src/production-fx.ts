@@ -1,3 +1,5 @@
+import { renderInsert, kernelKinds } from './kernel.ts'
+import { multiband, reflections, rejectHum } from './mastering.ts'
 import { processRack } from './studio-dsp.ts'
 import type { Processor } from './production.ts'
 
@@ -107,6 +109,7 @@ function spectral(input: Float32Array, rate: number, p: Processor) {
   })
   const level = (pow(p.threshold ?? (p.kind === 'denoise' ? -52 : -24)) * N) / 4
   const envelopes = new Float64Array(amp.length)
+  const smooth = new Float64Array(amp.length + 1)
   let frozen = false
   for (let i = H - N; i < input.length; i += H) {
     if (!frozen) {
@@ -115,18 +118,55 @@ function spectral(input: Float32Array, rate: number, p: Processor) {
       fft(x, y)
       if (p.kind === 'freeze' && i + N / 2 >= (p.at ?? 0.1) * rate) frozen = true
     }
+    if (p.kind === 'formant' || p.kind === 'breathControl' || p.kind === 'spectralRepair') {
+      smooth[0] = 0
+      for (let k = 0; k < amp.length; k++) {
+        amp[k] = Math.hypot(x[k], y[k])
+        smooth[k + 1] = smooth[k] + amp[k]
+      }
+    }
+    const envelope = (k: number) => {
+      const a = Math.max(0, Math.floor(k - 5)),
+        b = Math.min(amp.length, Math.ceil(k + 6))
+      return (smooth[b] - smooth[a]) / Math.max(1, b - a)
+    }
+    const seconds = (i + N / 2) / rate
+    const high = smooth[amp.length] - smooth[Math.min(amp.length, Math.floor((3500 * N) / rate))]
+    const breath =
+      Math.min(0.93, Math.max(0.01, (high / (smooth[amp.length] + 1e-6)) ** 1.6 * 2.5)) *
+      (1 / (1 + smooth[amp.length] / (8 + level * 32)))
     if (p.kind === 'resonance') for (let k = 0; k <= N / 2; k++) amp[k] = Math.hypot(x[k], y[k])
     for (let k = 1; k < N / 2; k++) {
       let g = 1
-      if (p.kind === 'equalizer' || p.kind === 'graphicEq') g = gains[k]
-      if (p.kind === 'dynamicEq' || p.kind === 'denoise') {
+      if (p.kind === 'graphicEq') g = gains[k]
+      if (p.kind === 'formant') {
+        const pos = Math.min(N / 2, k * 2 ** (-(p.shift ?? 3) / 12))
+        g = Math.min(3, Math.max(0.25, (0.00001 + envelope(pos)) / (0.00001 + envelope(k))))
+      }
+      if (p.kind === 'breathControl') {
+        const f = (k * rate) / N
+        const mask = Math.min(1, f / Math.max(500, p.frequency ?? 2900))
+        g = 1 - breath * (0.3 + 0.7 * mask)
+      }
+      if (p.kind === 'spectralRepair') {
+        const hz = (k * rate) / N,
+          lo = p.frequency ?? 60,
+          hi = p.high ?? Math.min(20000, Math.max(2000, lo * 2))
+        const start = p.at ?? 0,
+          end = p.end ?? input.length / rate
+        if (hz >= lo && hz <= hi && seconds >= start && seconds < end) {
+          const t = (hz - lo) / Math.max(1, hi - lo)
+          const floor =
+            (1 - t) * envelope(Math.max(0, (lo * N) / rate - 7)) +
+            t * envelope(Math.min(N / 2, (hi * N) / rate + 7))
+          g = Math.max(0.035, Math.min(1, floor / (amp[k] + 1e-8)))
+        }
+      }
+      if (p.kind === 'denoise') {
         const power = Math.hypot(x[k], y[k])
         envelopes[k] += (power - envelopes[k]) * (power > envelopes[k] ? 0.9 : 0.24)
         const ratio = envelopes[k] / level
-        g =
-          p.kind === 'dynamicEq'
-            ? 1 + (gains[k] - 1) * Math.min(1, Math.max(0, ratio - 1))
-            : Math.max(0.08, 1 - 1 / (1 + ratio * ratio))
+        g = Math.max(0.08, 1 - 1 / (1 + ratio * ratio))
       }
       if (p.kind === 'resonance') {
         let sum = 0
@@ -202,18 +242,35 @@ export function alignPhase(reference: Float32Array, target: Float32Array, rate: 
 }
 export function processEffect(buf: AudioBuffer, p: Processor, key?: AudioBuffer) {
   if (!p.amount || p.bypass) return
+  if (kernelKinds.includes(p.kind)) return renderInsert(buf, p, key)
   const rate = buf.sampleRate,
     L = buf.getChannelData(0),
     R = buf.getChannelData(1),
     mix = p.amount
-  const kL = key?.getChannelData(0),
-    kR = key?.getChannelData(1)
+  const kL = key?.getChannelData(0)
+  if (p.kind === 'multiband') return multiband(buf, p)
+  if (p.kind === 'earlyRoom') {
+    reflections(buf, p)
+    processRack(buf, { ...p, kind: 'chamber', amount: p.amount * 0.4 })
+    return
+  }
+  if (p.kind === 'deHum') {
+    rejectHum(L, rate, p)
+    rejectHum(R, rate, p)
+    return
+  }
+  if (p.kind === 'matchEq') {
+    const bands = p.bands ?? [0, 1, 2, -1, 0, 1, -1, -2]
+    spectral(L, rate, { ...p, kind: 'graphicEq', bands })
+    spectral(R, rate, { ...p, kind: 'graphicEq', bands })
+    return
+  }
   if (p.kind === 'linearEq') {
     linearEq(L, rate, p)
     linearEq(R, rate, p)
     return
   }
-  if (processRack(buf, p, key)) return
+  if (processRack(buf, p)) return
   if (p.kind === 'phase') {
     const corr = kL ? alignPhase(kL, L, rate) : undefined
     const d = Math.round(((p.delay ?? corr?.delay ?? 0) * rate) / 1000),
@@ -224,80 +281,28 @@ export function processEffect(buf: AudioBuffer, p: Processor, key?: AudioBuffer)
     }
     return
   }
-  if (['equalizer', 'graphicEq', 'dynamicEq', 'denoise', 'resonance', 'freeze'].includes(p.kind)) {
+  if (
+    ['formant', 'spectralRepair', 'breathControl', 'graphicEq', 'denoise', 'resonance', 'freeze'].includes(
+      p.kind,
+    )
+  ) {
     spectral(L, rate, p)
     spectral(R, rate, p)
     return
   }
-  let fast = 0,
-    slow = 0,
-    env = p.kind === 'master' || p.kind === 'compressor' ? 1 : 0
-  const drive = pow(p.gain ?? 6),
-    fc = p.frequency ?? 130
-  const lp = (f: number) => 1 - Math.exp((-tau * f) / rate)
-  const a = lp(fc * 0.65),
-    b = lp(fc * 1.45),
-    mic = p.mic ?? 0.35,
-    cab = lp((p.cabinet === 'closed' ? 2750 : p.cabinet === 'bright' ? 6800 : 4200) * (1.35 - mic))
-  const state = [
-    { low: 0, high: 0, cone: 0, mid: 0 },
-    { low: 0, high: 0, cone: 0, mid: 0 },
-  ]
-  const ring =
-    p.kind === 'reverb'
-      ? [0.0297, 0.0371, 0.0411, 0.0437].map((delay) => new Float32Array(Math.round(rate * delay)))
-      : []
-  const threshold = pow(p.kind === 'master' ? -10 : (p.gain ?? -15))
-  const ch = [L, R]
+  if (p.kind !== 'reverb') throw Error('Unsupported processor ' + p.kind)
+  const ring = [0.0297, 0.0371, 0.0411, 0.0437].map((delay) => new Float32Array(Math.round(rate * delay)))
+  let slow = 0
   for (let i = 0; i < L.length; i++) {
-    const peak = Math.max(Math.abs(kL?.[i] ?? L[i]), Math.abs(kR?.[i] ?? R[i]))
-    fast += (peak - fast) * (peak > fast ? 0.08 : 0.002)
-    slow += (peak - slow) * 0.0006
-    const need =
-      p.kind === 'compressor' || p.kind === 'master'
-        ? Math.min(1, (threshold / (fast + 1e-8)) ** 0.7)
-        : Math.min(1, fast * 6)
-    env += (need - env) * (need > env ? 0.002 : 0.016)
-    let revL = 0,
-      revR = 0
-    if (ring.length) {
-      const dry = (L[i] + R[i]) * 0.5
-      for (let j = 0; j < ring.length; j++) {
-        const line = ring[j],
-          k = i % line.length
-        const delayed = line[k]
-        line[k] = dry + delayed * (0.78 - Math.min(0.32, slow * 0.75))
-        if (j % 2) revR += delayed
-        else revL += delayed
-      }
-    }
-    for (let j = 0; j < 2; j++) {
-      const row = ch[j],
-        x = row[i],
-        s = state[j]
-      let y = x
-      if (p.kind === 'sidechain') {
-        s.low += a * (x - s.low)
-        s.high += b * (x - s.high)
-        y = x - (s.high - s.low) * env * 1.85
-      } else if (p.kind === 'saturation') {
-        const g = 1 + drive * (0.35 + Math.min(1, fast * 3))
-        y = Math.tanh(g * x) / Math.sqrt(g)
-      } else if (p.kind === 'transient') {
-        const boost = Math.max(-1, Math.min(1, (fast - slow) / (slow + 0.015)))
-        y = x * (1 + (drive - 1) * boost)
-      } else if (p.kind === 'amp') {
-        s.low += a * (x - s.low)
-        const tube = Math.tanh((x - s.low * 0.6) * drive * 2 + 0.08) - Math.tanh(0.08)
-        s.cone += cab * (tube - s.cone)
-        s.mid += b * (s.cone - s.mid)
-        y = (0.88 - 0.32 * mic) * s.cone + (0.06 + 0.24 * mic) * s.mid
-      } else if (p.kind === 'reverb') {
-        y = x + ((j ? revR : revL) * 0.33) / (1 + slow * 8)
-      } else if (p.kind === 'compressor' || p.kind === 'master') {
-        y = x * env * (p.kind === 'master' ? pow(p.gain ?? 1) : 1)
-      }
-      row[i] = x + (y - x) * mix
+    const dry = (L[i] + R[i]) * 0.5
+    slow += (Math.max(Math.abs(L[i]), Math.abs(R[i])) - slow) * 0.0006
+    for (let j = 0; j < ring.length; j++) {
+      const line = ring[j],
+        k = i % line.length,
+        delayed = line[k]
+      line[k] = dry + delayed * (0.78 - Math.min(0.32, slow * 0.75))
+      const channels = j % 2 ? R : L
+      channels[i] += (mix * delayed * 0.33) / (1 + slow * 8)
     }
   }
 }

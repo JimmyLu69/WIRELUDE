@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## [2.1.0] - 2026-12-30
+
+Open **Production → Coach** to inspect a phrase, limit the edit to one lane and rate a matched A/B. See the [guide and test protocol](docs/2.1.md) or the [100-task report](docs/quality-2.1.json).
+
+### Music and collaboration
+
+- Compare chord functions, cadence and key alternatives, recurring motifs, kick and bass alignment, arrangement, stereo balance and expressive cues. Score coverage and uncertainty are explicit.
+- Nine extra MCP tools bring focused analysis, critique, improvement and draft comparison to Codex, Claude Code and other clients. Eight local roles share a render budget. Pitch changes need explicit opt-in. A level trim alone cannot win.
+- Randomize auditions, score five dimensions and review a take before committing. Save, edit, export or erase ballots locally. Optional sharing sends a preferred role per goal to the local session.
+
+### Instruments and audio
+
+- Nine optional packs cover grand piano, upright bass, multi-mic drums, plucked and bowed strings, winds and saxophone. The library lists sources and licenses. Downloads need consent and use a local browser cache.
+- The rack now has 43 processors. Drag EQ points, compare two references, run frequency-selective dynamic EQ, use modeled compression and drive, remove mains hum, repair a time-frequency region or master through three bands.
+- Live playback reuses dry stems for automation, sends, sidechains, groups and supported effects. A WebAssembly insert runs inside an AudioWorklet. Heavy effects and large projects can use the rendered path.
+
+### Verification
+
+- Automated checks cover 142 symbolic probes and 100 tasks with five goals. The recorded run selected 76 candidates in 90 eligible cases. Ten locked or silent cases made no proposals. Human preference is unmeasured.
+- Run `npm run bench:quality` to repeat the suite or `npm run bench:soak -- 3600` to inspect real-time performance on your device. The [release guide](docs/2.1.md) explains the hardware and sample-library limits.
+
 ## [2.0.0] - 2026-12-30
 
 Open [Production](docs/2.0.md) and choose Coach for score and audio estimates, candidate renders and level-matched listening. Codex, Claude Code and other MCP clients can call `wirelude_music` or use the Node SDK. Review stays in your hands.
@@ -157,6 +178,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.1.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.1.0
 [2.0.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.0.0
 [1.0.0]: https://github.com/JimmyLu69/WIRELUDE/tree/03b18a4
 [0.7.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.7.0

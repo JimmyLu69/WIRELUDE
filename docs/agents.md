@@ -1,5 +1,45 @@
 # WIRELUDE 本机 Agent 接入指南
 
+## 2.1 听觉反馈
+
+在 Codex 或 Claude Code 中重新连接本仓库的 stdio MCP 服务后应能列出 30 个工具。先调用 `wirelude_read`，使用返回的 `revision`。下面九个新工具都不写工程。
+
+| 工具 | 返回 |
+| --- | --- |
+| `wirelude_analyze_harmony` | 作者标注、音频与谱面调性、和弦、功能和转调线索 |
+| `wirelude_analyze_melody` | 乐句、重复动机、轮廓和跳进 |
+| `wirelude_analyze_groove` | 底鼓与贝斯的起音差、重合率、踩镲摇摆和瞬态 |
+| `wirelude_analyze_arrangement` | 段落推测、参与声部与逐小节能量 |
+| `wirelude_analyze_timbre` | 频段、瞬态、侧向能量和声部证据 |
+| `wirelude_analyze_emotion` | 描述性情绪线索及不确定性 |
+| `wirelude_critique` | 风险、对应证据、八个角色的建议 |
+| `wirelude_improve` | 带预算的独立候选、复测数据与获选编辑，可能为空 |
+| `wirelude_compare` | 同一修订号下原版与待审草稿的两份测量、等响度增益和谱面差异 |
+
+需要完整结果时，调用一次 `wirelude_music` 可以避免六次独立分析。其默认候选预算为零。`wirelude_improve` 默认三轮，最多八轮。若要只改某个时间线声部，使用真实 lane ID。区间 `[from, to)` 以绝对十六分音符计，限定范围后只改音符。默认不允许改音高。以下为只读的 [SDK](../sdk/wirelude.mjs) 示例。
+
+```js
+import { connect } from './sdk/wirelude.mjs'
+
+const studio = await connect()
+try {
+  const s = await studio.read()
+  const result = await studio.improve(s.revision, {
+    goal: 'natural',
+    budget: 3,
+    budgetMs: 60000,
+    from: 0,
+    to: 32,
+    allowPitch: false,
+  })
+  console.log(result.critique, result.trials, result.edits)
+} finally {
+  await studio.close()
+}
+```
+
+只有用户需要试听且当前无待审草稿时，才用 `wirelude_propose` 提交非空的 `edits`。重新读取修订号后调用 `wirelude_compare`，并用 `wirelude_review` 供用户选择。个人采样与按需实录库需在持有资源的浏览器里开启 **允许 MCP 在本工作区打开期间分析私人采样**。如果启用本机偏好记忆和分享，客户端可另传 `usePreferences: true`。详见[使用与评测指南](2.1.md)。
+
 ## 1.0 制作工作区
 
 [时间线与多 Agent 操作说明](production.md)涵盖三方案混音、诊断、分支和局部编辑。并行工作时，每个客户端先用 `wirelude_branch` 保存独立改动。用 `wirelude_versions` 预检合并，只把无冲突的 edits 送进用户的试听草稿。不要用多次 propose 充当并行分支，后一次会覆盖之前的草稿。

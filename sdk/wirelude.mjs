@@ -2,9 +2,11 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 export async function connect({ port = 4317, name = 'Studio SDK' } = {}) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid port')
-  const client = new Client({ name, version: '2.0.0' })
+  const client = new Client({ name, version })
   await client.connect(
     new StdioClientTransport({
       cwd: fileURLToPath(new URL('../', import.meta.url)),
@@ -22,6 +24,14 @@ export async function connect({ port = 4317, name = 'Studio SDK' } = {}) {
   }
   return {
     read: (filter = {}) => call('read', filter),
+    analyze: (aspect, revision, options = {}) => {
+      if (!['harmony', 'melody', 'arrangement', 'timbre', 'groove', 'emotion'].includes(aspect))
+        throw Error('Unknown analysis')
+      return call('analyze_' + aspect, { ...options, revision })
+    },
+    critique: (revision, options = {}) => call('critique', { ...options, revision }),
+    improve: (revision, options = {}) => call('improve', { ...options, revision }),
+    compare: (revision, options = {}) => call('compare', { ...options, revision }),
     music: (revision, options = {}) => call('music', { ...options, revision }),
     propose: async (revision, label, edits) => {
       const s = await call('read')

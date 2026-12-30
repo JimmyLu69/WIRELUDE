@@ -73,6 +73,7 @@ import { NumberField, Slider, Modal } from './Controls.tsx'
 import { Engine, exportWav } from './audio.ts'
 import { demoProject } from './demo.ts'
 import { validateProject, applyEdits } from './core.ts'
+import { sharedRoles, shareKey, tasteChanged } from './preference.ts'
 import { changes } from './cherry.ts'
 import { mono, msg, download, findTrack, request, makeLink, readLink, type Send } from './util.ts'
 import type { TrackId, Project, Action, Session, Edit } from './types.ts'
@@ -112,6 +113,33 @@ const initial: Session = {
 function App() {
   const [s, setS] = useState(initial)
   const [connected, setConnected] = useState(false)
+  useEffect(() => {
+    if (portable || !connected) return
+    let sharing = false
+    let task = Promise.resolve()
+    const publish = () => {
+      if (!sharing && localStorage.getItem(shareKey) !== 'yes') return
+      const roles = sharedRoles()
+      sharing = Object.keys(roles).length > 0
+      task = task
+        .then(async () => {
+          await request('preferences', { roles })
+        })
+        .catch(() => {})
+    }
+    const changed = (e: StorageEvent) => {
+      if (!e.key || e.key.startsWith('wirelude.listening.')) publish()
+    }
+    window.addEventListener(tasteChanged, publish)
+    window.addEventListener('storage', changed)
+    const timer = setInterval(publish, 20000)
+    publish()
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener(tasteChanged, publish)
+      window.removeEventListener('storage', changed)
+    }
+  }, [connected])
   const [preview, setPreview] = useState(false)
   const [sessionBusy, setBusy] = useState(false)
   const [live, setLive] = useState<{ revision: number; project: Project } | null>(null)
@@ -208,6 +236,10 @@ function App() {
         peak: m.truePeak,
         gaps: m.gaps,
         underruns: m.underruns,
+        economy: engine.performanceLog().economy,
+        incidentCount: engine.performanceLog().incidents.length,
+        render: engine.getRenderStatus(),
+        latencyMs: m.latency,
         clockResyncs: m.clockResyncs,
         reductionDb: m.reductionDb,
         step: engine.getStep(),

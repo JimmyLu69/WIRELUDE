@@ -8,7 +8,9 @@ export const dynamics = ['fet', 'opto', 'vca', 'variMu']
 
 // A lossless Householder junction followed by damped, decaying delay lines.
 // The spring has a dispersive all-pass, shimmer crossfades two octave taps.
-function space(l: Float32Array, r: Float32Array, sr: number, p: Processor) {
+export function makeSpace(sr: number, p: Processor) {
+  const tau = Math.PI * 2
+  let position = 0
   const spring = p.kind === 'spring',
     plate = p.kind === 'plate',
     shimmer = p.kind === 'shimmer'
@@ -24,37 +26,40 @@ function space(l: Float32Array, r: Float32Array, sr: number, p: Processor) {
     }
   })
   const a = 1 - Math.exp((-tau * (p.frequency ?? (plate ? 9200 : spring ? 3400 : 5500))) / sr)
-  for (let i = 0; i < l.length; i++) {
-    let sum = 0,
-      left = 0,
-      right = 0
-    for (let k = 0; k < 8; k++) {
-      const b = lines[k],
-        n = b.y.length
-      let z = b.y[i % n]
-      if (spring) {
-        const y = b.ap - z * 0.7
-        b.ap = z + 0.7 * y
-        z = y
-      } else if (shimmer) {
-        const u = (b.phase + i / n) % 1,
-          w = Math.abs(2 * u - 1)
-        z =
-          0.65 * z +
-          0.35 *
-            ((1 - w) * b.y[(i + Math.floor(u * n)) % n] + w * b.y[(i + Math.floor(((u + 0.5) % 1) * n)) % n])
+  return (l: Float32Array, r: Float32Array, frames: number) => {
+    for (let i = 0; i < frames; i++, position++) {
+      let sum = 0,
+        left = 0,
+        right = 0
+      for (let k = 0; k < 8; k++) {
+        const b = lines[k],
+          n = b.y.length
+        let z = b.y[position % n]
+        if (spring) {
+          const y = b.ap - z * 0.7
+          b.ap = z + 0.7 * y
+          z = y
+        } else if (shimmer) {
+          const u = (b.phase + position / n) % 1,
+            w = Math.abs(2 * u - 1)
+          z =
+            0.65 * z +
+            0.35 *
+              ((1 - w) * b.y[(position + Math.floor(u * n)) % n] +
+                w * b.y[(position + Math.floor(((u + 0.5) % 1) * n)) % n])
+        }
+        b.lp += a * (z - b.lp)
+        sum += b.lp
+        if (k % 2) right += b.lp * (k < 4 ? 1 : -1)
+        else left += b.lp * (k < 4 ? -1 : 1)
       }
-      b.lp += a * (z - b.lp)
-      sum += b.lp
-      if (k % 2) right += b.lp * (k < 4 ? 1 : -1)
-      else left += b.lp * (k < 4 ? -1 : 1)
+      for (let k = 0; k < 8; k++) {
+        const b = lines[k]
+        b.y[position % b.y.length] = (k % 2 ? r[i] : l[i]) * 0.41 + (sum * 0.25 - b.lp) * b.gain
+      }
+      l[i] += p.amount * (left * 0.48 - l[i] * 0.36)
+      r[i] += p.amount * (right * 0.48 - r[i] * 0.36)
     }
-    for (let k = 0; k < 8; k++) {
-      const b = lines[k]
-      b.y[i % b.y.length] = (k % 2 ? r[i] : l[i]) * 0.41 + (sum * 0.25 - b.lp) * b.gain
-    }
-    l[i] += p.amount * (left * 0.48 - l[i] * 0.36)
-    r[i] += p.amount * (right * 0.48 - r[i] * 0.36)
   }
 }
 // Linear interpolation into a 4x nonlinear stage, then a centred 33-tap lowpass.
@@ -137,66 +142,20 @@ function master(b: AudioBuffer, p: Processor) {
     for (let i = 0; i < row.length; i++) row[i] *= g
   }
 }
-export function processRack(buf: AudioBuffer, p: Processor, key?: AudioBuffer) {
+export function processRack(buf: AudioBuffer, p: Processor) {
   const sr = buf.sampleRate,
     l = buf.getChannelData(0),
     r = buf.getChannelData(1),
     mix = p.amount
-  if (p.kind === 'trim') {
-    const gain = 1 + mix * (db(p.gain ?? 0) - 1)
-    for (let i = 0; i < l.length; i++) {
-      l[i] *= gain
-      r[i] *= gain
-    }
-    return true
-  }
   if (rooms.includes(p.kind)) {
-    space(l, r, sr, p)
+    makeSpace(sr, p)(l, r, l.length)
     return true
   }
   if (p.kind === 'truePeak') {
     master(buf, p)
     return true
   }
-  if (dynamics.includes(p.kind)) {
-    const [attack, release, ratio, knee] = (
-      {
-        fet: [0.36, 65, 8, 1],
-        opto: [13, 420, 3, 9],
-        vca: [4, 105, 4, 3],
-        variMu: [25, 275, 2, 14],
-      } as Record<string, number[]>
-    )[p.kind]
-    const a = 1 - Math.exp(-1000 / ((p.attack ?? attack) * sr)),
-      b = 1 - Math.exp(-1000 / ((p.release ?? release) * sr))
-    const kl = key?.getChannelData(0) ?? l,
-      kr = key?.getChannelData(1) ?? r
-    let env = 0
-    for (let i = 0; i < l.length; i++) {
-      const detector = Math.max(Math.abs(kl[i] ?? 0), Math.abs(kr[i] ?? 0))
-      env += (detector - env) * (detector > env ? a : p.kind === 'opto' ? b / (1 + env) : b)
-      const diff = 20 * Math.log10(env + 1e-8) - (p.threshold ?? -18)
-      const above = diff < -knee / 2 ? 0 : diff > knee / 2 ? diff : (diff + knee / 2) ** 2 / (2 * knee)
-      const g = db((p.gain ?? 0) - above * (1 - 1 / (p.ratio ?? ratio)))
-      l[i] += mix * (l[i] * g - l[i])
-      r[i] += mix * (r[i] * g - r[i])
-    }
-    return true
-  }
-  if (p.kind === 'monoBass' || p.kind === 'midSide') {
-    const a = 1 - Math.exp((-tau * (p.frequency ?? 130)) / sr),
-      g = db(p.gain ?? -3)
-    let bass = 0
-    for (let i = 0; i < l.length; i++) {
-      const s = (l[i] - r[i]) * 0.5
-      bass += a * (s - bass)
-      const change = (p.kind === 'monoBass' ? -bass : s * (g - 1)) * mix
-      l[i] += change
-      r[i] -= change
-    }
-    return true
-  }
-  if (!['multidrive', 'pitchCorrect', 'deClick', 'dePlosive', 'deEss', 'tape'].includes(p.kind)) return false
+  if (!['multidrive', 'pitchCorrect', 'deClick', 'dePlosive', 'deEss'].includes(p.kind)) return false
   for (const x of [l, r]) {
     if (p.kind === 'multidrive') {
       drive(x, sr, p)
@@ -206,23 +165,13 @@ export function processRack(buf: AudioBuffer, p: Processor, key?: AudioBuffer) {
       correction(x, sr, p)
       continue
     }
-    const orig = p.kind === 'tape' ? x.slice() : x
     let low = 0,
-      env = 0,
-      h = 0
-    const a = 1 - Math.exp((-tau * (p.frequency ?? (p.kind === 'deEss' ? 5100 : 125))) / sr),
-      g = db(p.gain ?? 4)
+      env = 0
+    const a = 1 - Math.exp((-tau * (p.frequency ?? (p.kind === 'deEss' ? 5100 : 125))) / sr)
     for (let i = 0; i < x.length; i++) {
       const v = x[i]
       let wet = v
-      if (p.kind === 'tape') {
-        const t = i / sr
-        const pos = i + sr * (0.00039 * Math.sin(tau * 0.68 * t) + 0.000067 * Math.sin(tau * 7.6 * t)),
-          k = Math.floor(pos)
-        const m = (orig[k] ?? 0) * (k + 1 - pos) + (orig[k + 1] ?? 0) * (pos - k)
-        h += 0.28 * (Math.tanh(m * g + h * 0.19) - h)
-        wet = h * 0.75
-      } else if (p.kind === 'deClick') {
+      if (p.kind === 'deClick') {
         if (i > 0 && i < x.length - 1) {
           const adjacent = (x[i - 1] + x[i + 1]) * 0.5
           if (Math.abs(v - adjacent) > 0.06 + Math.abs(x[i - 1] - x[i + 1]) * 0.78) wet = adjacent

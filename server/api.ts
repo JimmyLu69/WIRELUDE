@@ -49,6 +49,7 @@ export function createHandler(directory: string, web?: RequestListener, harness?
   const store = openStore(directory)
   const history = versions(directory)
   let monitor: unknown = null
+  let preferences: { at: number; roles: Record<string, string> } | undefined
   const clients = new Set<ServerResponse>()
   let analyzer: ServerResponse | undefined
   const pending = new Map<string, (error?: string, data?: unknown) => void>()
@@ -80,6 +81,8 @@ export function createHandler(directory: string, web?: RequestListener, harness?
     try {
       if (req.method === 'GET') {
         if (path === '/api/versions') return json(res, history.list())
+        if (path === '/api/preferences')
+          return json(res, preferences && Date.now() - preferences.at < 60000 ? preferences.roles : {})
         if (path === '/api/monitor') return json(res, monitor)
         if (path === '/api/modules') return json(res, specs)
         if (path === '/api/session') return json(res, store.read())
@@ -164,6 +167,27 @@ export function createHandler(directory: string, web?: RequestListener, harness?
           const input = await readBody(req)
           return json(res, history.handle(input, store.read()))
         }
+        if (path === '/api/preferences' && studio) {
+          const { roles } = z
+            .object({
+              roles: z.record(
+                z.enum(['balanced', 'warm', 'clear', 'natural', 'punch']),
+                z.enum([
+                  'Producer',
+                  'Composer',
+                  'Arranger',
+                  'Sound designer',
+                  'Performer',
+                  'Mix engineer',
+                  'Mastering',
+                ]),
+              ),
+            })
+            .strict()
+            .parse(await readBody(req))
+          preferences = { at: Date.now(), roles }
+          return json(res, { ok: true })
+        }
         if (path === '/api/monitor' && studio) {
           const report = z
             .object({
@@ -171,6 +195,16 @@ export function createHandler(directory: string, web?: RequestListener, harness?
               peak: z.number(),
               gaps: z.number(),
               underruns: z.number().optional(),
+              economy: z.boolean().optional(),
+              incidentCount: z.number().int().optional(),
+              latencyMs: z.number().nonnegative().optional(),
+              render: z
+                .object({
+                  mode: z.enum(['stems', 'print', 'graph', 'idle']),
+                  renders: z.number().int(),
+                  changes: z.number().int(),
+                })
+                .optional(),
               clockResyncs: z.number(),
               reductionDb: z.number(),
               step: z.number(),

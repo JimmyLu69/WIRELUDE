@@ -1,3 +1,4 @@
+import { renderPack } from './packs.ts'
 import { recordedPlayer } from './recorded.ts'
 import { createAcoustic, prepareAcoustic } from './voices-acoustic.ts'
 import { createInstrumentBank } from './voices-regions.ts'
@@ -27,7 +28,8 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
   return notes
     .toSorted((a, b) => a.step - b.step || a.pitch - b.pitch)
     .map((n, i) => {
-      const style = n.style ?? lane.style
+      const requested = n.style ?? lane.style
+      const style = requested === 'palmMute' ? 'mute' : requested
       slot = previous === n.step ? slot + 1 : 0
       previous = n.step
       const t = Math.max(
@@ -37,11 +39,31 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
       const length =
         n.length *
         dt *
-        (style === 'staccato' ? 0.39 : style === 'mute' ? 0.26 : style === 'legato' ? 1.15 : 0.98)
+        (style === 'ghost'
+          ? 0.19
+          : style === 'spiccato'
+            ? 0.32
+            : style === 'sustain'
+              ? 1.34
+              : style === 'staccato'
+                ? 0.39
+                : style === 'mute'
+                  ? 0.26
+                  : style === 'legato'
+                    ? 1.15
+                    : 0.98)
       const v = Math.min(
         1,
         n.velocity *
-          (style === 'soft' ? 0.65 : 1) *
+          (style === 'ghost'
+            ? 0.32
+            : style === 'finger'
+              ? 0.88
+              : style === 'pop'
+                ? 1.1
+                : style === 'soft'
+                  ? 0.65
+                  : 1) *
           (1 + lane.human * (rand() * 0.12 + (i % 4 === 0 ? 0.045 : -0.02))),
       )
       return {
@@ -85,7 +107,16 @@ function model(
     return ring[k] + (ring[(k + 1) % ring.length] - ring[k]) * (pos - k)
   }
   const pick = 0.05 + lane.position * 0.43
-  const cutoff = style === 'mute' ? 0.62 : style === 'pick' || style === 'slap' ? 0.05 : 0.28
+  const cutoff =
+    style === 'finger'
+      ? 0.49
+      : style === 'pop'
+        ? 0.025
+        : style === 'mute'
+          ? 0.62
+          : style === 'pick' || style === 'slap'
+            ? 0.05
+            : 0.28
   const damping = style === 'mute' ? 0.93 : bass ? 0.997 : 0.994
   const metallic = pitch >= 42 && lane.source === 'drumRoom'
   let expr = 0
@@ -94,6 +125,20 @@ function model(
     prev = 0,
     prevBore = 0,
     phase = 0
+  const vowel = style === 'ee' ? 0 : style === 'ah' ? 1 : style === 'oh' ? 0.4 : lane.position
+  const f1 = style === 'oh' ? 470 : 330 + 450 * vowel,
+    f2 = style === 'oh' ? 860 : 2250 - 950 * vowel
+  const harmonics =
+    lane.source === 'choir'
+      ? Float64Array.from({ length: Math.min(23, Math.floor(rate / (2 * f0))) }, (_, j) => {
+          const f = (j + 1) * f0
+          return (
+            0.23 / (j + 1) +
+            0.32 * Math.exp(-(((f - f1) / 170) ** 2)) +
+            0.21 * Math.exp(-(((f - f2) / 265) ** 2))
+          )
+        })
+      : null
   for (let i = 0; i < out.length; i++) {
     while (hit.expression?.[expr + 1] && hit.expression[expr + 1].at <= i / rate) expr++
     const expression = hit.expression?.[expr]
@@ -117,6 +162,9 @@ function model(
     const buzz = n * lane.noise * Math.exp(-t * 50) * (0.25 + fret / 48)
     let s = (bass ? low * 1.25 + body * 0.55 : raw * 0.64 + low * 0.32) + buzz
     if (slur) s *= style === 'hammer' ? 0.72 : 0.86
+    if (style === 'pop') s += 0.48 * n * Math.exp(-t * 240) + 0.27 * Math.sin(phase * 3) * Math.exp(-t * 28)
+    if (style === 'ghost') s = (0.35 * s + 0.4 * n) * Math.exp(-t * 65)
+    if (style === 'harmonic') s = 0.45 * Math.sin(phase * 2) + 0.14 * Math.sin(phase * 4)
     if (style === 'slap') s += 0.48 * n * Math.exp(-t * 110)
     if (pipe) {
       // A closed bore inverts the pressure wave after half a period.
@@ -161,19 +209,22 @@ function model(
           n * (0.035 + lane.noise * 0.46)) *
         Math.min(1, t * (flute ? 44 : 12))
       if (flute) s += 0.08 * Math.tanh(7 * Math.sin(5 * reed))
-    } else if (lane.source === 'choir') {
-      const vowel = lane.position
+    } else if (harmonics) {
       s = 0
-      for (let j = 1; j <= Math.min(23, rate / (2 * f0)); j++) {
-        const f = j * f0
-        const color =
-          0.23 / j +
-          0.32 * Math.exp(-(((f - (330 + 450 * vowel)) / 170) ** 2)) +
-          0.21 * Math.exp(-(((f - (2250 - 950 * vowel)) / 265) ** 2))
-        const angle = j * (phase + 0.075 * Math.sin(30 * t))
-        s += color * (Math.sin(angle) + Math.sin(angle * 1.003) + Math.sin(angle * 0.996)) * 0.6
+      const phase0 = phase + 0.075 * Math.sin(30 * t)
+      for (let k = 0; k < 3; k++) {
+        const angle = phase0 * (k === 0 ? 1 : k === 1 ? 1.003 : 0.996),
+          twice = 2 * Math.cos(angle)
+        let a = 0,
+          b = Math.sin(angle)
+        for (let j = 0; j < harmonics.length; j++) {
+          s += harmonics[j] * b
+          const next = twice * b - a
+          a = b
+          b = next
+        }
       }
-      s *= Math.min(1, t * 7)
+      s *= 0.6 * Math.min(1, t * 7)
     } else if (['guzheng', 'guqin', 'pipa'].includes(lane.source)) {
       const lute = lane.source === 'pipa',
         silk = lane.source === 'guqin'
@@ -202,11 +253,17 @@ export async function renderPlayer(
   frames: number,
   rate: number,
 ) {
+  const notesWithTime = phrased(notes, lane, dt)
+  if (lane.pack && !lane.bank) {
+    const rendered = await renderPack(lane, notesWithTime, frames, rate)
+    if (lane.pack !== 'virtuosity' && lane.room)
+      processEffect(rendered, { kind: 'reverb', amount: lane.room })
+    return rendered
+  }
   const ctx = new OfflineAudioContext(2, frames, rate)
   const air = ctx.createGain()
   air.connect(ctx.destination)
   const patches = new Map<string, ReturnType<typeof createAcoustic>>()
-  const notesWithTime = phrased(notes, lane, dt)
   const release = lane.releaseSample ? await decodeSample(ctx, lane.releaseSample) : undefined
   if (lane.bank) {
     const buffers = new Map<string, AudioBuffer>()
@@ -258,7 +315,7 @@ export async function renderPlayer(
             instrument: index,
             legato: +(style === 'legato'),
             glide: style === 'legato' ? 0.04 : 0,
-            bow: style === 'bow' ? 1 : style === 'staccato' ? 2 : 0,
+            bow: style === 'bow' ? 1 : style === 'spiccato' || style === 'staccato' ? 2 : 0,
             friction: lane.position,
             releaseSound: release ? 0 : lane.noise,
             release: 0.25 + 0.55 * lane.pedal,
@@ -267,13 +324,19 @@ export async function renderPlayer(
           player.output!.connect(air)
           patches.set(key, player)
         }
-        patches.get(key)!.trigger!(t, duration, pitch, v, {
-          pitch,
-          step: t / dt,
-          velocity: v,
-          length: duration / dt,
-          vibrato: style === 'breath' ? 0.12 : 0,
-        })
+        const n = style === 'tremolo' ? Math.max(1, Math.min(128, Math.round(duration * 10))) : 1
+        for (let k = 0; k < n; k++) {
+          const at = t + (k * duration) / n,
+            amp = v * (n === 1 ? 1 : k % 2 ? 0.68 : 0.83)
+          const gate = (duration / n) * (style === 'spiccato' ? 0.58 : n === 1 ? 1 : 0.76)
+          patches.get(key)!.trigger!(at, gate, pitch, amp, {
+            pitch,
+            step: at / dt,
+            velocity: amp,
+            length: gate / dt,
+            vibrato: style === 'vibrato' ? 0.24 : style === 'breath' ? 0.12 : 0,
+          })
+        }
         if (style === 'breath' || lane.source === 'winds') {
           const b = ctx.createBuffer(1, Math.round(rate * 0.16), rate)
           let rand = 895 + i
@@ -304,7 +367,7 @@ export async function renderPlayer(
       if (release) play(release, t + duration, lane.noise * v, 0)
       previous = pitch
     }
-    if ((lane.source === 'piano' || lane.source === 'feltkeys') && lane.pedal) {
+    if (!lane.pack && (lane.source === 'piano' || lane.source === 'feltkeys') && lane.pedal) {
       for (const f of [110, 164.81, 220, 293.66, 440, 659.25, 880, 1318.5]) {
         const mode = ctx.createBiquadFilter(),
           level = ctx.createGain()

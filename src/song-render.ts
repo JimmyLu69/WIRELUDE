@@ -124,9 +124,14 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
   const base = { ...p, production: undefined }
   const patterns = new Map<string, AudioBuffer>()
   const decode = new OfflineAudioContext(2, 1, rate)
+  let yielded = performance.now()
   const deadline = async () => {
     opts.signal?.throwIfAborted()
-    await new Promise<void>((r) => setTimeout(r, 0))
+    if (performance.now() - yielded > 12) {
+      await new Promise<void>((r) => setTimeout(r, 0))
+      yielded = performance.now()
+      opts.signal?.throwIfAborted()
+    }
   }
   async function pattern(id: string) {
     let b = patterns.get(id)
@@ -206,7 +211,7 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
         if (c.samples.length) source = await decodeSample(decode, c.samples[c.take])
         else if (lane.source === 'mix' || IDS.some((id) => id === lane.source))
           source = await pattern(lane.source)
-        else source = await renderPlayer(lane, notes, dt, length, rate)
+        else source = await cachedVoice(lane, notes, dt, length, rate)
         placeClip(b, source, c, dt, clock)
       }
     opts.inspect?.push(inspectSignal(lane.id, b, performance.now() - begin))
@@ -227,4 +232,60 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
   if (opts.lane) throw Error('Unknown track')
   opts.inspect?.push(inspectSignal('sum', out))
   return apply(out, prod?.master ?? [], 'master')
+}
+
+// Bound the dry stem cache by bytes. Modelled and bundled voices are
+// immutable for a fixed performance. Exclude personal and optional banks.
+const memo = new Map<string, AudioBuffer>()
+let memoBytes = 0
+export function clearVoiceCache() {
+  memo.clear()
+  memoBytes = 0
+}
+async function cachedVoice(
+  l: Lane,
+  notes: ReturnType<typeof sourceNotes>,
+  dt: number,
+  length: number,
+  rate: number,
+) {
+  if (l.bank || l.pack || l.releaseSample || length * 8 > 32 * 1024 * 1024)
+    return renderPlayer(l, notes, dt, length, rate)
+  const {
+    name,
+    id,
+    volume,
+    pan,
+    solo,
+    locked,
+    mute,
+    chain,
+    clips,
+    automation,
+    panAutomation,
+    sendAutomation,
+    parent,
+    send,
+    sendGain,
+    vca,
+    ...voice
+  } = l
+  const key = JSON.stringify([voice, notes, dt, length, rate])
+  let audio = memo.get(key)
+  if (audio) {
+    memo.delete(key)
+    memo.set(key, audio)
+    return audio
+  }
+  audio = await renderPlayer(l, notes, dt, length, rate)
+  if (!memo.has(key)) {
+    memo.set(key, audio)
+    memoBytes += audio.length * 8
+    while (memoBytes > 72 * 1024 * 1024 || memo.size > 96) {
+      const first = memo.keys().next().value!
+      memoBytes -= memo.get(first)!.length * 8
+      memo.delete(first)
+    }
+  }
+  return audio
 }

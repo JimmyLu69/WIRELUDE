@@ -139,8 +139,26 @@ test('stdio MCP, CLI and SSE share one live session', { timeout: 20_000 }, async
   )
   t.after(() => client.close())
   const { tools } = await client.listTools()
-  assert.equal(tools.length, 21)
-  for (const name of ['music', 'mix', 'diagnose', 'design', 'monitor', 'timeline', 'versions', 'branch'])
+  assert.equal(tools.length, 30)
+  for (const name of [
+    'analyze_harmony',
+    'analyze_melody',
+    'analyze_arrangement',
+    'analyze_timbre',
+    'analyze_groove',
+    'analyze_emotion',
+    'critique',
+    'compare',
+    'improve',
+    'music',
+    'mix',
+    'diagnose',
+    'design',
+    'monitor',
+    'timeline',
+    'versions',
+    'branch',
+  ])
     assert.ok(tools.some((t) => t.name === 'wirelude_' + name))
   assert.ok(tools.some((tool) => tool.name === 'wirelude_render'))
   assert.ok(tools.some((tool) => tool.name === 'wirelude_listen'))

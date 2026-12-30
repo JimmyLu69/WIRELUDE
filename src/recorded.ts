@@ -55,7 +55,16 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
     const root = roots.reduce((a, b) => (Math.abs(a - target) <= Math.abs(b - target) ? a : b))
     const speed = kit ? 1 : 2 ** ((pitch - root) / 12)
     const layers = kit ? 3 : piano ? 2 : id === 'pickedbass' ? 5 : 4
-    const vel = style === 'slap' ? 1 : style === 'mute' ? v * 0.56 : v
+    const vel =
+      style === 'pop' || style === 'slap'
+        ? 1
+        : style === 'finger'
+          ? v * 0.72
+          : style === 'ghost'
+            ? v * 0.28
+            : style === 'mute'
+              ? v * 0.56
+              : v
     const gate = kit ? 4 : length + (piano ? lane.pedal * 1.75 : 0)
     if (kit && [42, 44, 46].includes(root)) {
       for (const gain of hats) gain.gain.setTargetAtTime(0, t, 0.006)
@@ -73,7 +82,7 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
         amp = ctx.createGain()
       src.buffer = buffer
       const when = t + (off ? length : 0)
-      src.playbackRate.value = speed
+      src.playbackRate.value = speed * (style === 'harmonic' && !off ? 2 : 1)
       if (!off && !kit && previous && ['hammer', 'pull', 'slide'].includes(style)) {
         src.playbackRate.setValueAtTime(
           speed * 2 ** (Math.max(-12, Math.min(12, previous - pitch)) / 12),
@@ -84,7 +93,19 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
       amp.gain.value = gain * 0.54 * v ** 0.84
       if (!off) amp.gain.setTargetAtTime(0, when + gate, style === 'mute' ? 0.013 : piano ? 0.086 : 0.044)
       if (kit && (root === 44 || root === 46)) hats.push(amp)
-      if (style === 'mute' || style === 'soft') {
+      if (!off && ['pop', 'slap', 'pick', 'finger', 'ghost'].includes(style)) {
+        const edge = ctx.createBiquadFilter()
+        edge.type = style === 'finger' ? 'lowpass' : 'peaking'
+        edge.frequency.value =
+          style === 'pop' ? 3100 : style === 'slap' ? 1250 : style === 'pick' ? 4100 : 1750
+        edge.Q.value = 1.1
+        edge.gain.value = style === 'ghost' ? -6 : style === 'pop' ? 8 : 5
+        if (style === 'pop' || style === 'slap') {
+          src.detune.setValueAtTime(style === 'pop' ? 132 : 72, when)
+          src.detune.setTargetAtTime(0, when + 0.001, 0.007)
+        }
+        src.connect(edge).connect(amp)
+      } else if (style === 'mute' || style === 'soft') {
         const lp = ctx.createBiquadFilter()
         lp.frequency.value = style === 'mute' ? 1050 : 2600
         src.connect(lp).connect(amp)
