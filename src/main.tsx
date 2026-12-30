@@ -1,3 +1,5 @@
+import { SoundLibrary } from './SoundLibrary'
+import { AudioLines } from 'lucide-react'
 import { getLanguage, setLanguage, languages, moduleTitle, translate as tr, type Language } from './i18n'
 import { Languages } from 'lucide-react'
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
@@ -72,7 +74,8 @@ import './languages.css'
 const portable = !!(window as Window & { __WIRELUDE_PORTABLE__?: boolean }).__WIRELUDE_PORTABLE__
 import { syncScripts } from './scriptHost.ts'
 const engine = new Engine()
-type Dialog = 'slots' | 'connect' | 'rename' | 'share' | 'new' | 'demo' | 'keyboard' | 'fork' | null
+type Dialog =
+  'sounds' | 'slots' | 'connect' | 'rename' | 'share' | 'new' | 'demo' | 'keyboard' | 'fork' | null
 type ClockSignal = { bpm: number; beat: number; at: number; running: boolean; source: string }
 type Playback = { command: 'preview' | 'original' | 'stop' | 'play'; step?: number }
 const initial: Session = {
@@ -125,7 +128,15 @@ function App() {
   }
   const [appearance, setAppearance] = useAppearance()
   const [palette, showPalette] = useState(false)
-  const insert = useRef<((kind: string) => void) | undefined>(undefined)
+  const insert = useRef<((kind: string, values?: Record<string, number>) => void) | undefined>(undefined)
+  const queuedSound = useRef<{ kind: string; values: Record<string, number> } | undefined>(undefined)
+  useEffect(() => {
+    if (modular && queuedSound.current && insert.current) {
+      const { kind, values } = queuedSound.current
+      queuedSound.current = undefined
+      insert.current(kind, values)
+    }
+  }, [modular])
   const metronome = useRef<HTMLButtonElement>(null)
   const tap = useRef<TapTempoHandle>(null)
   const [tapBpm, setTapBpm] = useState<number>()
@@ -499,6 +510,11 @@ function App() {
   }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (e.key === 'F8' && !e.repeat && !e.isComposing) {
+        e.preventDefault()
+        panic()
+        return
+      }
       if (
         palette ||
         dialog ||
@@ -533,11 +549,6 @@ function App() {
       ) {
         e.preventDefault()
         tap.current?.tap()
-      }
-      if (e.key === 'F8' && !e.repeat) {
-        e.preventDefault()
-        panic()
-        return
       }
       if (e.code === 'Space') {
         e.preventDefault()
@@ -602,6 +613,8 @@ function App() {
       setAudition(false)
       setStep(0)
     }
+    if (dialog === 'sounds' && location.hash === '#sounds')
+      history.replaceState(null, '', location.pathname + location.search)
     if (dialog === 'fork' && location.hash.startsWith('#patch='))
       history.replaceState(null, '', location.pathname)
   }
@@ -627,6 +640,10 @@ function App() {
   }
   useEffect(() => {
     async function openLink() {
+      if (location.hash === '#sounds') {
+        setDialog('sounds')
+        return
+      }
       if (location.hash === '#modular') {
         setModular(true)
         return
@@ -731,6 +748,14 @@ function App() {
         group: 'Transport',
         keywords: '紧急停止 全部静音 all notes off',
         run: panic,
+      },
+      {
+        id: 'sounds',
+        label: 'Sound library',
+        group: 'Workspace',
+        icon: AudioLines,
+        keywords: '音色 预设 試聽 試音 preset synth instrument effect',
+        run: () => projectMenu('sounds'),
       },
       {
         id: 'slots',
@@ -968,6 +993,10 @@ function App() {
                   <FileJson />
                   Save JSON copy
                 </button>
+                <button onClick={() => projectMenu('sounds')}>
+                  <AudioLines />
+                  Sound library
+                </button>
                 <button onClick={() => projectMenu('slots')}>
                   <Library />
                   Project slots
@@ -1085,6 +1114,14 @@ function App() {
           </div>
         </div>
         <div className="header-right">
+          <button
+            className="icon sound-toggle"
+            title="Sound library"
+            aria-label="Sound library"
+            onClick={() => projectMenu('sounds')}
+          >
+            <AudioLines size={18} />
+          </button>
           <button
             className="icon open-search"
             title="Command palette (⌘ / Ctrl K)"
@@ -1307,12 +1344,27 @@ function App() {
               fork: 'Open project',
               connect: 'Connect an agent',
               slots: 'Project slots',
+              sounds: 'Sound library',
               keyboard: 'Keyboard shortcuts',
             }[dialog]
           }
           onClose={closeDialog}
         >
-          {dialog === 'slots' ? (
+          {dialog === 'sounds' ? (
+            <SoundLibrary
+              bpm={project.bpm}
+              engine={engine}
+              disabled={preview || sessionBusy}
+              add={(kind, values) => {
+                closeDialog()
+                if (modular) insert.current?.(kind, values)
+                else {
+                  queuedSound.current = { kind, values }
+                  openPatch()
+                }
+              }}
+            />
+          ) : dialog === 'slots' ? (
             <ProjectSlots project={project} load={load} busy={sessionBusy} />
           ) : dialog === 'connect' ? (
             <>

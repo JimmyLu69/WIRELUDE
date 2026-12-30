@@ -166,6 +166,11 @@ export function createEffect(
     }
     case 'basicEq':
     case 'eq': {
+      // Keep patched automation ports alive while the alternate bands are
+      // inactive, just like the three Classic trims in the Reference kernel.
+      if (kind === 'basicEq') {
+        for (let i = 1; i <= 8; ++i) bind('band' + i, ctx.createGain().gain, p['band' + i] ?? 0)
+      }
       let current: AudioNode = input
       for (const [i, id] of ['Low', 'Mid', 'High'].entries()) {
         const shape: BiquadFilterType[] = ['lowshelf', 'peaking', 'highshelf']
@@ -199,6 +204,7 @@ export function createEffect(
       break
     }
     case 'butterworth': {
+      bind('q', ctx.createGain().gain, p.q ?? 0)
       const type = p.type ? 'highpass' : 'lowpass'
       const low = filter(type, 0, 20 * Math.log10(0.5411961))
       const high = filter(type, 0, 20 * Math.log10(1.306563))
@@ -232,18 +238,31 @@ export function createEffect(
     }
     case 'multiTapDelay': {
       const sum = gain(1)
-      for (const i of [1, 2, 3]) {
-        const tap = ctx.createDelay(2),
+      for (const i of [1, 2, 3, 4]) {
+        const tap = ctx.createDelay(5),
           pan = ctx.createStereoPanner()
-        bind('time' + i, tap.delayTime)
-        bind('pan' + i, pan.pan)
-        input
+        const level = gain(0),
+          regen = gain(0)
+        bind('time' + i, tap.delayTime, p['time' + i] ?? 0.72)
+        bind('pan' + i, pan.pan, p['pan' + i] ?? 0)
+        bind('gain' + i, level.gain, p['gain' + i] ?? 0)
+        bind('feedback' + i, regen.gain, p['feedback' + i] ?? 0)
+        input.connect(tap).connect(pan).connect(level).connect(sum)
+        tap
+          .connect(regen)
+          .connect(curve((x) => Math.tanh(x)))
           .connect(tap)
-          .connect(pan)
-          .connect(stage('gain' + i))
-          .connect(sum)
+        tailLinks.push(regen)
       }
-      mixed(sum)
+      const blend = control('mix').connect(curve((x) => Math.max(0, x)))
+      const dry = gain(1),
+        wet = gain(0),
+        trim = gain(1)
+      bind('dry', trim.gain, p.dry ?? 1)
+      blend.connect(wet.gain)
+      blend.connect(gain(-1)).connect(dry.gain)
+      input.connect(trim).connect(dry).connect(output)
+      sum.connect(wet).connect(output)
       break
     }
     case 'flanger':

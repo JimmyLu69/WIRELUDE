@@ -27,6 +27,7 @@ const settings = {
   volume: 'Level',
   pan: 'Pan',
   wave: 'Waveform',
+  drumKit: 'Drum kit',
   cutoff: 'Cutoff',
   resonance: 'Resonance',
   attack: 'Attack',
@@ -198,13 +199,15 @@ export function changes(before: Project, after: Project): Change[] {
     for (const { change } of bars) result.push(change)
 
     for (const field of Object.keys(settings) as (keyof TrackPatch)[]) {
-      if (same(source[field], target[field])) continue
+      const prev = source[field] ?? 0,
+        next = target[field] ?? 0
+      if (same(prev, next)) continue
       result.push({
         id: track + ':' + field,
         track,
         label: source.name + ' · ' + settings[field],
-        detail: detail(field, source[field], target[field]),
-        edit: { op: 'track', track, set: { [field]: target[field] } },
+        detail: field === 'drumKit' ? prev + ' → ' + next : detail(field, prev, next),
+        edit: { op: 'track', track, set: { [field]: next } },
       })
     }
   }

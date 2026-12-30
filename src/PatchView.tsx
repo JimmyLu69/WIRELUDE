@@ -1,3 +1,5 @@
+import { SoundPicker } from './SoundPicker'
+import { DrumPanel } from './DrumPanel'
 import { HarmonyTools, LinkScale } from './HarmonyTools.tsx'
 import { songClock, selectSong } from './songClock.ts'
 import { followsHarmony, overridden, harmonicNode } from './harmony.ts'
@@ -88,7 +90,7 @@ interface Props {
   back: () => void
   agent: () => void
   restart: () => void
-  registerInsert?: (add?: (kind: string) => void) => void
+  registerInsert?: (add?: (kind: string, values?: Record<string, number>) => void) => void
 }
 type Pt = { x: number; y: number }
 type View = Pt & { z: number }
@@ -594,8 +596,8 @@ export function PatchView(props: Props) {
     if (innerWidth <= 820) fit(p.nodes, true)
   }, [])
   useLayoutEffect(() => {
-    props.registerInsert?.((kind) => {
-      if (Object.hasOwn(specs, kind)) add(kind)
+    props.registerInsert?.((kind, values) => {
+      if (Object.hasOwn(specs, kind)) add(kind, undefined, values)
     })
     return () => props.registerInsert?.()
   })
@@ -712,7 +714,7 @@ export function PatchView(props: Props) {
     choose(-1)
     showShelf(false)
   }
-  function add(kind: string, pt?: Pt) {
+  function add(kind: string, pt?: Pt, values?: Record<string, number>) {
     if (innerWidth <= 820) open(false)
     menu(undefined)
     const spec = specs[kind]
@@ -725,7 +727,7 @@ export function PatchView(props: Props) {
         x += 44
         y += 58
       }
-    const n = makeNode(kind, id, x, y)
+    const n = makeNode(kind, id, x, y, values)
     const next: Patch = { ...p, nodes: [...p.nodes, n] }
     const src = connect ?? cable?.from
     if (src && nodes.has(src)) {
@@ -1551,6 +1553,15 @@ export function PatchView(props: Props) {
                     if (name !== node.name) set({ name }, 'Rename module')
                   }}
                 />
+                <SoundPicker
+                  key={node.kind}
+                  node={node}
+                  engine={engine}
+                  bpm={project.bpm}
+                  disabled={preview}
+                  apply={(params, name) => set({ params }, 'Sound · ' + name)}
+                />
+                {node.kind === 'drumSynth' && <DrumPanel node={node} engine={engine} set={set} />}
                 <LinkScale patch={p} node={node} set={set} />
                 {Object.entries(specs[node.kind].params)
                   .filter(
@@ -1568,9 +1579,80 @@ export function PatchView(props: Props) {
                       overridden(node.kind, k)
                     )
                       return false
+                    if (node.kind === 'drumSynth' && (k === 'kit' || /^d[0-7][A-Z]/.test(k))) return false
+                    if (
+                      node.kind === 'basicEq' &&
+                      (node.params.mode ? ['low', 'mid', 'high'].includes(k) : /^band[1-8]$/.test(k))
+                    )
+                      return false
+                    if (node.kind === 'butterworth' && !node.params.mode && k === 'q') return false
+                    if (
+                      node.kind === 'multiTapDelay' &&
+                      !node.params.mode &&
+                      /^(time4|pan4|gain4|dry|feedback[1-4])$/.test(k)
+                    )
+                      return false
+                    if (node.kind === 'karplusStrong') {
+                      const s = node.params.source
+                      if (
+                        node.params.engine &&
+                        !['engine', 'level', 'detune', 'release', 'ring', 'brightness'].includes(k)
+                      )
+                        return false
+                      if (
+                        (k === 'position' && s !== 6) ||
+                        (k === 'exciterHz' && ![1, 2, 3].includes(s)) ||
+                        (['exciterAttack', 'exciterDecay', 'velocityAttack'].includes(k) && s > 4)
+                      )
+                        return false
+                    }
+                    if (node.kind === 'pitchShift' && !node.params.engine && k === 'window') return false
+                    if (
+                      node.kind === 'distortion' &&
+                      (node.params.mode ? k === 'type' : ['shape', 'center', 'fuzz', 'clip'].includes(k))
+                    )
+                      return false
+                    if (
+                      node.kind === 'compressor' &&
+                      !node.params.mode &&
+                      ['drive', 'autoGain', 'lookahead'].includes(k)
+                    )
+                      return false
+                    if (
+                      node.kind === 'delay' &&
+                      !node.params.mode &&
+                      ['direct', 'repeat', 'accept', 'cross', 'invert'].includes(k)
+                    )
+                      return false
+                    if (node.kind === 'oscillator') {
+                      const params = node.params
+                      if (
+                        !params.unison &&
+                        params.wave <= 3 &&
+                        ![
+                          'wave',
+                          'unison',
+                          'level',
+                          'detune',
+                          'spread',
+                          'cutoff',
+                          'resonance',
+                          'attack',
+                          'decay',
+                          'sustain',
+                          'release',
+                        ].includes(k)
+                      )
+                        return false
+                      if ((k === 'syncRatio' && params.sync !== 1) || (k === 'syncHz' && params.sync !== 2))
+                        return false
+                      if (!params.filterEnv && /^(floor|filter[A-Z])/.test(k) && k !== 'filterEnv')
+                        return false
+                    }
                     // Keep dormant parameters in the patch when switching algorithms.
                     if (node.kind === 'fmSynth') {
-                      if (node.params.algorithm < 2 && /^(index2|ratio2|phaseC|c[A-Z])/.test(k)) return false
+                      if (node.params.algorithm < 2 && /^(index2|ratio2|ratio2Fine|phaseC|c[A-Z])/.test(k))
+                        return false
                       if (node.params.algorithm === 0 && /^b[A-Z]/.test(k)) return false
                     }
                     if (node.kind === 'waveShaper' && node.params.shape !== 5 && /^[a-e]$/.test(k))

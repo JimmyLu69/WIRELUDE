@@ -1,3 +1,4 @@
+import { soundInfo } from '../src/sounds.ts'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
@@ -74,7 +75,7 @@ server.registerTool(
   'wirelude_modules',
   {
     description:
-      'Discover patch types, parameters and jacks. Omit kind to list names. Use template to obtain a complete working patch. op patch with value {nodes,cables} replaces the graph. op module adjusts params by id.',
+      'Discover patch types, parameters and jacks. Omit kind to list names. Use template to obtain a complete working patch. op patch with value {nodes,cables} replaces the graph. op module adjusts params by id. When presets are listed, pass the chosen preset’s set object to op module.',
     inputSchema: {
       kind: z.string().optional(),
       template: z.enum(['tracks', 'synth', 'band', 'harmony']).optional(),
@@ -92,6 +93,7 @@ server.registerTool(
     return reply({
       kind,
       ...specs[kind],
+      ...soundInfo(kind),
       inputs: inputs(kind),
       outlet: outlet(kind),
       taps: taps(kind),

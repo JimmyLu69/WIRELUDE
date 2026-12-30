@@ -69,7 +69,7 @@ audiosplitter=+ 整合 同一输出可分接多个输入，独立发送电平和
 splitter 节点 每条线可分别选择左声道、右声道、中或侧，未指定的线跟随模块选择。
 panner 节点 调左右位置，可用单侧短延迟加宽。
 send 节点 控制并行支路电平和声像，干声从源节点另接。
-multiTapDelay 节点 三个抽头分别设置延迟、声像和电平。
+multiTapDelay 节点 四个抽头分别设时长、电平、反馈和声像。Classic 独立回送，Reference 共用五秒缓存，声像仅作用于反馈。超出正常电平的回送会软限幅，不保存延迟缓存。
 inverter 节点 反转波形极性，用于相消或并联实验。
 spectrum 节点 展示当前输入的实时 FFT 频谱。
 dcOffset 节点 向信号加直流偏置，后级可接 dcRemover。
@@ -80,14 +80,14 @@ sampleCapturer 节点 手动录制或按门限自动录制，可设预卷、静�
 bufferShuffler 节点 对近期的节拍缓存切片重排，音符可选切片。
 
 drumPlayer 节点 录音可按键号或力度层选片，也可为最多 64 个垫位单独载入文件。
-fmSynth 节点 五种双算子与三算子路由，独立相位、电平和调制器音高包络。默认沿用 WIRELUDE 双算子音色。
-karplusStrong 节点 噪声激励的延迟弦模型，提供亮度、余振和释音控制。
+fmSynth 节点 六种双算子或三算子路由，含联动串联、起始相位、频比微调、力度到调制指数和调制器音高包络。Classic 保留双算子音色，未比对上游预设。
+karplusStrong 节点 七种激励方式，含拨弦、短音频激励和连续输入共鸣。可调拨弦位置、亮度、衰减时间、反馈极性与力度响应。保留旧引擎，未验证上游琴弦模型逐样本一致。
 metronome 节点 随速度打拍，首拍可重读。
-oscillator 节点 复音双振荡器，含失谐、低通与 ADSR，未核对波表和滤波响应。
+oscillator 节点 每音可叠一至八个振荡器，含脉宽、波形软化、长短周期交替、硬同步、立体声展开和独立滤波包络。对照五种周期波形，未比较随机噪声或完整音色。
 beats 节点 片段按时间线适配节拍并在两组之间交叉混合，支持八行和 64 片段。采用变速适配，不保留原音高。
 sampler 专项
 signalGenerator 节点 连续波发生器，音符可重设频率，支持音频速率的频率调制。
-drumSynth 节点 按鼓键位生成底鼓、军鼓、镲片及其他打击声。音色独立合成。
+drumSynth 节点 四套合成鼓和旧版音色，八个鼓位可独立调波形、音高、噪声、滤波包络和声像。支持踩镲互斥、过采样及固定随机种子。鼓组由 WIRELUDE 独立设计。
 samplePlayer 专项
 seaOfGrain 节点 将采样拆为重叠颗粒，可调扫描、密度、散布和音高。
 sampleCanvas 节点 多文件时间线支持八行和 64 片段，可拖放、叠加、裁切、倒放、调电平和变速拉伸。
@@ -257,12 +257,12 @@ pulseFlag 专项
 pulseDisplayer 节点 显示时钟序号、位置、强度和方向标记。
 pulseLimit 节点 每个窗口只放行前若干脉冲，侧链可重置计数器。
 
-bitcrush 节点 降低振幅位深并按帧保持采样。
-delay 节点 可自由设时或同步节拍，含反馈、音色及干湿比。
-biquad 节点 选择滤波类型，设置频率、Q 和适用的增益参数。
-distortion 节点 软硬削波、折叠和二极管曲线，提供偏置与电平。
+bitcrush 节点 可调 1–24 位和 1–128 帧保持。Reference 按保持周期取样、向零截断并跨块保留计数。Classic 保留四舍五入量化。
+delay 节点 自由或节拍同步延迟。Reference 提供分数采样插值、直通、重复、反相和输入开关，可让已有反馈继续循环。时间滑变、音色滤波与左右交替为独立处理。
+biquad 节点 八种滤波响应。Reference 使用线性 Q，支持峰值与两种搁架的增益和谐振。低通在 3–4 kHz 渐变至直通，Classic 保留浏览器滤波器。
+distortion 节点 Classic 保留四种曲线，Reference 提供七种传递曲线、输入去直流、峰值相关偏移和削波阈值。原生对照关闭了去直流滤波。
 tremolo 节点 使用周期波形调制音量，可调速率和深度。
-compressor 节点 可调阈值、比例、软拐点、起落时间、补偿和干湿比。
+compressor 节点 Reference 按双声道峰值联动，提供驱动、预读、自动补偿及起落时间。另可调软拐点与混合比例。Classic 沿用浏览器压缩器。
 noisify 节点 输入乘以可复现的采样保持噪声。
 gate 节点 双声道联动的包络门，提供阈值、保持和起落时间。
 muter 节点 短渐变开关信号以减少切换爆音。
@@ -270,9 +270,9 @@ pumper 节点 按节拍周期压低音量并恢复。外部音频触发需另用
 granulator 节点 从最近约两秒输入中取粒并重叠播放。
 dcRemover 节点 10 Hz 高通去除直流偏移。
 freeverb 专项
-basicEq 节点 固定高低搁架与中频钟形增益。三段参数均衡另用 eq。
-pitchShift 节点 通过两组重叠延迟窗移调，未测量瞬态或音质损失。
-butterworth 节点 四阶低通或高通，控制截止频率。
+basicEq 节点 Reference 为八段固定频率均衡，首段 40 Hz、相邻中心频率相差 2.2 倍，Q 为 0.1，增益 ±12 dB。Classic 保留三段音色调节，独立参量均衡另用 eq。
+pitchShift 节点 Spectral 在双声道间共享频谱峰和相位旋转，比例 0.25–4 倍。Legacy 使用两组重叠延迟窗。测量稳态音高、复音、串音和混叠，未验证真实录音的瞬态损失。
+butterworth 节点 四阶低通或高通。Reference 增加谐振，低通按上游两组极点与半幅通带标定，3–4 kHz 渐变至直通。高通属于扩展，用双精度实现。
 gainStage 节点 软拐点驱动后调整输出电平。
 
 autoTalent 专项
@@ -290,7 +290,7 @@ panicbutton=+ 整合 使用紧急按钮、命令面板或 F8 停播并关闭外�
 debugAudioSource 专项
 followingSong 专项
 beatBloks 专项
-filterviz=+ 整合 在双二阶、巴特沃思和两类均衡器面板中查看当前静态频率响应，不显示外部调制。
+filterviz=+ 整合 在双二阶、巴特沃思和两类均衡器面板中查看按 48 kHz 计算的静态频率响应。Reference 曲线含低通直通渐变，不显示外部调制。
 freqDomainBoilerplate 专项
 fftToAdditive 专项
 slowLayers 专项
@@ -408,8 +408,48 @@ for (const id of [
 for (const id of ['splitter', 'audioMeter']) refs[id] = test('音频路由', 'taps-browser.mjs')
 for (const id of ['noteStrummer', 'ramper']) refs[id] = test('演奏', 'strummer-browser.mjs')
 for (const id of ['waveShaper', 'expression']) refs[id] = test('公式', 'formula-browser.mjs')
-refs.fmSynth = test('调频', 'fm-browser.mjs')
+// These checks span regular, effect and hidden rows. They overlap two of the
+// original 60 workflows, so report them separately rather than double-counting.
+const soundChecks = [
+  [['oscillator'], ['sound-bank.browser.mjs', '频谱与试听'], ['tone-reference.mjs', '周期波形对照']],
+  [['drumsynth'], ['drums.browser.mjs', '鼓声与包络'], ['drum-rack.browser.mjs', '鼓组切换']],
+  [['karplusstrong'], ['strings.browser.mjs', '激励与音准']],
+  [['fmsynth'], ['fm-browser.mjs', '调频路由'], ['strings.browser.mjs', '联动频谱']],
+  [['pitchshift'], ['pitch-shift.browser.mjs', '频谱移调']],
+  [['pitchchorus'], ['effects-parity.mjs', '声部分配'], ['pitch-shift.browser.mjs', '复音移调']],
+  [['freeverb'], ['room.browser.mjs', '混响与冻结'], ['room-reference.mjs', '原生对照']],
+  [
+    ['distortion', 'bitcrush'],
+    ['effects-browser.mjs', '效果'],
+    ['tone-reference.mjs', '传递曲线对照'],
+  ],
+  [
+    ['delay', 'compressor'],
+    ['dynamics.browser.mjs', '动态与回声'],
+    ['dynamics-reference.mjs', '原生对照'],
+  ],
+  [
+    ['basiceq', 'biquad', 'butterworth', 'multitapdelay'],
+    ['filters.browser.mjs', '频响与反馈'],
+    ['filters-reference.mjs', '原生对照'],
+  ],
+]
+const soundCases = new Set()
+const soundTests = new Set()
+for (const [ids, ...tests] of soundChecks) {
+  const links = tests.map(([name, label]) => {
+    soundTests.add(name)
+    if (!/\bassert[.(]/.test(read('tests/' + name))) throw Error('No assertions in ' + name)
+    return test(label, name)
+  })
+  for (const id of ids) {
+    if (soundCases.has(id)) throw Error('Duplicate sound review ' + id)
+    soundCases.add(id)
+    refs[id] = links.join(' · ')
+  }
+}
 refs.controlRecorder = test('滑杆录制', 'automationControl.browser.mjs')
+refs.filterviz = test('曲线与实测', 'filters.browser.mjs')
 refs.sampleCapturer = test('阈值录音', 'thresholdCapture.browser.mjs')
 refs.plugin = test('乐器与效果桥', 'plugin-browser.mjs')
 uses('src/PatchView.tsx', 'PluginPanel')
@@ -722,6 +762,7 @@ for (const line of reviewed.trim().split('\n').filter(Boolean)) {
 }
 if (details.size !== 60 || verified.length !== 60)
   throw Error('Expected the 60 entries of the original review')
+for (const id of soundCases) if (!rows.has(id)) throw Error('Sound test without a review row ' + id)
 const ordered = groups.flatMap((g) => categories[g])
 if (
   rows.size !== ordered.length ||
@@ -762,7 +803,7 @@ const report = [
     ordered.length +
     ' 项。测试只验证列出的行为，未验证整套音色、界面、API 或工程兼容性。',
   '',
-  '本轮补充核验 ' +
+  '控制、媒体与现场操作的补充核验包括 ' +
     recent.map((id) => '[' + id + '](#' + id + ')').join('、') +
     '。每项都列出对应源码、操作入口、用例和限制。',
   '',
@@ -780,6 +821,37 @@ const report = [
     upstream +
     '/Source/MidiReader.cpp)，该文件未包含在上述指纹清单中。',
   '',
+  '<a id="sound-cases"></a>',
+  '',
+  '## 音色与效果器专项',
+  '',
+  '本组在[完整对照表](parity.md)中覆盖 ' +
+    soundCases.size +
+    ' 项，其中 Freeverb、Pitch Chorus 也属于下列首轮核验。测量使用脉冲、噪声和合成测试信号。逐样本比较只适用于列出的参数组合，不能说明两套工作站的所有音色一致或哪套更悦耳。',
+  '',
+  '| 模块 | 核验内容 | 主要边界 |',
+  '| --- | --- | --- |',
+  '| 振荡器、失真、位深 | [波形与传递曲线](../tests/tone-reference.mjs)对照五种周期波形、七种失真曲线和五组位深及保持长度。[音色试听](../tests/sound-bank.browser.mjs)另查频谱、音量、预设差异、试听和撤销。 | 波形只比较周期内的选定相位，排除噪声与跳变点。失真对照关闭去直流。浏览器限带、最终混音与主观音色未作原生对照。 |',
+  '| 鼓、弦与 FM | [鼓声](../tests/drums.browser.mjs)测量下滑音高、高频能量、互斥、旧工程和 WAV 输出。[弦模型](../tests/strings.browser.mjs)比较七种激励、基频与衰减，并检查联动 FM 边带。[调频路由](../tests/fm-browser.mjs)另查包络、调制和松键。 | 测量 WIRELUDE 自身的合成输出与兼容路径，未做上游逐样本比较。 |',
+  '| 移调与和声 | [频谱测试](../tests/pitch-shift.browser.mjs)在 24、44.1、48、96 kHz 检查五组稳态单音的移调误差低于 0.05 音分，并验证复音、声道隔离、越界频率、比例自动化和旧工程。 | 误差上限针对选定的单音探针。复音测的是目标频率能量，未用人声或鼓组作听感盲测。 |',
+  '| 压缩与延迟 | [解析测量](../tests/dynamics.browser.mjs)检查峰值联动、起落曲线、预读和延迟回送。[原生对照](../tests/dynamics-reference.mjs)使用 128 帧双声道块，核对四种采样率下的增益变化、延迟、同步、反相和输入开关。 | 对照固定参数下的处理方法，未复现上游完整的调度、图内反馈或滑杆平滑。 |',
+  '| 房间混响 | [浏览器测试](../tests/room.browser.mjs)比较新旧模式、预延迟、滤波、冻结与实时切换。[原生对照](../tests/room-reference.mjs)编译 Freeverb 库，对照四档采样率下的 20 组输出。 | 使用双声道。混合量为 1，预延迟和高通为 0，尾音时长为 1.75 秒，音色旋钮为 20 kHz。固定延迟点数在更高采样率下对应更短的时间。 |',
+  '| 均衡、滤波与多抽头延迟 | [浏览器测试](../tests/filters.browser.mjs)比较界面频响曲线与脉冲测量，另测自动化、实时回放与反馈。[原生对照](../tests/filters-reference.mjs)在 44.1、48、96 kHz 比较八段均衡、八种二阶响应、四阶低通和四个共享抽头。 | 编译上游滤波类、均衡初始化、延迟抽头和声像方法，使用测试宿主的环形缓存。四阶滤波按双精度计算。过载限幅、高通扩展和不同的块长未纳入原生对照。 |',
+  '',
+  '先构建便携版，再在项目根目录运行浏览器测试。以下清单含旧模式回归用例。',
+  '',
+  '```sh',
+  ...[...soundTests].filter((name) => !name.endsWith('-reference.mjs')).map((name) => 'node tests/' + name),
+  '```',
+  '',
+  '原生对照另需 C++17 编译器与 Chrome。使用 `--fetch` 会联网获取指定版本的源码并校验指纹，编译目录在测试结束后清理。离线可将该参数替换为上游仓库的 `Source` 目录，混响测试则传入 `libs/freeverb`。',
+  '',
+  '```sh',
+  ...[...soundTests]
+    .filter((name) => name.endsWith('-reference.mjs'))
+    .map((name) => 'node tests/' + name + ' --fetch'),
+  '```',
+  '',
 ]
 for (const [i, id] of verified.entries()) {
   const v = details.get(id)
@@ -791,7 +863,7 @@ for (const [i, id] of verified.entries()) {
     '',
     '- [' + v.file + '](' + upstream + '/Source/' + v.file + ') ' + v.target,
     '- ' + row.name.replaceAll('<br>', ' ') + '　' + v.result,
-    '- ' + (workflows[id] ? refs[id] : test('验证用例', v.test)) + '　' + v.check,
+    '- ' + (workflows[id] || soundCases.has(id) ? refs[id] : test('验证用例', v.test)) + '　' + v.check,
     '- **边界**　' + v.gap,
     '',
   )
@@ -855,7 +927,9 @@ lines.push(
   '',
   '- [注册](../tests/patch.test.ts)检查默认参数、校验与端口，**源码**仅表示查到实现。**图**、**图与 MIDI**检查事件路由、段落或文件往返。',
   '- [事件范围](../tests/events.test.ts)覆盖各节点参数边界、可重复性及输出范围。**事件用例**另有该节点的直接调用，仍只覆盖特定输入。**检测**使用合成信号，**网格**检查格点或时钟，**模拟**使用虚拟消息或端口。',
-  '- [效果](../tests/effects-browser.mjs)和[音源与调制](../tests/voices.browser.mjs)在浏览器内渲染测试信号，部分另有波形或参数断言。没有用听感评分检验同名算法。',
+  '- [效果](../tests/effects-browser.mjs)和[音源与调制](../tests/voices.browser.mjs)在浏览器内渲染测试信号。[音色与效果器专项](verification.md#sound-cases)列出 ' +
+    soundCases.size +
+    ' 个条目的频谱、脉冲或控制核验，以及哪些测试编译了上游代码。没有用听感评分检验同名算法。',
   '- **脚本**、**录音**链接到专项浏览器测试。**回环**验证本机 UDP，**时钟**涵盖模拟 MIDI 与可选本机 Link 测试，**乐器与效果桥**测试内置正弦乐器与增益。第三方插件、真实硬件及跨机器时延均未验证。',
   '',
   '本机功能的安装和验证见[本机脚本及 OSC](native.md)、[外部时钟](sync.md)和[VST3 实时桥](plugin.md)。',

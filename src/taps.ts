@@ -1,6 +1,7 @@
 import { processEvents } from './events.ts'
 import { stereoTaps } from './sections.ts'
 import { routerTaps } from './audioRouter.ts'
+import { drumTaps } from './voices-drums.ts'
 import type { PatchNode, Cable } from './patchTypes.ts'
 import type { Note } from './types.ts'
 import type { Context } from './events-kit.ts'
@@ -9,6 +10,7 @@ const letters = [...'ABCDEFGH']
 const numbers = Array.from({ length: 16 }, (_, i) => String(i + 1))
 const keys = Array.from({ length: 128 }, (_, i) => 'Key ' + i)
 const choices: Record<string, string[]> = {
+  drumSynth: drumTaps,
   audioRouter: routerTaps,
   splitter: stereoTaps,
   feedback: ['Through', 'Return'],

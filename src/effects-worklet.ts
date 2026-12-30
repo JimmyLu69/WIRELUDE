@@ -1,6 +1,8 @@
+import { toneWorklet } from './effects-tone.ts'
 import { isLoop, attachLoop, loopOptions, type EffectGraph } from './effects-loop-control.ts'
 import { loopWorklet } from './effects-loops.ts'
 import { roomWorklet } from './effects-room.ts'
+import { filterWorklet } from './effects-filters.ts'
 import type { PatchNode, Unit } from './patchTypes.ts'
 import { effectSpecs } from './effects-specs.ts'
 import { pitchWorklet } from './effects-pitch.ts'
@@ -12,7 +14,11 @@ import { routerWorklet } from './audioRouter.ts'
 // Only algorithms that require per-sample history run on the worklet thread.
 // The source is embedded so both a portable HTML copy and a Vite build work
 // without a second request, import(), eval, a worker service or a server.
+const toneKinds = ['compressor', 'distortion', 'delay']
+const filterKinds = ['basicEq', 'biquad', 'butterworth', 'multiTapDelay']
 const kernels = [
+  ...filterKinds,
+  ...toneKinds,
   'freeverb',
   'bitcrush',
   'freqDelay',
@@ -51,7 +57,7 @@ export function prepareEffects(ctx: BaseAudioContext): Promise<void> {
           defaultValue: p.initial,
           minValue: p.min,
           maxValue: p.max,
-          automationRate: 'k-rate',
+          automationRate: filterKinds.includes(kind) && kind !== 'basicEq' ? 'a-rate' : 'k-rate',
         })),
       ]),
     )
@@ -102,6 +108,8 @@ export function customEffect(
   graph: EffectGraph = {},
 ): Unit | undefined {
   const kind = node.kind
+  if (filterKinds.includes(kind) && !node.params.mode) return
+  if (toneKinds.includes(kind) && !node.params.mode) return
   if (!kernels.includes(kind)) return
   if (!ready.has(ctx))
     throw new Error(
@@ -204,8 +212,7 @@ function read(a, i, n = a.length) {
 
 // Radix-2 transform. All working buffers and window tables are reused.
 class Spectrum {
-  constructor() {
-    const n = 1024
+  constructor(n = 1024) {
     this.a = new Float32Array(n)
     this.b = new Float32Array(n)
     this.out = new Float32Array(n)
@@ -224,7 +231,7 @@ class Spectrum {
     this.pos = 0
   }
   fft(x, y, sign) {
-    const n = 1024
+    const n = x.length
     for (let i = 1, j = 0; i < n; i++) {
       let m = n >> 1
       while (j & m) {
@@ -310,7 +317,9 @@ ${pitchWorklet}
 ${spectralWorklet}
 ${timeWorklet}
 ${loopWorklet}
+${toneWorklet}
 ${roomWorklet}
+${filterWorklet}
 ${formulaWorklet}
 
 class FilterBank {
@@ -379,6 +388,11 @@ class Processor extends AudioWorkletProcessor {
       if (ev.data === 'stop') this.done = true
     }
     if (kind === 'fftVocoder') this.spectrum = new Spectrum()
+    if (kind === 'pitchShift' && p.engine === 0) {
+      this.shifter = new StereoShift()
+      this.voices = [this.shifter.voice()]
+      this.voices[0].amp = 1
+    }
     if (kind === 'vocoder') this.bank = new FilterBank([8, 16, 24][p.bands])
     if (kind === 'granulator') {
       this.grains = Array.from({ length: 6 }, (_, i) => ({
@@ -394,7 +408,7 @@ class Processor extends AudioWorkletProcessor {
       ? Math.round(((sr * 60) / bpm) * p.beats)
       : kind === 'granulator'
         ? Math.ceil(sr * 3.5)
-        : kind === 'pitchShift'
+        : kind === 'pitchShift' && !this.shifter
           ? Math.ceil(sr * 0.27)
           : kind === 'freqDelay'
             ? Math.ceil(sr * 0.055)
@@ -440,6 +454,17 @@ class Processor extends AudioWorkletProcessor {
       const k = this.index
       switch (kind) {
         case 'bitcrush':
+          if (p.mode) {
+            if (++this.counter>=Math.trunc(p.hold)){
+              this.held[0]=l
+              this.held[1]=r
+              this.counter=0
+            }
+            const scale=2**p.bits
+            x=Math.trunc(this.held[0]*scale)/scale
+            y=Math.trunc(this.held[1]*scale)/scale
+            break
+          }
           if (--this.counter <= 0) {
             this.held[0] = Math.round(l * bits) / bits
             this.held[1] = Math.round(r * bits) / bits
@@ -475,6 +500,15 @@ class Processor extends AudioWorkletProcessor {
           break
         }
         case 'pitchShift': {
+          if (this.shifter) {
+            this.voices[0].ratio = p.ratio
+            this.shifter.step(l, r, this.voices)
+            if (Math.abs(p.ratio - 1) >= 0.000001) {
+              x = this.shifter.left
+              y = this.shifter.right
+            }
+            break
+          }
           buffers[0][k] = l
           buffers[1][k] = r
           const span = Math.max(32, sr * p.window)
@@ -581,6 +615,13 @@ class Processor extends AudioWorkletProcessor {
 ${routerWorklet}
 for (const [name, descriptors] of Object.entries(descriptions)) {
   const Kernel = {
+    basicEq: FilterKernel,
+    biquad: FilterKernel,
+    butterworth: FilterKernel,
+    multiTapDelay: TapDelayKernel,
+    compressor:ToneKernel,
+    distortion:ToneKernel,
+    delay:ToneKernel,
     autoTalent: PitchKernel,
     pitchChorus: PitchKernel,
     fftToAdditive: AdditiveKernel,

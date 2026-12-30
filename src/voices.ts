@@ -1,3 +1,4 @@
+import { analogParams, createAnalog } from './voices-analog'
 import type { ModuleSpec, PatchNode, Unit } from './patchTypes'
 import {
   attack,
@@ -19,8 +20,10 @@ import {
   waves,
 } from './voices-tools'
 import { sampleVoices, sampleSources, sampleUnit } from './voices-samples'
+import { createDrums, drumParams } from './voices-drums.ts'
 import { modSpecs, modUnit } from './voices-cv'
 import { fmParams, fmTargets, createFm } from './voices-fm.ts'
+import { createString, stringParams } from './voices-strings.ts'
 export { modSpecs }
 export { sampleKinds } from './voices-samples'
 
@@ -46,13 +49,14 @@ const synth = (
 export const voiceSpecs: Record<string, ModuleSpec> = {
   oscillator: synth(
     'Oscillator',
-    'Polyphonic dual oscillator with a detuned companion and low-pass filter.',
+    'Shape up to eight voices with pulse width, sync, stereo spread and a separate filter envelope.',
     {
-      wave: { ...wave, initial: 1 },
+      wave: choice('Wave', ['Sine', 'Triangle', 'Saw', 'Square', 'Reverse saw', 'Noise'], 1),
+      ...analogParams,
       detune,
-      spread: control('Spread', 8, 0, 60, 1, 'ct'),
+      spread: control('Spread', 8, -60, 60, 0.1, 'ct'),
       cutoff,
-      resonance,
+      resonance: { ...resonance, max: 20, step: 0.001 },
       ...envelope,
     },
     [...pitched, 'resonance'],
@@ -68,17 +72,15 @@ export const voiceSpecs: Record<string, ModuleSpec> = {
     },
     [...pitched, ...fmTargets],
   ),
-  karplusStrong: synth(
-    'Karplus Strong',
-    'Noise-excited string with fractional delay and progressively damped harmonics.',
-    {
-      brightness: control('Brightness', 0.67),
-      ring: control('Ring', 1.6, 0.1, 5, 0.05, 's'),
-      release,
-      detune,
-    },
-    ['level', 'detune'],
-  ),
+  karplusStrong: {
+    ...synth(
+      'Karplus Strong',
+      'Tuned string with seven exciters. Connect audio for a short burst or a continuously driven resonator.',
+      stringParams,
+      ['level', 'detune', 'brightness'],
+    ),
+    inputs: ['events', 'audio'],
+  },
   drumSynth: synth(
     'Drum Synth',
     'Synthesized kick, snare, clap, hats, toms and metallic percussion on MIDI drum lanes.',
@@ -88,6 +90,7 @@ export const voiceSpecs: Record<string, ModuleSpec> = {
       noise: control('Noise', 0.6),
       bend: control('Bend', 0.52),
       cutoff: { ...cutoff, initial: 14500 },
+      ...drumParams,
     },
     ['level', 'cutoff'],
   ),
@@ -148,58 +151,6 @@ export const sourceSpecs: Record<string, ModuleSpec> = {
   ...sampleSources,
 }
 
-function string(ctx: BaseAudioContext, pitch: number, brightness: number, ring: number) {
-  const rand = random(541 + pitch)
-  const f = Math.min(ctx.sampleRate / 4, hz(pitch))
-  const smoothing = 0.48 - brightness * 0.43
-  const period = ctx.sampleRate / f - smoothing
-  const delay = Math.floor(period)
-  const fraction = period - delay
-  const line = new Float32Array(delay + 2)
-  const loss = Math.exp(-5 / (f * ring))
-  let previous = 0
-  let dc = 0
-  return mono(ctx, ring, (t, i) => {
-    const pos = i % line.length
-    const delayed = line[(pos + 2) % line.length] * (1 - fraction) + line[(pos + 1) % line.length] * fraction
-    const value = i < delay ? rand() : loss * ((1 - smoothing) * delayed + smoothing * previous)
-    previous = delayed
-    line[pos] = value
-    dc += 0.003 * (value - dc)
-    return (value - dc) * Math.min(1, (ring - t) * 100)
-  })
-}
-
-function drum(ctx: BaseAudioContext, pitch: number, p: PatchNode['params']) {
-  const kick = pitch === 35 || pitch === 36
-  const snare = pitch === 38 || pitch === 40
-  const hat = [42, 44, 46, 49, 51].includes(pitch)
-  const clap = pitch === 39
-  const bell = pitch === 56 || pitch === 37
-  const dur = p.decay * (hat ? (pitch < 46 ? 0.42 : 1.8) : kick ? 1.8 : 1)
-  const rand = random(883 + pitch)
-  const tune = 2 ** (p.tune / 12)
-  const base = (kick ? 48 : snare ? 181 : bell ? 527 : hz(pitch) * 1.35) * tune
-  let low = 0
-  return mono(ctx, dur, (t) => {
-    const env = Math.min(1, 1500 * t) * Math.exp((-6 * t) / dur) * Math.min(1, (dur - t) * 900)
-    const phase = base * t + p.bend * (kick ? 6 : 1.7) * (1 - Math.exp(-t * 85))
-    const tone = Math.sin(tau * phase)
-    const white = rand()
-    low += 0.54 * (white - low)
-    const bright = white - low
-    if (kick) return env * (0.88 * Math.tanh(1.6 * tone) + white * p.noise * 0.33 * Math.exp(-300 * t))
-    if (snare) return env * (0.5 * tone + p.noise * (white - 0.3 * low))
-    if (clap) return env * (0.25 + p.noise) * bright * (t < 0.045 ? 1 + 0.65 * Math.cos(tau * 70 * t) : 1)
-    if (bell) return env * (0.46 * tone + 0.32 * Math.sin(tau * phase * 1.49))
-    if (hat) {
-      const metal = [3380, 4113, 5923, 7221].reduce((s, f) => s + Math.sin(tau * t * f * tune), 0)
-      return env * (0.052 * metal + p.noise * bright)
-    }
-    return env * (0.78 * tone + p.noise * 0.32 * white * Math.exp(-220 * t))
-  })
-}
-
 function noise(ctx: BaseAudioContext, color: number) {
   const rand = random(787)
   let a = 0,
@@ -228,11 +179,16 @@ export function createVoice(
 ): Unit | undefined {
   const { kind, params: p } = node
   const elapsed = (offset * 15) / bpm
+  if (kind === 'drumSynth') return createDrums(ctx, node)
+  if (kind === 'karplusStrong') return createString(ctx, node)
   if (Object.hasOwn(modSpecs, kind)) return modUnit(ctx, node, bpm, start, elapsed, beats)
   if (Object.hasOwn(sampleVoices, kind) || Object.hasOwn(sampleSources, kind))
     return sampleUnit(ctx, node, buffer, bpm, start, elapsed, beats, samplesById)
   if (!Object.hasOwn(voiceSpecs, kind) && !Object.hasOwn(sourceSpecs, kind)) return undefined
-  const { output, params, play, dc, unit, gesture } = bank(ctx, p.level)
+  const helpers = bank(ctx, p.level)
+  if (kind === 'oscillator' && (p.unison || p.wave > 3))
+    return createAnalog(ctx, { ...p, unison: p.unison || 1 }, helpers)
+  const { output, params, play, dc, unit, gesture } = helpers
   let bus: AudioNode = output
   if (p.cutoff !== undefined) {
     const filter = ctx.createBiquadFilter()
@@ -275,28 +231,7 @@ export function createVoice(
   }
   const fine = p.detune === undefined ? undefined : dc(p.detune, 'detune')
   if (kind === 'fmSynth') return createFm(ctx, p, bus, fine!, { dc, play, gesture, unit })
-  const cache = new Map<number, AudioBuffer>()
   return unit((time, duration, pitch, velocity, note) => {
-    if (kind === 'drumSynth' || kind === 'karplusStrong') {
-      const key = Math.round(pitch)
-      const pluck = kind === 'karplusStrong'
-      const src = ctx.createBufferSource()
-      if (!cache.has(key)) {
-        if (cache.size >= 24) cache.delete(cache.keys().next().value!)
-        cache.set(key, pluck ? string(ctx, key, p.brightness, p.ring) : drum(ctx, key, p))
-      }
-      src.buffer = cache.get(key)!
-      fine?.connect(src.detune)
-      const voice = gesture(time, pluck ? duration + p.release : src.buffer.duration, bus, note)
-      voice.cents.connect(src.detune)
-      src
-        .connect(pluck ? gate(ctx, time, duration, velocity, 0.001, p.release) : gain(ctx, velocity))
-        .connect(voice.input)
-      play(src, time, pluck ? time + duration + p.release : undefined, undefined, () =>
-        fine?.disconnect(src.detune),
-      )
-      return
-    }
     const amp = gate(ctx, time, duration, velocity, p.attack, p.release, p.decay, p.sustain)
     const voice = gesture(time, duration + p.release, bus, note)
     amp.connect(voice.input)

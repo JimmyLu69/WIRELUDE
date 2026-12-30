@@ -24,6 +24,7 @@ const controls = {
   volume: value(0, 1),
   pan: value(-1, 1),
   wave: z.enum(WAVES),
+  drumKit: value(0, 4).int().optional(),
   cutoff: value(80, 16000),
   resonance: value(0.1, 12),
   attack: value(0.001, 1),
@@ -71,7 +72,11 @@ function checkNotes(ctx: z.RefinementCtx, id: TrackId, events: Note[], from = 0,
 const trackSchema = z
   .object({ id: trackId, locked: z.boolean(), ...controls, notes })
   .strict()
-  .superRefine((track, ctx) => checkNotes(ctx, track.id, track.notes))
+  .superRefine((track, ctx) => {
+    checkNotes(ctx, track.id, track.notes)
+    if (track.id !== 'drums' && track.drumKit !== undefined)
+      ctx.addIssue({ code: 'custom', message: 'Drum kits are only available on drums' })
+  })
 const projectSchema = z
   .object({
     version: z.literal(1),
@@ -125,6 +130,8 @@ const editsSchema = z
         z.object({ op: z.literal('lock'), track: trackId, locked: z.boolean() }).strict(),
       ])
       .superRefine((edit, ctx) => {
+        if (edit.op === 'track' && edit.set.drumKit !== undefined && edit.track !== 'drums')
+          ctx.addIssue({ code: 'custom', message: 'Drum kits are only available on drums' })
         if (edit.op === 'project') {
           const { op, ...changes } = edit
           if (!hasValues(changes))

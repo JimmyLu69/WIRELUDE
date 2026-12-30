@@ -1,3 +1,4 @@
+import { prepareStrings } from './voices-strings.ts'
 import { createPlugin, preparePlugin } from './plugin.ts'
 import { liveDetector } from './liveDetection.ts'
 import { harmonicNode, overridden } from './harmony.ts'
@@ -46,6 +47,8 @@ export async function prepareGraph(ctx: BaseAudioContext, p: Project) {
   const samples: Samples = new Map()
   if (!p.patch) return samples
   const gates = scheduledGates(p.patch)
+  if (p.patch.nodes.some((n) => n.kind === 'karplusStrong' && n.params.engine !== 1))
+    await prepareStrings(ctx)
   if (p.patch.nodes.some((n) => n.kind === 'vinylControl' && n.params.deck && (!n.bypass || gates.has(n.id))))
     await prepareVinyl(ctx)
   if (p.patch.nodes.some((n) => n.kind === 'plugin' && !n.bypass)) await preparePlugin(ctx)

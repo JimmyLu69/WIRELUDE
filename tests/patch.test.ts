@@ -28,7 +28,16 @@ test('every registered graph type validates, with complete defaults and unique k
   for (const [kind, spec] of Object.entries(specs)) {
     const node = makeNode(kind, 'u', 10, 10)
     const parsed = patchSchema.parse({ nodes: [{ ...node, params: {} }], cables: [] })
-    assert.deepEqual(parsed.nodes[0].params, node.params)
+    // Sparse imports preserve older voicing. Explicit factory defaults must round-trip unchanged.
+    const compatibility: Record<string, Record<string, number>> = {
+      oscillator: { unison: 0 },
+      drumSynth: { kit: 0 },
+      karplusStrong: { engine: 1 },
+      pitchShift: { engine: 1 },
+      pitchChorus: { engine: 1 },
+    }
+    assert.deepEqual(parsed.nodes[0].params, { ...node.params, ...compatibility[kind] }, kind)
+    assert.deepEqual(patchSchema.parse({ nodes: [node], cables: [] }).nodes[0].params, node.params, kind)
     for (const key of spec.modulatable ?? []) {
       assert.ok(spec.params[key], kind + ' has ' + key)
       assert.ok(inputs(kind).includes('@' + key))

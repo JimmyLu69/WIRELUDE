@@ -3,6 +3,7 @@ import { specs, stepsFor } from './patch.ts'
 import { songClock, type SongClock } from './songClock.ts'
 import { MonitorClick, clickMeter, type ClickMeter, type ClickSettings } from './metronome.ts'
 import type { Note, Project, Track, Wave } from './types.ts'
+import { drumChoke, drumIndex, trackDrum } from './voices-drums.ts'
 
 const STEPS = 128
 const TAU = 2 * Math.PI
@@ -115,6 +116,7 @@ export async function instrument(track: Track, bpm: number, rate: number, clock?
   const ctx = new OfflineAudioContext(2, frames, rate)
   const out = gain(ctx)
   const hits = new Map<number, AudioBuffer>()
+  const choke = drumChoke()
   out.connect(ctx.destination)
   out.gain.setValueAtTime(1, frames / rate - 0.012)
   out.gain.linearRampToValueAtTime(0, frames / rate)
@@ -136,14 +138,30 @@ export async function instrument(track: Track, bpm: number, rate: number, clock?
       pitched(ctx, track, note, dt, out)
       continue
     }
-    if (!hits.has(note.pitch)) hits.set(note.pitch, percussion(ctx, track, note.pitch))
+    const strength = Math.max(1, Math.round(note.velocity * 127))
+    const key = track.drumKit ? note.pitch * 128 + strength : note.pitch
+    if (!hits.has(key))
+      hits.set(
+        key,
+        track.drumKit
+          ? trackDrum(ctx, track, note.pitch, strength / 127)
+          : percussion(ctx, track, note.pitch),
+      )
     const hit = ctx.createBufferSource()
-    hit.buffer = hits.get(note.pitch)!
+    hit.buffer = hits.get(key)!
     const pan = ctx.createStereoPanner()
     pan.pan.value = note.pitch === 42 ? 0.26 : note.pitch === 46 ? -0.26 : 0
-    const level = gain(ctx, note.velocity * Math.min(1, Math.sqrt(0.32 / track.release)))
+    const level = gain(
+      ctx,
+      note.velocity * (track.drumKit ? 127 / strength : 1) * Math.min(1, Math.sqrt(0.32 / track.release)),
+    )
     level.gain.setTargetAtTime(0, (note.step + note.length) * dt, Math.min(0.05, track.release / 5))
-    hit.connect(level).connect(pan).connect(out)
+    if (track.drumKit) {
+      const tail = gain(ctx)
+      choke(drumIndex(note.pitch), note.step * dt, tail.gain)
+      hit.connect(tail).connect(level)
+    } else hit.connect(level)
+    level.connect(pan).connect(out)
     hit.start(note.step * dt)
   }
   return ctx.startRendering()
@@ -291,8 +309,8 @@ export class Engine {
   private arrangementLoop?: [number, number]
   private cache: { key: string; buffer: Promise<AudioBuffer> }[] = []
 
-  async play(project: Project, step = 0): Promise<void> {
-    this.stop()
+  private preview?: { cancel: () => void }
+  private audioContext() {
     const ctx = (this.ctx ??= new AudioContext())
     if (!this.mix) {
       this.meter = ctx.createAnalyser()
@@ -303,6 +321,52 @@ export class Engine {
       this.meter.connect(ctx.destination)
       this.mix = masterBus(ctx, this.meter, this.volume)
     }
+    return ctx
+  }
+
+  // Monitor through the same mute, gain and safety stage as the session.
+  // A pending offline render must never start after Stop, F8 or a new audition.
+  audition(render: () => Promise<AudioBuffer>, done: (error?: unknown) => void) {
+    this.preview?.cancel()
+    const ctx = this.audioContext()
+    let source: AudioBufferSourceNode | undefined
+    const finish = (error?: unknown) => {
+      if (this.preview !== request) return
+      this.preview = undefined
+      done(error)
+    }
+    const request = {
+      cancel: () => {
+        if (this.preview !== request) return
+        if (source) {
+          source.onended = null
+          source.stop()
+          source.disconnect()
+        }
+        finish()
+      },
+    }
+    this.preview = request
+    void Promise.all([ctx.resume(), render()])
+      .then(([, buffer]) => {
+        if (this.preview !== request) return
+        const player = ctx.createBufferSource()
+        source = player
+        player.buffer = buffer
+        player.connect(this.mix!.input)
+        player.onended = () => {
+          player.disconnect()
+          finish()
+        }
+        player.start()
+      })
+      .catch(finish)
+    return request.cancel
+  }
+
+  async play(project: Project, step = 0): Promise<void> {
+    this.stop()
+    const ctx = this.audioContext()
     const run: Run = {
       project,
       step: wrap(step, stepsFor(project.patch)),
@@ -351,7 +415,16 @@ export class Engine {
         const buffers = await Promise.all(
           (clock && !patch?.nodes.some((n) => n.kind === 'trackIn') ? [] : tracks).map((track, i) => {
             const { id, wave, attack, release, notes } = track
-            const key = JSON.stringify([bpm, id, wave, attack, release, notes, clock?.signature])
+            const key = JSON.stringify([
+              bpm,
+              id,
+              wave,
+              attack,
+              release,
+              track.drumKit,
+              notes,
+              clock?.signature,
+            ])
             if (this.cache[i]?.key !== key) {
               this.cache[i] = { key, buffer: instrument(track, bpm, ctx.sampleRate, clock) }
             }
@@ -439,6 +512,7 @@ export class Engine {
   }
 
   stop() {
+    this.preview?.cancel()
     const run = this.run
     this.run = undefined
     this.click?.stop()

@@ -1,0 +1,184 @@
+dialog:has(.sound-library) {
+  width: min(616px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+}
+.sound-library {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+.sound-library button,
+.sound-library select {
+  font-size: 12px;
+  font-weight: 540;
+}
+.sound-library select {
+  background: var(--fill);
+  color: var(--ink);
+  border: 0;
+  border-radius: 9px;
+  padding: 7px 10px;
+  font: inherit;
+  min-width: 0;
+  max-width: 100%;
+}
+.sound-library option {
+  background: var(--surface);
+  color: var(--ink);
+}
+.sl-filter,
+.sl-add,
+.sl-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sound-library .segment button {
+  padding-inline: 12px;
+  line-height: 1.2;
+}
+.sound-library .segment button[aria-pressed='true'] {
+  background: var(--selected);
+  box-shadow: var(--lift);
+  color: var(--ink);
+}
+.sl-monitor {
+  display: flex;
+  align-items: center;
+  background: linear-gradient(112deg, #0c213a, #103d62 68%, #116673);
+  color: white;
+  padding: 18px;
+  gap: 13px;
+  border-radius: 15px;
+}
+.sl-monitor button {
+  background: #fff;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  color: #0c375c;
+  flex: none;
+  justify-content: center;
+}
+.sl-monitor button:hover {
+  background: #dcf7ff;
+}
+.sl-monitor div,
+.sl-grid button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+.sl-monitor small {
+  font-size: 11px;
+  color: #c1d5ea;
+}
+.sl-monitor strong {
+  font-size: 17px;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.sl-monitor > svg {
+  min-width: 0;
+  flex: 1;
+  height: 56px;
+  color: #74e5fb;
+  direction: ltr;
+}
+.sl-controls {
+  font-size: 12px;
+  color: var(--secondary);
+  font-weight: 520;
+}
+.sl-controls label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.sl-controls input {
+  accent-color: var(--blue);
+}
+.sl-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  max-height: clamp(140px, 37dvh, 350px);
+  padding: 3px;
+}
+.sl-grid button {
+  background: var(--fill);
+  padding: 12px;
+  padding-inline-end: 23px;
+  position: relative;
+  border-radius: 12px;
+  color: var(--ink);
+  text-align: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  justify-content: center;
+}
+.sl-grid button:hover {
+  background: var(--tint);
+}
+.sl-grid button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--blue);
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+.sl-grid button svg {
+  position: absolute;
+  inset-inline-end: 9px;
+  opacity: 0.7;
+}
+.sl-grid small,
+.sl-add span {
+  font-size: 11px;
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+.sl-add {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+@media (max-width: 550px) {
+  dialog:has(.sound-library) .modal-body {
+    padding: 16px;
+    gap: 9px;
+  }
+  .sl-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sl-filter > select {
+    flex: 1 0 100%;
+  }
+  .sl-filter .segment {
+    width: 100%;
+  }
+  .sl-filter .segment button {
+    flex: 1;
+    padding-inline: 3px;
+  }
+  .sl-monitor {
+    padding: 12px;
+    gap: 9px;
+  }
+  .sl-monitor strong {
+    font-size: 15px;
+  }
+  .sound-library {
+    gap: 9px;
+  }
+  .sl-controls .segment button {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 1229px) {
+  .header-right .sound-toggle {
+    display: none;
+  }
+}

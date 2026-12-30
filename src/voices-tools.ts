@@ -69,6 +69,10 @@ export function bank(ctx: BaseAudioContext, level: number, param = 'level') {
     liveBend = 0
   let liveSources: AudioScheduledSourceNode[] | undefined
   let liveGates: GainNode[] | undefined
+  let liveReleases: ((at: number) => number)[] | undefined
+  function onRelease(handler: (at: number) => number) {
+    liveReleases?.push(handler)
+  }
   let disposed = false
   function play(
     source: AudioScheduledSourceNode,
@@ -96,12 +100,27 @@ export function bank(ctx: BaseAudioContext, level: number, param = 'level') {
     play(signal)
     return signal
   }
-  function gesture(t: number, duration: number, dest: AudioNode, note?: Note) {
+  function gesture(t: number, duration: number, dest: AudioNode, note?: Note, controls = false) {
     const shaper = ctx.createBiquadFilter()
     shaper.type = 'highshelf'
     shaper.frequency.value = 1200
     let pressure = note?.pressure ?? livePressure
     let wheel = note?.wheel ?? liveWheel
+    // Per-note signals for instruments which respond to wheel and pressure
+    // inside the voice, before the shared output gain and pan.
+    const control = (value: number) => {
+      if (!controls) return
+      const signal = ctx.createConstantSource()
+      signal.offset.value = value
+      play(signal, t, t + duration)
+      return signal
+    }
+    const pressureCV = control(pressure),
+      wheelCV = control(wheel)
+    function updateCV(p: number, w: number, now: number) {
+      pressureCV?.offset.setTargetAtTime(p, now, 0.005)
+      wheelCV?.offset.setTargetAtTime(w, now, 0.005)
+    }
     const input = gain(ctx, 1 + 0.24 * pressure)
     shaper.gain.value = pressure * 5 + wheel * 8
     const heldGate = gain(ctx)
@@ -136,6 +155,7 @@ export function bank(ctx: BaseAudioContext, level: number, param = 'level') {
       const v = expressionAt(note, now - t, changes, memory, Math.max(0, now - previous), true)
       previous = now
       cents.offset.setTargetAtTime(100 * v.bend, now, 0.005)
+      updateCV(v.pressure, v.wheel, now)
       input.gain.setTargetAtTime(1 + 0.24 * v.pressure, now, 0.005)
       shaper.gain.setTargetAtTime(v.pressure * 5 + v.wheel * 8, now, 0.005)
     }
@@ -145,12 +165,22 @@ export function bank(ctx: BaseAudioContext, level: number, param = 'level') {
         const pitch = new Float32Array(size),
           gain = new Float32Array(size),
           shelf = new Float32Array(size)
+        const force = controls ? new Float32Array(size) : undefined,
+          mod = controls ? new Float32Array(size) : undefined
         const dt = duration / (size - 1)
         for (let i = 0; i < size; i++) {
           const v = expressionAt(note, i * dt, changes, memory, dt)
+          if (force && mod) {
+            force[i] = v.pressure
+            mod[i] = v.wheel
+          }
           pitch[i] = 100 * v.bend
           gain[i] = 1 + 0.24 * v.pressure
           shelf[i] = v.pressure * 5 + v.wheel * 8
+        }
+        if (force && mod) {
+          pressureCV!.offset.setValueCurveAtTime(force, t, duration)
+          wheelCV!.offset.setValueCurveAtTime(mod, t, duration)
         }
         cents.offset.setValueCurveAtTime(pitch, t, duration)
         input.gain.setValueCurveAtTime(gain, t, duration)
@@ -183,6 +213,7 @@ export function bank(ctx: BaseAudioContext, level: number, param = 'level') {
       if (p !== undefined || w !== undefined) {
         pressure = p ?? pressure
         wheel = w ?? wheel
+        updateCV(pressure, wheel, now)
         input.gain.setTargetAtTime(1 + 0.24 * pressure, now, 0.005)
         shaper.gain.setTargetAtTime(5 * pressure + 8 * wheel, now, 0.005)
       }
@@ -204,7 +235,7 @@ export function bank(ctx: BaseAudioContext, level: number, param = 'level') {
         unregister.delete(off)
       }
     })
-    return { input, cents }
+    return { input, cents, pressure: pressureCV, wheel: wheelCV }
   }
   function expression(pressure?: number, wheel?: number, bend?: number) {
     if (!midiOrigin()) {
@@ -239,19 +270,25 @@ export function bank(ctx: BaseAudioContext, level: number, param = 'level') {
       perform(note) {
         const sources: AudioScheduledSourceNode[] = []
         const gates: GainNode[] = []
+        const tails: ((at: number) => number)[] = []
+        liveReleases = tails
         liveSources = sources
         liveGates = gates
         try {
           trigger(ctx.currentTime, 60, note.pitch, note.velocity, note)
         } finally {
+          liveReleases = undefined
           liveSources = undefined
           liveGates = undefined
         }
+        let released = false
         return () => {
-          if (disposed) return
+          if (disposed || released) return
+          released = true
           const now = ctx.currentTime
-          for (const g of gates) g.gain.setTargetAtTime(0, now, 0.025)
-          for (const voice of sources) if (active.has(voice)) voice.stop(now + 0.16)
+          const tail = tails.length ? Math.max(...tails.map((fn) => fn(now))) : 0.16
+          if (!tails.length) for (const g of gates) g.gain.setTargetAtTime(0, now, 0.025)
+          for (const voice of sources) if (active.has(voice)) voice.stop(now + tail)
         }
       },
       trigger(time, duration, pitch, velocity, note) {
@@ -266,7 +303,7 @@ export function bank(ctx: BaseAudioContext, level: number, param = 'level') {
       },
     }
   }
-  return { output, params, play, dc, unit, gesture }
+  return { output, params, play, dc, unit, gesture, onRelease }
 }
 
 export function gate(

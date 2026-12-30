@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## [0.5.0] - 2026-12-30
+
+Open **Wirelude.html** in Chrome or Edge, choose **Sound library** from the project menu and try **Seven skies**. Switch to **Effects → Blue hall** to compare the dry and processed signal. Use **F8** to stop. [Listening guide and measurements](docs/sound.md)
+
+### Added
+
+- 63 editable presets for 14 modules. The browser, CLI and MCP expose the same settings. Preview at matched levels, insert a module or apply a preset to an existing one with a single undo.
+- Stereo unison, pulse width, hard sync and per-note filter envelopes, linked FM operators, a tuned string resonator and eight synthesized drum pads with four new kits. The arrangement adds 15 quick instrument settings.
+- New modes for Freeverb, compression, stereo delay, distortion, bit reduction, EQ, filters and multi-tap delay. Spectral pitch shifting and harmony adapt the window size to the sample rate.
+- Eight browser test suites and four optional C++ comparisons with [Bespoke Synth v1.3.0](docs/verification.md#sound-cases). The studio runs independently of Bespoke.
+
+### Compatibility
+
+- Older projects keep the earlier synthesis paths by default. Restart a local Node studio and its MCP clients after upgrading so they recognize the new controls.
+- Spectral processing delays the shifted signal. The checks cover selected inputs and parameter combinations. There is no listening panel score or claim of complete sonic equivalence.
+
 ## [0.4.0] - 2026-12-30
 
 Open **Wirelude.html** in Chrome or Edge. Change languages from the project menu or press **Ctrl+K / ⌘K** and search for your language. Try **Patch → Audio router · outputs** and **F8** to silence the studio.
@@ -69,6 +85,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[0.5.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.5.0
 [0.4.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.4.0
 [0.3.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.3.0
 [0.2.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.2.0

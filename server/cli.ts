@@ -1,3 +1,4 @@
+import { soundInfo } from '../src/sounds.ts'
 import { readFileSync } from 'node:fs'
 import { parseEdits } from '../src/core.ts'
 import { playback, readSession, writeSession } from './client.ts'
@@ -22,7 +23,7 @@ async function main([command, arg, data, ...rest]: string[]) {
     const { specs, inputs, outlet, taps } = await import('../src/patch.ts')
     if (!arg) return Object.keys(specs)
     if (!specs[arg]) throw Error('Unknown module')
-    return { ...specs[arg], inputs: inputs(arg), outlet: outlet(arg), taps: taps(arg) }
+    return { ...specs[arg], ...soundInfo(arg), inputs: inputs(arg), outlet: outlet(arg), taps: taps(arg) }
   }
   if (command === 'playback' && arg && !rest.length)
     return playback(arg, data === undefined ? undefined : Number(data))

@@ -36,6 +36,7 @@ export type Track = {
   volume: number // 0..1
   pan: number // -1..1
   wave: Wave
+  drumKit?: number // 0 keeps the original percussion engine, 1..4 select a kit
   cutoff: number // 80..16000 Hz
   resonance: number // .1..12 Q
   attack: number // .001..1 s

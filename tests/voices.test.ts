@@ -19,7 +19,8 @@ test('patch synthesis catalogue has unique kinds, valid defaults and routable pa
       assert.ok(p.min <= p.initial && p.initial <= p.max && p.step > 0, kind + '.' + key)
       if (p.options) assert.ok(p.options[p.initial], kind + '.' + key)
     }
-    if (kind in voiceSpecs) assert.deepEqual(spec.inputs, ['events'])
+    if (kind in voiceSpecs)
+      assert.deepEqual(spec.inputs, kind === 'karplusStrong' ? ['events', 'audio'] : ['events'])
     if (kind in sourceSpecs) assert.deepEqual(spec.inputs ?? [], kind === 'signalGenerator' ? ['events'] : [])
   }
   assert.equal(new Set(sampleKinds).size, sampleKinds.length)

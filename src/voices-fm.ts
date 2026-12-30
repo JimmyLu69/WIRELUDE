@@ -1,6 +1,6 @@
 import type { ParamSpec, PatchNode, Unit } from './patchTypes.ts'
 import type { Note } from './types.ts'
-import { bank, choice, clip, control, gain, gate, hz, oscillator, tau } from './voices-tools.ts'
+import { bank, choice, clip, control, gain, gate, hz, oscillator, shape, tau } from './voices-tools.ts'
 
 function envControls(id: string, label: string, sustain: number) {
   return {
@@ -13,14 +13,24 @@ function envControls(id: string, label: string, sustain: number) {
   }
 }
 export const fmParams: Record<string, ParamSpec> = {
-  algorithm: choice('Routing', ['Classic B → A', 'B → A', 'C → B → A', 'B + C → A', 'C → A and B']),
+  algorithm: choice('Routing', [
+    'Classic B → A',
+    'B → A',
+    'C → B → A',
+    'B + C → A',
+    'C → A and B',
+    'Linked C → B → A',
+  ]),
   phaseA: control('A phase', 0, 0, 360, 1, '°'),
-  ratio: control('B ratio', 2, 0.25, 12, 0.25),
-  index: control('B index', 2.5, 0, 14, 0.05),
+  ratio: control('B ratio', 2, 0.0625, 32, 0.0001),
+  ratioFine: control('B ratio trim', 1, 0.5, 2, 0.0001),
+  index: control('B index', 2.5, 0, 20, 0.05),
+  velocityIndex: control('Velocity to index', 0, -1, 1),
   phaseB: control('B phase', 0, 0, 360, 1, '°'),
   ...envControls('b', 'B', 0.25),
-  ratio2: control('C ratio', 3, 0.25, 12, 0.25),
-  index2: control('C index', 1.65, 0, 14, 0.05),
+  ratio2: control('C ratio', 3, 0.0625, 32, 0.0001),
+  ratio2Fine: control('C ratio trim', 1, 0.5, 2, 0.0001),
+  index2: control('C index', 1.65, 0, 20, 0.05),
   phaseC: control('C phase', 0, 0, 360, 1, '°'),
   ...envControls('c', 'C', 0.38),
   bSweep: control('B pitch depth', 0, -2400, 2400, 1, 'ct'),
@@ -40,7 +50,8 @@ export function createFm(
   { dc, play, gesture, unit }: Bank,
 ): Unit {
   const p = { ...defaults, ...params }
-  const classic = p.algorithm === 0,
+  const linked = p.algorithm === 5,
+    classic = p.algorithm === 0,
     dual = p.algorithm === 4
   const signals = Object.fromEntries(fmTargets.map((k) => [k, dc(p[k], k)]))
   const waves = [p.phaseA, p.phaseB, p.phaseC].map((angle) => {
@@ -55,6 +66,7 @@ export function createFm(
   let disposed = false
   function sound(time: number, length: number | undefined, pitch: number, velocity: number, note?: Note) {
     const f = hz(pitch)
+    const articulation = 1 - p.velocityIndex * (1 - velocity)
     const tail = dual ? Math.max(p.release, p.bRelease) : p.release
     const stop = length === undefined ? undefined : time + length + tail
     // Retain the bank's shared MPE routing. For a held note, schedule the actual
@@ -103,7 +115,8 @@ export function createFm(
       })
       return amp
     }
-    function operator(i: number, base?: GainNode) {
+    let sharedSweep: GainNode | undefined
+    function operator(i: number, base?: AudioNode) {
       const src = oscillator(ctx, base ? 0 : f)
       const wave = waves[i]
       if (wave) src.setPeriodicWave(wave)
@@ -115,6 +128,8 @@ export function createFm(
         const env = envelope(key + 'Pitch')
         const sweep = signals[key + 'Sweep']
         sweep.connect(env).connect(src.detune)
+        if (linked && i === 1) sharedSweep = env
+        if (linked && i === 2) sharedSweep?.connect(src.detune)
         links.push(() => sweep.disconnect(env))
       }
       sources.push(src)
@@ -133,7 +148,7 @@ export function createFm(
     }
     function modulate(
       src: AudioNode,
-      base: GainNode,
+      base: AudioNode,
       index: ConstantSourceNode,
       env: GainNode,
       dest: OscillatorNode,
@@ -142,13 +157,19 @@ export function createFm(
         deviation = gain(ctx, 0)
       patch(index, depth.gain)
       base.connect(deviation.gain)
-      src.connect(depth).connect(env).connect(deviation).connect(dest.frequency)
+      const amount = src.connect(depth).connect(env).connect(deviation)
+      if (articulation === 1) amount.connect(dest.frequency)
+      else amount.connect(gain(ctx, articulation)).connect(dest.frequency)
     }
     const a = operator(0)
     a.connect(gain(ctx, dual ? 0.52 : 0.88))
       .connect(envelope('', velocity))
       .connect(voice.input)
-    const baseB = scaled(signals.ratio, f)
+    // In the linked cascade each pitch envelope scales a frequency ratio,
+    // including the corresponding deviation in Hz. Older routings retain the
+    // original independent ratios and cents-only pitch envelopes.
+    const ratioB = scaled(signals.ratio, f * p.ratioFine)
+    const baseB = linked ? ratioB.connect(envelope('bPitch')) : ratioB
     const b = operator(1, baseB)
     if (classic) {
       const decay = gain(ctx, 1)
@@ -160,9 +181,15 @@ export function createFm(
       modulate(b, baseB, signals.index, envelope('b'), a)
     }
     if (p.algorithm >= 2) {
-      const baseC = scaled(signals.ratio2, f)
+      let baseC: AudioNode
+      if (linked) {
+        const relative = scaled(signals.ratio2, p.ratio2Fine)
+        const product = gain(ctx, 0)
+        relative.connect(product.gain)
+        baseC = baseB.connect(product).connect(envelope('cPitch'))
+      } else baseC = scaled(signals.ratio2, f * p.ratio2Fine)
       const c = operator(2, baseC)
-      modulate(c, baseC, signals.index2, envelope('c'), p.algorithm === 2 ? b : a)
+      modulate(c, baseC, signals.index2, envelope('c'), p.algorithm === 2 || linked ? b : a)
       if (dual) modulate(c, baseC, signals.index, envelope('c'), b)
     }
     let released = false
@@ -177,8 +204,14 @@ export function createFm(
   const controls = unit((time, duration, pitch, velocity, note) =>
     sound(time, duration, pitch, velocity, note),
   )
+  let output = controls.output
+  if (linked && output)
+    output = output
+      .connect(gain(ctx, 0.25))
+      .connect(shape(ctx, (x) => 0.97 * Math.tanh((x * 4) / 0.97), 4097))
   return {
     ...controls,
+    output,
     trigger(time, duration, pitch, velocity, note) {
       if (disposed || velocity <= 0 || ![time, duration, pitch, velocity].every(Number.isFinite)) return
       sound(
@@ -197,6 +230,7 @@ export function createFm(
       if (!disposed) {
         disposed = true
         controls.dispose?.()
+        if (linked) output?.disconnect()
       }
     },
   }

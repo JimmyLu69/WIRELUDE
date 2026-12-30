@@ -2,7 +2,7 @@
 
 对照 Bespoke Synth v1.3.0 复查首轮标为部分实现的 60 项。其中 60 项已覆盖所列核心流程。[完整清单](parity.md)共 251 项。测试只验证列出的行为，未验证整套音色、界面、API 或工程兼容性。
 
-本轮补充核验 [noteexpression](#noteexpression)、[sampleplayer](#sampleplayer)、[script](#script)、[vinylcontrol](#vinylcontrol)、[controllingsong](#controllingsong)。每项都列出对应源码、操作入口、用例和限制。
+控制、媒体与现场操作的补充核验包括 [noteexpression](#noteexpression)、[sampleplayer](#sampleplayer)、[script](#script)、[vinylcontrol](#vinylcontrol)、[controllingsong](#controllingsong)。每项都列出对应源码、操作入口、用例和限制。
 
 运行 `npm run test:studio` 复查单测、构建和浏览器行为。完成构建后，也可单独运行本轮浏览器专项。
 
@@ -20,6 +20,46 @@ OSC 回环测试另见[本机说明](native.md)。可选源码对照先运行 `n
 源码对照核对 62 份文件的指纹及 60 处类注册。[控制对照](../tests/control-reference.mjs)在临时目录编译 6 个方法，比对 M185、Pulse Flag、Grid Sliders 与 Curve Looper，需 C++17 编译器和模拟时钟。[媒体对照](../tests/media-reference.mjs)按原始常量核对 NoteSinger 的频带中心、Q 值与力度，以及脉冲检测、音频切片和测试信号。其余项按标记版本的源码行为设计用例。没有启动完整 Bespoke 桌面宿主、连接实体控制器或进行盲听。
 
 可另行执行 `node tests/vinyl-reference.mjs --fetch`。该[转速对照](../tests/vinyl-reference.mjs)需 C11 编译器和浏览器，临时编译经指纹核对的 xwax 文件，比较 24、44.1、48、96 kHz 的合成立体声信号。有效块的速度比误差须小于 0.000002。关于歌单速度，请参阅同期的 [MidiReader.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/MidiReader.cpp)，该文件未包含在上述指纹清单中。
+
+<a id="sound-cases"></a>
+
+## 音色与效果器专项
+
+本组在[完整对照表](parity.md)中覆盖 15 项，其中 Freeverb、Pitch Chorus 也属于下列首轮核验。测量使用脉冲、噪声和合成测试信号。逐样本比较只适用于列出的参数组合，不能说明两套工作站的所有音色一致或哪套更悦耳。
+
+| 模块 | 核验内容 | 主要边界 |
+| --- | --- | --- |
+| 振荡器、失真、位深 | [波形与传递曲线](../tests/tone-reference.mjs)对照五种周期波形、七种失真曲线和五组位深及保持长度。[音色试听](../tests/sound-bank.browser.mjs)另查频谱、音量、预设差异、试听和撤销。 | 波形只比较周期内的选定相位，排除噪声与跳变点。失真对照关闭去直流。浏览器限带、最终混音与主观音色未作原生对照。 |
+| 鼓、弦与 FM | [鼓声](../tests/drums.browser.mjs)测量下滑音高、高频能量、互斥、旧工程和 WAV 输出。[弦模型](../tests/strings.browser.mjs)比较七种激励、基频与衰减，并检查联动 FM 边带。[调频路由](../tests/fm-browser.mjs)另查包络、调制和松键。 | 测量 WIRELUDE 自身的合成输出与兼容路径，未做上游逐样本比较。 |
+| 移调与和声 | [频谱测试](../tests/pitch-shift.browser.mjs)在 24、44.1、48、96 kHz 检查五组稳态单音的移调误差低于 0.05 音分，并验证复音、声道隔离、越界频率、比例自动化和旧工程。 | 误差上限针对选定的单音探针。复音测的是目标频率能量，未用人声或鼓组作听感盲测。 |
+| 压缩与延迟 | [解析测量](../tests/dynamics.browser.mjs)检查峰值联动、起落曲线、预读和延迟回送。[原生对照](../tests/dynamics-reference.mjs)使用 128 帧双声道块，核对四种采样率下的增益变化、延迟、同步、反相和输入开关。 | 对照固定参数下的处理方法，未复现上游完整的调度、图内反馈或滑杆平滑。 |
+| 房间混响 | [浏览器测试](../tests/room.browser.mjs)比较新旧模式、预延迟、滤波、冻结与实时切换。[原生对照](../tests/room-reference.mjs)编译 Freeverb 库，对照四档采样率下的 20 组输出。 | 使用双声道。混合量为 1，预延迟和高通为 0，尾音时长为 1.75 秒，音色旋钮为 20 kHz。固定延迟点数在更高采样率下对应更短的时间。 |
+| 均衡、滤波与多抽头延迟 | [浏览器测试](../tests/filters.browser.mjs)比较界面频响曲线与脉冲测量，另测自动化、实时回放与反馈。[原生对照](../tests/filters-reference.mjs)在 44.1、48、96 kHz 比较八段均衡、八种二阶响应、四阶低通和四个共享抽头。 | 编译上游滤波类、均衡初始化、延迟抽头和声像方法，使用测试宿主的环形缓存。四阶滤波按双精度计算。过载限幅、高通扩展和不同的块长未纳入原生对照。 |
+
+先构建便携版，再在项目根目录运行浏览器测试。以下清单含旧模式回归用例。
+
+```sh
+node tests/sound-bank.browser.mjs
+node tests/drums.browser.mjs
+node tests/drum-rack.browser.mjs
+node tests/strings.browser.mjs
+node tests/fm-browser.mjs
+node tests/pitch-shift.browser.mjs
+node tests/effects-parity.mjs
+node tests/room.browser.mjs
+node tests/effects-browser.mjs
+node tests/dynamics.browser.mjs
+node tests/filters.browser.mjs
+```
+
+原生对照另需 C++17 编译器与 Chrome。使用 `--fetch` 会联网获取指定版本的源码并校验指纹，编译目录在测试结束后清理。离线可将该参数替换为上游仓库的 `Source` 目录，混响测试则传入 `libs/freeverb`。
+
+```sh
+node tests/tone-reference.mjs --fetch
+node tests/room-reference.mjs --fetch
+node tests/dynamics-reference.mjs --fetch
+node tests/filters-reference.mjs --fetch
+```
 
 <a id="looperrecorder"></a>
 
@@ -413,9 +453,9 @@ OSC 回环测试另见[本机说明](native.md)。可选源码对照先运行 `n
 ## 44 · freeverb · 节点
 
 - [FreeverbEffect.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/FreeverbEffect.cpp) 提供算法混响，房间与高频阻尼分别改变衰减，独立调节湿声、干声和立体声宽度。
-- Room reverb `freeverb`　每声道八组带阻尼的并行梳状延迟和四级全通扩散，可控制预延迟、尾音时长、音色、干湿电平与宽度。
-- [验证用例](../tests/effects-parity.mjs)　输入脉冲，比较房间大小对应的尾音能量、阻尼对高频差分能量的影响、预延迟、干声增益与零宽度双声道一致性。
-- **边界**　延迟长度、反馈映射与扩散系数独立设计，未做逐样本等同或听感盲测。
+- Room reverb `freeverb`　Room reverb 保留旧音色。Freeverb 按固定采样点设置八路梳状延迟和四级扩散，直接用房间大小控制反馈。两种模式均支持预延迟、滤波、冻结和带淡变的切换。
+- [混响与冻结](../tests/room.browser.mjs) · [原生对照](../tests/room-reference.mjs)　在 44.1、48、96 kHz 检查旧模式尾音能量、新模式首个反射、冻结释放和实时与离线的一致性。另在这三档及 24 kHz 下，编译上游 Freeverb 库，对照脉冲、噪声、立体声宽度和冻结保持，共 20 组。
+- **边界**　对照限定于双声道、附加参数中性且控制值已稳定的情况。冻结测试在单位反馈、零阻尼下比较保持段。平滑过渡、滤波和预延迟是额外处理。
 
 <a id="autotalent"></a>
 
@@ -440,9 +480,9 @@ OSC 回环测试另见[本机说明](native.md)。可选源码对照先运行 `n
 ## 47 · pitchchorus · 节点
 
 - [PitchChorus.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/PitchChorus.cpp) 以 MIDI 60 为原音基准，先用首个空闲声部，五声部满时忽略新音。等增益、100 毫秒起音和松键淡出，允许原声直通。
-- `pitchChorus`　默认五声部按顺序分配，满员不抢音，零力度释放首个匹配音高。默认等增益线性起落各 100 毫秒，保留原声。另可选八声部力度响应、混合和关闭直通。
-- [验证用例](../tests/effects-parity.mjs)　220 Hz 输入加 MIDI 67 和 72 得直通、329.63 Hz 和 440 Hz。六音齐发时验证前五音保留、第六音静音及空位复用，对照八声部模式。测量两次同音异力度的线性起落和逐音释放。
-- **边界**　独立双读头立体声移调，偏移限制为正负两个八度。音符开关由音频渲染块调度。
+- `pitchChorus`　五声部按序分配，满员不抢音。默认等增益起落各 100 毫秒，保留原声。可选八声部力度响应。Spectral 共用立体声频谱分析，Legacy 保留原双读头算法。
+- [声部分配](../tests/effects-parity.mjs) · [复音移调](../tests/pitch-shift.browser.mjs)　220 Hz 输入加 MIDI 67 和 72 得直通、329.63 Hz 和 440 Hz。六音齐发验证前五音保留、第六音静音和空位复用，测量线性起落与逐音释放。另用双频输入检查三个和声音高、八声部中的最后一音和旧工程回放。
+- **边界**　移调限制在正负两个八度。音符开关按渲染块调度，频谱窗随采样率采用 1024、2048 或 4096 帧，移调声部有处理延迟。未与上游作逐样本对照。
 
 <a id="samplefinder"></a>
 

@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { specs } from '../src/patch.ts'
+import { drumKits, drumTaps, padSpec } from '../src/voices-drums.ts'
 import { localize } from './localize.mjs'
 
 export function localeKeys() {
@@ -15,16 +16,41 @@ export function localeKeys() {
       for (const v of p.options ?? []) keys.add(v)
     }
   }
+  // DrumPanel renders the resolved pad controls rather than the flattened
+  // parameters. The rack also uses kit names, but leaves preset names intact.
+  for (const control of Object.values(padSpec)) {
+    keys.add(control.label)
+    for (const option of control.options ?? []) keys.add(option)
+  }
   for (const key of [
     'Enable loop',
     'Disable loop',
     'Track editor',
-    'Kick',
-    'Snare',
-    'Closed hat',
-    'Open hat',
+    ...drumKits,
+    ...drumTaps,
+    'Drum kit',
+    'Instrument preset',
+    'Custom',
+    'Reset pad',
+    'Reset all pads',
+    'Value',
+    'Filter',
+    'Pitch',
+    'Reference',
+    'None',
+    'Instrument',
+    'Instruments',
+    'Preset library',
+    'Apply to patch',
+    'Sound library',
+    'No sound selected',
+    'Select a module to hear it.',
+    'Choose a sound',
+    'Dry',
+    'Processed',
+    'Preview',
+    'Original',
     'Hat',
-    'Clap',
     'Noise',
     'Oscillator',
     'Wave',

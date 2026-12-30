@@ -13,6 +13,8 @@ const menu = (label: string, options: string[], initial = 0): ParamSpec => ({
   ...n(label, 0, options.length - 1, initial, 1),
   options,
 })
+const responseMode = () => menu('Mode', ['Classic', 'Reference'])
+const toggle = (label: string, on = false) => menu(label, ['Off', 'On'], on ? 1 : 0)
 const mix = (amount = 0.5) => n('Wet', 0, 1, amount)
 const gain = (label = 'Gain', value = 1) => n(label, 0, 4, value)
 const hz = (label: string, value: number) => n(label, 20, 20000, value, 1, 'Hz')
@@ -125,15 +127,22 @@ export const effectSpecs: Record<string, ModuleSpec> = {
   ),
 
   basicEq: fx(
-    'Three-band EQ',
+    'Graphic EQ',
     'Filters',
-    'Fixed shelves and a broad midrange bell.',
+    'Three tone controls or eight fixed bands.',
     {
+      mode: responseMode(),
       low: db('Bass', 2),
       mid: db('Midrange', -1),
       high: db('Treble', 1),
+      ...Object.fromEntries(
+        Array.from({ length: 8 }, (_, i) => [
+          'band' + (i + 1),
+          n(Math.round(40 * 2.2 ** i) + ' Hz', -12, 12, 0, 0.1, 'dB'),
+        ]),
+      ),
     },
-    'low mid high',
+    'low mid high band1 band2 band3 band4 band5 band6 band7 band8',
   ),
   eq: fx(
     'Parametric EQ',
@@ -151,6 +160,7 @@ export const effectSpecs: Record<string, ModuleSpec> = {
     'Filters',
     'Choose a filter response. Gain shapes peaking and shelf filters.',
     {
+      mode: responseMode(),
       type: menu('Response', [
         'Low-pass',
         'High-pass',
@@ -161,9 +171,9 @@ export const effectSpecs: Record<string, ModuleSpec> = {
         'High shelf',
         'All-pass',
       ]),
-      frequency: hz('Frequency', 1900),
+      frequency: n('Frequency', 10, 20000, 1900, 1, 'Hz'),
       q: n('Resonance', 0.1, 18, 2, 0.1),
-      gain: db('Boost', 4),
+      gain: n('Boost', -96, 96, 4, 0.1, 'dB'),
     },
     'frequency q gain',
   ),
@@ -172,10 +182,12 @@ export const effectSpecs: Record<string, ModuleSpec> = {
     'Filters',
     'Fourth-order high-pass or low-pass with a flat passband.',
     {
+      mode: responseMode(),
       type: menu('Response', ['Low-pass', 'High-pass']),
-      cutoff: hz('Cutoff', 1300),
+      cutoff: n('Cutoff', 10, 20000, 1300, 1, 'Hz'),
+      q: n('Resonance', 0, 1, 0, 0.001),
     },
-    'cutoff',
+    'cutoff q',
   ),
   compressor: fx(
     'Compressor',
@@ -183,7 +195,13 @@ export const effectSpecs: Record<string, ModuleSpec> = {
     'Reduce peaks with threshold, slope, soft knee and makeup gain.',
     {
       ...dynamic,
-      ratio,
+      mode: responseMode(),
+      drive: n('Drive', 0.01, 2, 1),
+      lookahead: n('Lookahead', 0, 50, 3, 0.1, 'ms'),
+      autoGain: toggle('Auto gain'),
+      ratio: { ...ratio, max: 40 },
+      attack: n('Attack', 0.0001, 1, 0.007, 0.0001, 's'),
+      release: n('Release', 0.0001, 1, 0.16, 0.0001, 's'),
       knee: n('Knee', 0, 40, 8, 1, 'dB'),
       makeup: gain('Makeup', 1.25),
       mix: mix(1),
@@ -254,9 +272,15 @@ export const effectSpecs: Record<string, ModuleSpec> = {
     'Delay',
     'Repeat the input with feedback and tone control. Sync overrides free time.',
     {
-      time: sec('Free time', 0.33, 4),
+      mode: responseMode(),
+      direct: toggle('Dry input', true),
+      repeat: toggle('Repeat', true),
+      accept: toggle('Accept input', true),
+      invert: toggle('Invert'),
+      cross: toggle('Ping pong'),
+      time: n('Free time', 0.0001, 4, 0.33, 0.0001, 's'),
       sync: divisions(),
-      feedback: feedback(),
+      feedback: { ...feedback(), max: 1 },
       tone: hz('Damping', 4700),
       mix: mix(0.32),
     },
@@ -277,20 +301,29 @@ export const effectSpecs: Record<string, ModuleSpec> = {
   multiTapDelay: fx(
     'Multi-tap delay',
     'Delay',
-    'Three independent echoes with stereo placement and tap levels.',
+    'Four taps with independent or shared feedback.',
     {
-      time1: sec('First', 0.18),
-      time2: sec('Second', 0.36),
-      time3: sec('Third', 0.54),
+      mode: responseMode(),
+      time1: sec('First', 0.18, 5),
+      time2: sec('Second', 0.36, 5),
+      time3: sec('Third', 0.54, 5),
+      time4: sec('Fourth', 0.72, 5),
       pan1: n('Pan 1', -1, 1, -0.8),
       pan2: n('Pan 2', -1, 1, 0.8),
       pan3: n('Pan 3', -1, 1, 0),
+      pan4: n('Pan 4', -1, 1, 0),
       gain1: gain('Tap 1', 0.8),
       gain2: gain('Tap 2', 0.53),
       gain3: gain('Tap 3', 0.32),
+      gain4: gain('Tap 4', 0),
+      feedback1: n('Feedback 1', 0, 1, 0),
+      feedback2: n('Feedback 2', 0, 1, 0),
+      feedback3: n('Feedback 3', 0, 1, 0),
+      feedback4: n('Feedback 4', 0, 1, 0),
+      dry: n('Dry level', 0, 1, 1),
       mix: mix(0.44),
     },
-    'time1 time2 time3 pan1 pan2 pan3 gain1 gain2 gain3 mix',
+    'time1 time2 time3 time4 pan1 pan2 pan3 pan4 gain1 gain2 gain3 gain4 feedback1 feedback2 feedback3 feedback4 dry mix',
   ),
   freqDelay: fx(
     'Tuned delay',
@@ -309,6 +342,7 @@ export const effectSpecs: Record<string, ModuleSpec> = {
     'Delay',
     'Eight parallel damped combs and four diffusion stages per channel. Room size scales the tail.',
     {
+      mode: menu('Mode', ['Room reverb', 'Freeverb']),
       room: n('Room size', 0, 1, 0.5),
       damp: n('Damping', 0, 1, 0.32),
       wet: gain('Wet level'),
@@ -316,10 +350,12 @@ export const effectSpecs: Record<string, ModuleSpec> = {
       decay: n('Tail', 0.15, 6, 1.75, 0.05, 's'),
       predelay: n('Pre-delay', 0, 0.3, 0.017, 0.001, 's'),
       tone: hz('Tail tone', 6300),
+      highpass: n('High-pass', 0, 4000, 0, 1, 'Hz'),
       width: n('Width', 0, 1, 0.85),
       mix: mix(0.28),
+      freeze: menu('Freeze', ['Off', 'On']),
     },
-    'room damp wet dry decay width predelay tone mix',
+    'room damp wet dry decay width predelay tone mix highpass freeze mode',
   ),
   chorus: fx(
     'Chorus',
@@ -361,7 +397,12 @@ export const effectSpecs: Record<string, ModuleSpec> = {
     'Effects',
     'Asymmetric drive with soft, hard, folded and diode responses.',
     {
+      mode: responseMode(),
       type: menu('Response', ['Soft', 'Hard', 'Fold', 'Diode']),
+      shape: menu('Response', ['Clean', 'Warm', 'Dirty', 'Cubic', 'Asymmetric', 'Wave fold', 'Grungy']),
+      clip: n('Clip', 0.001, 1, 1, 0.001),
+      fuzz: n('Fuzz', -1, 1, 0),
+      center: toggle('Center input', true),
       drive: n('Drive', 0.1, 20, 3.8),
       bias: n('Bias', -0.7, 0.7, 0.03),
       level: gain('Level', 0.52),
@@ -394,7 +435,8 @@ export const effectSpecs: Record<string, ModuleSpec> = {
     'Effects',
     'Quantize amplitude and hold each sample for a chosen number of frames.',
     {
-      bits: n('Bits', 1, 16, 5, 1),
+      mode: responseMode(),
+      bits: n('Bits', 1, 24, 5, 1),
       hold: n('Hold frames', 1, 128, 7, 1),
       mix: mix(0.8),
     },
@@ -435,9 +477,10 @@ export const effectSpecs: Record<string, ModuleSpec> = {
   pitchShift: fx(
     'Pitch shifter',
     'Effects',
-    'Move pitch with two overlapping delay windows.',
+    'Shift stereo audio by a ratio. Spectral keeps chord tones together. Legacy uses overlapping delay windows.',
     {
-      ratio: n('Ratio', 0.25, 3, 1.5, 0.001),
+      engine: menu('Engine', ['Spectral', 'Legacy']),
+      ratio: n('Ratio', 0.25, 4, 1.5, 0.001),
       window: sec('Window', 0.06, 0.25),
       mix: mix(0.85),
     },
@@ -487,6 +530,7 @@ export const effectSpecs: Record<string, ModuleSpec> = {
     'Effects',
     'Five harmony voices with equal gain and no voice stealing. Extended mode allows eight velocity-sensitive voices. MIDI 60 gives unison by default.',
     {
+      engine: menu('Engine', ['Spectral', 'Legacy']),
       polyphony: menu('Voices', ['Classic · 5', 'Extended · 8']),
       reference: n('Unison note', 24, 96, 60, 1),
       attack: sec('Attack', 0.1, 0.3),

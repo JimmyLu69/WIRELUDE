@@ -12,7 +12,9 @@ Build a patch in the browser, lock a track and ask Codex, Claude Code or another
   <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
 </picture>
 
-**New in 0.4** · Click the project name and choose one of [19 languages](docs/languages.md). In Patch, search all 251 module types by local name, English name or ID. Switch audio destinations, reorder effects, blend two snapshots, import cue maps or follow a MIDI tempo map. **F8** stops playback and releases MIDI notes. [Release notes](CHANGELOG.md)
+**New in 0.5** · Explore 27 instrument sounds and 36 effect settings in the [Sound library](docs/sound.md). Hear **Seven skies**, compare dry and processed **Blue hall**, or edit one of eight drum pads. The CLI and MCP return the same preset parameters. [See how 15 sound modules were tested](docs/verification.md#sound-cases).
+
+Click the project name and choose one of [19 languages](docs/languages.md). In Patch, search all 251 module types by local name, English name or ID. Switch audio destinations, reorder effects, blend two snapshots, import cue maps or follow a MIDI tempo map. **F8** stops playback and releases MIDI notes. [Release notes](CHANGELOG.md)
 
 ### Quick start
 
@@ -34,7 +36,9 @@ Open [the patch canvas](http://127.0.0.1:4317/#modular) and press Play. In a sec
 
 [下载单文件网页版](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html)，用 Chrome 或 Edge 打开即可试用。接入 Codex、Claude Code 或本机扩展请按下方步骤启动本地服务。
 
-**新版上手** · 点左上角工程名，在语言菜单切换简体中文、繁體中文、粵語等 [19 种语言](docs/languages.md)。按 **⌘K / Ctrl+K** 搜索命令，打开接线图后可用中文、英文或类型 ID 添加模块。试试[新功能操作指南](docs/modular.md)和[60 项验证记录](docs/verification.md)。
+**0.5 音色库** · 在工程菜单中打开[音色库](docs/sound.md)，可试听 27 个乐器音色和 36 个效果预设。在效果器页切换干声和处理声。打开[本机音色库](http://127.0.0.1:4317/#sounds)或查看[音色与效果器专项核验](docs/verification.md#sound-cases)。
+
+点左上角工程名，在语言菜单切换简体中文、繁體中文、粵語等 [19 种语言](docs/languages.md)。按 **⌘K / Ctrl+K** 搜索命令，打开接线图后可用中文、英文或类型 ID 添加模块。试试[新功能操作指南](docs/modular.md)和[60 项验证记录](docs/verification.md)。
 
 WIRELUDE 让你和自己的编码 Agent 编辑同一份音乐工程。你可以先调好贝斯，锁住主旋律，请 Agent 提议一版新结尾，再只留下其中一小节鼓或一个滤波器参数。合成器、鼓声、乐句和界面都在本地运行，不需要 Bespoke、外部音源或插件。
 

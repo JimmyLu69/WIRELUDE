@@ -19,6 +19,7 @@ import type { Patch } from './Arrangement.tsx'
 import { Slider, Knob } from './Controls.tsx'
 import { steps, clamp, colors, noteName, db, mono } from './util.ts'
 import { instruments } from './Arrangement.tsx'
+import { drumKits } from './voices-drums.ts'
 
 export type Page = 'Devices' | 'Notes' | 'Mixer'
 const waveNames = { sine: 'Sine', triangle: 'Triangle', square: 'Square', sawtooth: 'Sawtooth' }
@@ -240,7 +241,97 @@ function ModCable({
     </>
   )
 }
-function Devices({ track: t, patch, disabled }: { track: Track; patch: Patch; disabled: boolean }) {
+// A rack timbre is a single track edit. Keep the channel mix, delay send,
+// arrangement and track identity out of every preset, including the defaults.
+function timbre(
+  name: string,
+  wave: Wave,
+  cutoff: number,
+  resonance: number,
+  attack: number,
+  release: number,
+  lfoTarget: Track['lfoTarget'],
+  lfoRate: number,
+  lfoDepth: number,
+) {
+  return { name, controls: { wave, cutoff, resonance, attack, release, lfoTarget, lfoRate, lfoDepth } }
+}
+const sounds = {
+  bass: [
+    timbre('Signal', 'sawtooth', 530, 2.6, 0.008, 0.12, 'cutoff', 2, 0.32),
+    timbre('Sub Ice', 'sine', 220, 0.75, 0.012, 0.29, 'off', 1, 0),
+    timbre('Rubber', 'triangle', 290, 2.1, 0.003, 0.065, 'cutoff', 3, 0.64),
+    timbre('Pocket', 'square', 1220, 0.85, 0.002, 0.035, 'off', 1, 0),
+    timbre('Tundra', 'sawtooth', 2350, 1.2, 0.038, 0.35, 'volume', 4, 0.55),
+    timbre('Acid', 'sawtooth', 870, 3.25, 0.002, 0.086, 'cutoff', 1.5, 0.88),
+  ],
+  lead: [
+    timbre('Signal', 'triangle', 5250, 1.2, 0.006, 0.36, 'cutoff', 0.5, 0.14),
+    timbre('Prism', 'sine', 7400, 0.8, 0.003, 1.05, 'volume', 5.4, 0.68),
+    timbre('Arcade', 'square', 6200, 0.72, 0.001, 0.046, 'off', 1, 0),
+    timbre('Copper', 'sawtooth', 2800, 1.25, 0.025, 0.23, 'cutoff', 0.66, 0.36),
+    timbre('Willow', 'triangle', 1120, 0.85, 0.09, 0.53, 'volume', 3.2, 0.42),
+    timbre('Beacon', 'square', 1450, 1.8, 0.013, 0.17, 'cutoff', 2, 0.65),
+  ],
+  pad: [
+    timbre('Signal', 'sawtooth', 1750, 0.9, 0.24, 0.76, 'cutoff', 0.25, 0.42),
+    timbre('Cirrus', 'sine', 6000, 0.8, 0.52, 1.8, 'volume', 0.35, 0.36),
+    timbre('Velvet', 'triangle', 690, 0.74, 0.16, 1.15, 'cutoff', 0.2, 0.36),
+    timbre('Ripple', 'square', 1280, 0.83, 0.085, 0.42, 'volume', 4, 0.73),
+    timbre('Aurora', 'sawtooth', 4420, 1.1, 0.76, 1.55, 'cutoff', 0.18, 0.7),
+    timbre('Hollow', 'square', 530, 1.3, 0.35, 1.25, 'cutoff', 0.4, 0.46),
+  ],
+}
+type DeviceProps = { track: Track; patch: Patch; disabled: boolean }
+function SoundPicker({ track: t, patch, disabled }: DeviceProps) {
+  const drums = t.id === 'drums'
+  const list = t.id === 'drums' ? [] : sounds[t.id]
+  const index = drums
+    ? (t.drumKit ?? 0)
+    : list.findIndex((s) => Object.entries(s.controls).every(([k, v]) => t[k as keyof Track] === v))
+  const names = drums ? drumKits.map(tr) : list.map(({ name }) => name)
+  const display = names[index] ?? tr('Custom')
+  const title = tr(drums ? 'Drum kit' : 'Instrument preset')
+  return (
+    <label
+      className="mod-select"
+      title={title + ' · ' + display}
+      style={{
+        minWidth: 44,
+        height: '100%',
+        flex: '1 1 auto',
+        gap: 2,
+        justifyContent: 'flex-start',
+        fontWeight: 600,
+        color: 'var(--accent)',
+      }}
+    >
+      <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{display}</span>
+      <ChevronDown size={13} style={{ flexShrink: 0 }} />
+      <select
+        aria-label={title}
+        disabled={disabled}
+        value={index}
+        onChange={(e) => {
+          const i = Number(e.target.value)
+          patch(t.id, drums ? { drumKit: i } : list[i].controls)
+        }}
+      >
+        {index === -1 && (
+          <option value={-1} disabled>
+            {tr('Custom')}
+          </option>
+        )}
+        {names.map((name, i) => (
+          <option value={i} key={i}>
+            {name}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+function Devices({ track: t, patch, disabled }: DeviceProps) {
   const tone = t.id === 'drums'
   const turn = (key: keyof Track) => (v: number, commit: boolean) => patch(t.id, { [key]: v }, commit)
   const module = (idx: number, title: string, detail: ReactNode, controls: ReactNode) => (
@@ -299,22 +390,31 @@ function Devices({ track: t, patch, disabled }: { track: Track; patch: Patch; di
       {module(
         0,
         tone ? 'Drum synth' : 'Oscillator',
-        <label className="mod-select">
-          {tr(waveNames[t.wave])}
-          <ChevronDown size={13} />
-          <select
-            disabled={disabled}
-            aria-label="Waveform"
-            value={t.wave}
-            onChange={(e) => patch(t.id, { wave: e.target.value as Wave })}
+        <>
+          <SoundPicker track={t} patch={patch} disabled={disabled} />
+          <label
+            className="mod-select"
+            title={tr(waveNames[t.wave])}
+            style={{ minWidth: 44, height: '100%', maxWidth: '51%', gap: 2 }}
           >
-            {WAVES.map((w) => (
-              <option value={w} key={w}>
-                {tr(waveNames[w])}
-              </option>
-            ))}
-          </select>
-        </label>,
+            <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
+              {tr(waveNames[t.wave])}
+            </span>
+            <ChevronDown size={13} style={{ flexShrink: 0 }} />
+            <select
+              disabled={disabled}
+              aria-label="Waveform"
+              value={t.wave}
+              onChange={(e) => patch(t.id, { wave: e.target.value as Wave })}
+            >
+              {WAVES.map((w) => (
+                <option value={w} key={w}>
+                  {tr(waveNames[w])}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>,
         <>
           <Knob
             disabled={disabled}

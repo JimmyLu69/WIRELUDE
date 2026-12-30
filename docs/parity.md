@@ -26,7 +26,7 @@ WIRELUDE 目前注册 251 种[图节点](../src/patch.ts)。在 Find module 中�
 
 - [注册](../tests/patch.test.ts)检查默认参数、校验与端口，**源码**仅表示查到实现。**图**、**图与 MIDI**检查事件路由、段落或文件往返。
 - [事件范围](../tests/events.test.ts)覆盖各节点参数边界、可重复性及输出范围。**事件用例**另有该节点的直接调用，仍只覆盖特定输入。**检测**使用合成信号，**网格**检查格点或时钟，**模拟**使用虚拟消息或端口。
-- [效果](../tests/effects-browser.mjs)和[音源与调制](../tests/voices.browser.mjs)在浏览器内渲染测试信号，部分另有波形或参数断言。没有用听感评分检验同名算法。
+- [效果](../tests/effects-browser.mjs)和[音源与调制](../tests/voices.browser.mjs)在浏览器内渲染测试信号。[音色与效果器专项](verification.md#sound-cases)列出 15 个条目的频谱、脉冲或控制核验，以及哪些测试编译了上游代码。没有用听感评分检验同名算法。
 - **脚本**、**录音**链接到专项浏览器测试。**回环**验证本机 UDP，**时钟**涵盖模拟 MIDI 与可选本机 Link 测试，**乐器与效果桥**测试内置正弦乐器与增益。第三方插件、真实硬件及跨机器时延均未验证。
 
 本机功能的安装和验证见[本机脚本及 OSC](native.md)、[外部时钟](sync.md)和[VST3 实时桥](plugin.md)。
@@ -58,7 +58,7 @@ WIRELUDE 目前注册 251 种[图节点](../src/patch.ts)。在 Find module 中�
 | `splitter` | Stereo split<br>`splitter` | 节点 | 每条线可分别选择左声道、右声道、中或侧，未指定的线跟随模块选择。 | [音频路由](../tests/taps-browser.mjs) |
 | `panner` | Stereo panner<br>`panner` | 节点 | 调左右位置，可用单侧短延迟加宽。 | [效果](../tests/effects-browser.mjs) |
 | `send` | `send` | 节点 | 控制并行支路电平和声像，干声从源节点另接。 | [注册](../tests/patch.test.ts) |
-| `multitapdelay` | `multiTapDelay` | 节点 | 三个抽头分别设置延迟、声像和电平。 | [效果](../tests/effects-browser.mjs) |
+| `multitapdelay` | `multiTapDelay` | 节点 | 四个抽头分别设时长、电平、反馈和声像。Classic 独立回送，Reference 共用五秒缓存，声像仅作用于反馈。超出正常电平的回送会软限幅，不保存延迟缓存。 | [频响与反馈](../tests/filters.browser.mjs) · [原生对照](../tests/filters-reference.mjs) |
 | `inverter` | Polarity invert<br>`inverter` | 节点 | 反转波形极性，用于相消或并联实验。 | [效果](../tests/effects-browser.mjs) |
 | `spectrum` | `spectrum` | 节点 | 展示当前输入的实时 FFT 频谱。 | [源码](../src/PatchTools.tsx) |
 | `dcoffset` | `dcOffset` | 节点 | 向信号加直流偏置，后级可接 dcRemover。 | [效果](../tests/effects-browser.mjs) |
@@ -73,14 +73,14 @@ WIRELUDE 目前注册 251 种[图节点](../src/patch.ts)。在 Find module 中�
 | Bespoke 标识 | WIRELUDE 入口 | 方式 | 实际能力与已知差异 | 证据 |
 | --- | --- | --- | --- | --- |
 | `drumplayer` | `drumPlayer` | 节点 | 录音可按键号或力度层选片，也可为最多 64 个垫位单独载入文件。 | [采样垫](../tests/samplePads.browser.mjs) |
-| `fmsynth` | `fmSynth` | 节点 | 五种双算子与三算子路由，独立相位、电平和调制器音高包络。默认沿用 WIRELUDE 双算子音色。 | [调频](../tests/fm-browser.mjs) |
-| `karplusstrong` | `karplusStrong` | 节点 | 噪声激励的延迟弦模型，提供亮度、余振和释音控制。 | [音源与调制](../tests/voices.browser.mjs) |
+| `fmsynth` | `fmSynth` | 节点 | 六种双算子或三算子路由，含联动串联、起始相位、频比微调、力度到调制指数和调制器音高包络。Classic 保留双算子音色，未比对上游预设。 | [调频路由](../tests/fm-browser.mjs) · [联动频谱](../tests/strings.browser.mjs) |
+| `karplusstrong` | `karplusStrong` | 节点 | 七种激励方式，含拨弦、短音频激励和连续输入共鸣。可调拨弦位置、亮度、衰减时间、反馈极性与力度响应。保留旧引擎，未验证上游琴弦模型逐样本一致。 | [激励与音准](../tests/strings.browser.mjs) |
 | `metronome` | `metronome` | 节点 | 随速度打拍，首拍可重读。 | [音源与调制](../tests/voices.browser.mjs) |
-| `oscillator` | `oscillator` | 节点 | 复音双振荡器，含失谐、低通与 ADSR，未核对波表和滤波响应。 | [音源与调制](../tests/voices.browser.mjs) |
+| `oscillator` | `oscillator` | 节点 | 每音可叠一至八个振荡器，含脉宽、波形软化、长短周期交替、硬同步、立体声展开和独立滤波包络。对照五种周期波形，未比较随机噪声或完整音色。 | [频谱与试听](../tests/sound-bank.browser.mjs) · [周期波形对照](../tests/tone-reference.mjs) |
 | `beats` | `beats` | 节点 | 片段按时间线适配节拍并在两组之间交叉混合，支持八行和 64 片段。采用变速适配，不保留原音高。 | [多文件渲染](../tests/clips-browser.mjs) · [编辑](../tests/clip-timeline-browser.mjs) |
 | `sampler` | `sampler` | 节点 | Sampler 可录制选定的上游输出，去除录音开头未达到阈值的部分，检测根音，独立开关输入监听。支持选区、反向、循环、移调及 ADSR。 一次录一条上游主输出，命名支路需先接 Gain。结束后裁去阈值前的静默，录制期间须保持面板打开。 | [专项 7](verification.md#sampler) |
 | `signalgenerator` | `signalGenerator` | 节点 | 连续波发生器，音符可重设频率，支持音频速率的频率调制。 | [音源与调制](../tests/voices.browser.mjs) |
-| `drumsynth` | `drumSynth` | 节点 | 按鼓键位生成底鼓、军鼓、镲片及其他打击声。音色独立合成。 | [音源与调制](../tests/voices.browser.mjs) |
+| `drumsynth` | `drumSynth` | 节点 | 四套合成鼓和旧版音色，八个鼓位可独立调波形、音高、噪声、滤波包络和声像。支持踩镲互斥、过采样及固定随机种子。鼓组由 WIRELUDE 独立设计。 | [鼓声与包络](../tests/drums.browser.mjs) · [鼓组切换](../tests/drum-rack.browser.mjs) |
 | `sampleplayer` | `samplePlayer` | 节点 | Sample Player 可搜索本机文件夹或用户指定的授权采样目录，试听后导入。支持 4、8、16、32 等分，也可用 Map all 128 keys 按 MIDI 键号直接触发独立提示点。保留相对循环映射、追加录音、拖动波形试听、切片抓取、WAV 导出及本机 OSC 轮盘控制。 远程目录须由用户提供，使用 HTTPS 或本机回环地址，音频与目录同源并允许浏览器读取。没有通用视频网站搜索或下载。OSC 须显式启动本机桥，实时轮盘操作不随离线导出重演。未接实体轮盘。 | [专项 8](verification.md#sampleplayer) |
 | `seaofgrain` | `seaOfGrain` | 节点 | 将采样拆为重叠颗粒，可调扫描、密度、散布和音高。 | [音源与调制](../tests/voices.browser.mjs) |
 | `samplecanvas` | `sampleCanvas` | 节点 | 多文件时间线支持八行和 64 片段，可拖放、叠加、裁切、倒放、调电平和变速拉伸。 | [多文件渲染](../tests/clips-browser.mjs) · [编辑](../tests/clip-timeline-browser.mjs) |
@@ -274,22 +274,22 @@ WIRELUDE 目前注册 251 种[图节点](../src/patch.ts)。在 Find module 中�
 
 | Bespoke 标识 | WIRELUDE 入口 | 方式 | 实际能力与已知差异 | 证据 |
 | --- | --- | --- | --- | --- |
-| `bitcrush` | Bit crusher<br>`bitcrush` | 节点 | 降低振幅位深并按帧保持采样。 | [效果](../tests/effects-browser.mjs) |
-| `delay` | `delay` | 节点 | 可自由设时或同步节拍，含反馈、音色及干湿比。 | [效果](../tests/effects-browser.mjs) |
-| `biquad` | `biquad` | 节点 | 选择滤波类型，设置频率、Q 和适用的增益参数。 | [效果](../tests/effects-browser.mjs) |
-| `distortion` | `distortion` | 节点 | 软硬削波、折叠和二极管曲线，提供偏置与电平。 | [效果](../tests/effects-browser.mjs) |
+| `bitcrush` | Bit crusher<br>`bitcrush` | 节点 | 可调 1–24 位和 1–128 帧保持。Reference 按保持周期取样、向零截断并跨块保留计数。Classic 保留四舍五入量化。 | [效果](../tests/effects-browser.mjs) · [传递曲线对照](../tests/tone-reference.mjs) |
+| `delay` | `delay` | 节点 | 自由或节拍同步延迟。Reference 提供分数采样插值、直通、重复、反相和输入开关，可让已有反馈继续循环。时间滑变、音色滤波与左右交替为独立处理。 | [动态与回声](../tests/dynamics.browser.mjs) · [原生对照](../tests/dynamics-reference.mjs) |
+| `biquad` | `biquad` | 节点 | 八种滤波响应。Reference 使用线性 Q，支持峰值与两种搁架的增益和谐振。低通在 3–4 kHz 渐变至直通，Classic 保留浏览器滤波器。 | [频响与反馈](../tests/filters.browser.mjs) · [原生对照](../tests/filters-reference.mjs) |
+| `distortion` | `distortion` | 节点 | Classic 保留四种曲线，Reference 提供七种传递曲线、输入去直流、峰值相关偏移和削波阈值。原生对照关闭了去直流滤波。 | [效果](../tests/effects-browser.mjs) · [传递曲线对照](../tests/tone-reference.mjs) |
 | `tremolo` | `tremolo` | 节点 | 使用周期波形调制音量，可调速率和深度。 | [效果](../tests/effects-browser.mjs) |
-| `compressor` | `compressor` | 节点 | 可调阈值、比例、软拐点、起落时间、补偿和干湿比。 | [效果](../tests/effects-browser.mjs) |
+| `compressor` | `compressor` | 节点 | Reference 按双声道峰值联动，提供驱动、预读、自动补偿及起落时间。另可调软拐点与混合比例。Classic 沿用浏览器压缩器。 | [动态与回声](../tests/dynamics.browser.mjs) · [原生对照](../tests/dynamics-reference.mjs) |
 | `noisify` | `noisify` | 节点 | 输入乘以可复现的采样保持噪声。 | [效果](../tests/effects-browser.mjs) |
 | `gate` | Noise gate<br>`gate` | 节点 | 双声道联动的包络门，提供阈值、保持和起落时间。 | [效果](../tests/effects-browser.mjs) |
 | `muter` | Mute switch<br>`muter` | 节点 | 短渐变开关信号以减少切换爆音。 | [效果](../tests/effects-browser.mjs) |
 | `pumper` | `pumper` | 节点 | 按节拍周期压低音量并恢复。外部音频触发需另用 sidechain。 | [效果](../tests/effects-browser.mjs) |
 | `granulator` | `granulator` | 节点 | 从最近约两秒输入中取粒并重叠播放。 | [效果](../tests/effects-browser.mjs) |
 | `dcremover` | `dcRemover` | 节点 | 10 Hz 高通去除直流偏移。 | [效果](../tests/effects-browser.mjs) |
-| `freeverb` | Room reverb<br>`freeverb` | 节点 | 每声道八组带阻尼的并行梳状延迟和四级全通扩散，可控制预延迟、尾音时长、音色、干湿电平与宽度。 延迟长度、反馈映射与扩散系数独立设计，未做逐样本等同或听感盲测。 | [专项 44](verification.md#freeverb) |
-| `basiceq` | Three-band EQ<br>`basicEq` | 节点 | 固定高低搁架与中频钟形增益。三段参数均衡另用 eq。 | [效果](../tests/effects-browser.mjs) |
-| `pitchshift` | Pitch shifter<br>`pitchShift` | 节点 | 通过两组重叠延迟窗移调，未测量瞬态或音质损失。 | [效果](../tests/effects-browser.mjs) |
-| `butterworth` | `butterworth` | 节点 | 四阶低通或高通，控制截止频率。 | [效果](../tests/effects-browser.mjs) |
+| `freeverb` | Room reverb<br>`freeverb` | 节点 | Room reverb 保留旧音色。Freeverb 按固定采样点设置八路梳状延迟和四级扩散，直接用房间大小控制反馈。两种模式均支持预延迟、滤波、冻结和带淡变的切换。 对照限定于双声道、附加参数中性且控制值已稳定的情况。冻结测试在单位反馈、零阻尼下比较保持段。平滑过渡、滤波和预延迟是额外处理。 | [专项 44](verification.md#freeverb) |
+| `basiceq` | Graphic EQ<br>`basicEq` | 节点 | Reference 为八段固定频率均衡，首段 40 Hz、相邻中心频率相差 2.2 倍，Q 为 0.1，增益 ±12 dB。Classic 保留三段音色调节，独立参量均衡另用 eq。 | [频响与反馈](../tests/filters.browser.mjs) · [原生对照](../tests/filters-reference.mjs) |
+| `pitchshift` | Pitch shifter<br>`pitchShift` | 节点 | Spectral 在双声道间共享频谱峰和相位旋转，比例 0.25–4 倍。Legacy 使用两组重叠延迟窗。测量稳态音高、复音、串音和混叠，未验证真实录音的瞬态损失。 | [频谱移调](../tests/pitch-shift.browser.mjs) |
+| `butterworth` | `butterworth` | 节点 | 四阶低通或高通。Reference 增加谐振，低通按上游两组极点与半幅通带标定，3–4 kHz 渐变至直通。高通属于扩展，用双精度实现。 | [频响与反馈](../tests/filters.browser.mjs) · [原生对照](../tests/filters-reference.mjs) |
 | `gainstage` | `gainStage` | 节点 | 软拐点驱动后调整输出电平。 | [效果](../tests/effects-browser.mjs) |
 
 ## 隐藏项（_HIDDEN） · 30
@@ -299,7 +299,7 @@ WIRELUDE 目前注册 251 种[图节点](../src/patch.ts)。在 Find module 中�
 | `autotalent` | Pitch correction<br>`autoTalent` | 节点 | 差分周期检测和双读头移调，支持项目大小调、十二音自选、MIDI 音级锁定、量化振音和可移动的短时频谱包络。 周期估计约覆盖 60–1100 Hz。共振峰采用独立的频谱包络算法，未用真实人声作听感对照。 | [专项 45](verification.md#autotalent) |
 | `takerecorder` | Record signal · `sampleCapturer` | 整合 | 可手动录取所选信号，重录后在采样库中选择。未验证原隐藏录音流程。 | [源码](../src/PatchTools.tsx) |
 | `loopstorer` | Loop bank<br>`loopStorer` | 节点 | 支持 16 个按需分配的立体声槽位，可存入、调用、切换或重写关联循环。项目保存包含各槽实际波形和长度。 槽位固定为 16 个可选位置。使用独立样本 ID，不能读取上游二进制存档。 | [专项 46](verification.md#loopstorer) |
-| `pitchchorus` | `pitchChorus` | 节点 | 默认五声部按顺序分配，满员不抢音，零力度释放首个匹配音高。默认等增益线性起落各 100 毫秒，保留原声。另可选八声部力度响应、混合和关闭直通。 独立双读头立体声移调，偏移限制为正负两个八度。音符开关由音频渲染块调度。 | [专项 47](verification.md#pitchchorus) |
+| `pitchchorus` | `pitchChorus` | 节点 | 五声部按序分配，满员不抢音。默认等增益起落各 100 毫秒，保留原声。可选八声部力度响应。Spectral 共用立体声频谱分析，Legacy 保留原双读头算法。 移调限制在正负两个八度。音符开关按渲染块调度，频谱窗随采样率采用 1024、2048 或 4096 帧，移调声部有处理延迟。未与上游作逐样本对照。 | [专项 47](verification.md#pitchchorus) |
 | `combogrid` | `comboGrid` | 外接 | 最多四个 8×8 MIDI 网格横排、竖排或 2×2 组合，须指定设备与地址。未连真机。 | [模拟](../tests/controllers.test.ts) |
 | `plugin` | VST3 bridge<br>`plugin` | 外接 | 显式本机配对后可接立体声 VST3 效果或乐器，支持音符和力度。无原生界面，导出需先录回。测试使用内置增益和测试振荡器。 | [乐器与效果桥](../tests/plugin-browser.mjs) |
 | `samplefinder` | `sampleFinder` | 节点 | Sample finder 支持波形拖选、局部放大、偏移、反转、调速、1–16 小节适配、按键试听和保存切片。 保存到浏览器采样库的切片取自调速前素材。按小节对齐会同时改变音高。 | [专项 48](verification.md#samplefinder) |
@@ -311,7 +311,7 @@ WIRELUDE 目前注册 251 种[图节点](../src/patch.ts)。在 Find module 中�
 | `debugaudiosource` | Test signal<br>`debugAudioSource` | 节点 | Test signal 选择 DC · left only 后输出左声道常量，右声道为零，电平可调。另有正弦、扫频、脉冲和左右交替模式。 默认使用低电平正弦。常量模式需要手动选择，建议只接测量节点。 | [专项 53](verification.md#debugaudiosource) |
 | `followingsong` | Stem follower<br>`followingSong` | 节点 | Stem follower 跟随同组第一台启用的 Stem leader，按相同槽位选取录音，可独立调电平、静音和文件起始偏移。 要求录音具有共同的时间起点。文件不足一个指定区间时播完即静音，不单独循环或拉伸补齐。 | [专项 54](verification.md#followingsong) |
 | `beatbloks` | Beat blocks<br>`beatBloks` | 节点 | Beat blocks 在本机生成五层分析图，可放大、跨区选择、试听、固定区域和存入采样库。拖入重混后按区域原长播放，支持反向、复制、休止、拖动重排、播放指针和分块触发。旧版数字分片仍按等长格同步。 依据用户指定的小节数和拍号对齐本地起音，用能量变化和四小节间隔估计曲段。未使用上游外部分析服务。最多固定 128 个区域并编排 128 格，超过两分钟与选区原长两者较大值时等比例压缩。 | [专项 55](verification.md#beatbloks) |
-| `filterviz` | Filter response · `biquad` · `butterworth` · `eq` · `basicEq` | 整合 | 在双二阶、巴特沃思和两类均衡器面板中查看当前静态频率响应，不显示外部调制。 | [源码](../src/SampleLab.tsx) |
+| `filterviz` | Filter response · `biquad` · `butterworth` · `eq` · `basicEq` | 整合 | 在双二阶、巴特沃思和两类均衡器面板中查看按 48 kHz 计算的静态频率响应。Reference 曲线含低通直通渐变，不显示外部调制。 | [曲线与实测](../tests/filters.browser.mjs) |
 | `freqdomainboilerplate` | Spectral filter<br>`freqDomainBoilerplate` | 节点 | 立体声重叠窗 FFT，包含前置增益、相位、频谱斜率、门限及输出增益。可使用延迟对齐或直通的干声。 独立窗函数和重叠相加方式，频谱路径延迟为 1024 帧。 | [专项 56](verification.md#freqdomainboilerplate) |
 | `ffttoadditive` | `fftToAdditive` | 节点 | 提供最多 512 个频点的幅相合成和最多 32 个峰值振荡器两种模式，另有移调、前置增益、相位和干湿控制。 全频点模式采用等价的逆变换叠加正弦分音，未使用原实现的查表振荡器。 | [专项 57](verification.md#ffttoadditive) |
 | `slowlayers` | `slowLayers` | 节点 | 四层模式支持一至十二小节的立体声共享循环和各层增益，另保留双读头回声模式。 循环用可调保留比例和限幅约束累加峰值，录音层长度受浏览器缓存上限限制。 | [专项 58](verification.md#slowlayers) |

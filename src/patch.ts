@@ -544,6 +544,11 @@ export const patchSchema = z
         )
           return fail('Invalid automation for ' + key)
       }
+      // Imported 0.4 and older sessions retain their original synthesis paths.
+      if (n.kind === 'drumSynth') n.params.kit ??= 0
+      if (n.kind === 'oscillator') n.params.unison ??= 0
+      if (n.kind === 'karplusStrong' || n.kind === 'pitchShift' || n.kind === 'pitchChorus')
+        n.params.engine ??= 1
       for (const [k, specParam] of Object.entries(spec.params)) n.params[k] ??= specParam.initial
       const error = formulaError(n)
       if (error) return fail(error)

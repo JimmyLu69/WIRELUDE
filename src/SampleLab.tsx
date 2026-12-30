@@ -4,6 +4,7 @@ import { analyzeBlocks, blockEdges, blocks, remap } from './slices.ts'
 import type { PatchNode } from './patchTypes.ts'
 import { clamp, steps, msg } from './util.ts'
 import { encodeWav } from './audio.ts'
+import { referenceFilterDb } from './effects-filters.ts'
 import { BeatAnalysis, cutMime, insertSection } from './BeatAnalysis.tsx'
 
 type Props = {
@@ -267,7 +268,9 @@ export function FilterResponse({ node }: { node: PatchNode }) {
       node.getFrequencyResponse(f, mag, phase)
       mag.forEach((v, i) => (db[i] += 20 * Math.log10(Math.max(0.00001, v))))
     }
-    if (node.kind === 'biquad')
+    if (p.mode && ['basicEq', 'biquad', 'butterworth'].includes(node.kind)) {
+      f.forEach((hz, i) => (db[i] = referenceFilterDb(node, hz, ctx.sampleRate)))
+    } else if (node.kind === 'biquad')
       band(
         (
           ['lowpass', 'highpass', 'bandpass', 'notch', 'peaking', 'lowshelf', 'highshelf', 'allpass'] as const

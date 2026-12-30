@@ -99,6 +99,8 @@ node --import tsx server/cli.ts playback preview 64
 
 用 `wirelude_modules` 查询模块。空对象返回清单，传 `{"kind":"oscillator"}` 查看插口、参数上下界及初值。用 `{"template":"tracks"}`、`{"template":"synth"}` 或 `{"template":"band"}` 取得可直接提议的接线图。读取接口 `GET /api/modules` 返回注册表。
 
+带[音色库](sound.md)的模块还会在 MCP 或 CLI 的单模块查询中返回 `presets`。每项含 `name` 和 `set`。先核对工程版本、目标节点与轨道锁，再将所选条目的 `set` 原样放进 `op: "module"` 的提议，`id` 使用已有节点的 ID。预设包含该模块的全部参数。若用户只要改变一个旋钮，仅提交这个参数。
+
 - 新建或修改连线时，先用 `wirelude_read` 取回完整 patch，再提交 `{"op":"patch","value":完整接线图}`。value 为 null 时清除画布并使用原四轨直通。整个图是一项审核决定。图里的音频可以影响锁定轨道听起来的效果，轨道锁只保护原轨数据。
 - 只调参数时用 `{"op":"module","id":"voice","set":{"cutoff":980}}`。ID 看当前工程，不能猜。将多次改动放在一个 `wirelude_propose` 批次里，若只改了旋钮，最多 24 个独立改动可以分开审核。更多改动作为一整张图审核。
 - 接线对象包含 from、to、port 和可选的 amount。port 对应目标插口，例如 audio、side、events、control 和 @cutoff。模块 id 以字母开头，限 32 字符。每个节点必须带 id、kind、x、y 和 params，未填写的参数按默认值补齐。

@@ -149,6 +149,7 @@ export function demoProject(): Project {
     {
       ...initial,
       id: 'drums',
+      drumKit: 1,
       name: 'Drums',
       notes: drums(),
       volume: 0.91,
