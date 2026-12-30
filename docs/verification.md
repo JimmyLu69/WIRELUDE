@@ -1,0 +1,547 @@
+# WIRELUDE · 60 项功能核验
+
+按[原始清单](../scripts/parity.mjs)中标记为部分实现的 60 个注册项排序。逐项给出 Bespoke Synth v1.3.0 对照文件、实际入口、测试方法和差异。[全部 251 项](parity.md)另列。仍有核心操作或宿主集成差异的 10 项保留“部分”标识。测试覆盖具体行为，不能据此推断完整音色、接口或工程兼容性。
+
+运行 `npm run test:studio` 复查单测、构建和浏览器行为。可选源码对照先运行 `node scripts/verify-source.mjs --fetch`，再运行 `npm run test:reference`。参考源码仅缓存到被忽略的 .wirelude/reference，产品不使用这些文件。
+
+源码对照核对 62 份文件的指纹及 60 处类注册。[控制对照](../tests/control-reference.mjs)在临时目录编译 6 个方法，比对 M185、Pulse Flag、Grid Sliders 与 Curve Looper，需 C++17 编译器和模拟时钟。[媒体对照](../tests/media-reference.mjs)按原始常量比较三类信号及切片。其余项按标记版本的源码行为设计用例。没有启动完整 Bespoke 桌面宿主、连接实体控制器或进行盲听。
+
+<a id="looperrecorder"></a>
+
+## 1 · looperrecorder · 节点
+
+- [LooperRecorder.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/LooperRecorder.cpp) 持续缓存输入，按最近 1、2、4、8 小节回溯，轮换目标或同时写入多台 Looper。自由定长后可按速度重采样，吸附到最近半音并更新调性。
+- Loop overdub `looperRecorder`　按工程拍号保留八小节历史，通过按钮或自动化脉冲在拍点或小节边界提交。支持自由录音、推算 BPM、半速与倍速。可按输入速度重采样本机和选中目标，或按十二平均律吸附并同步项目调名。
+- [验证用例](../tests/effects-parity.mjs) 分三段轮写及同写两台，验证自由录音、保存和恢复。120→128 BPM 直接重采样得到 469.33 Hz，吸附后为 127 BPM、F# min→G min、440→466.16 Hz。检查双声道、循环时长、未选中目标和实际保存参数。
+- **边界**　每段上限为 96 秒或 470 万帧中较短者。变速通过保存确认，整数 BPM 取整误差由短交叉淡化校正。调名只更新项目标签，不改动其他轨道的音符。未实现硬件灯光。
+
+<a id="looper"></a>
+
+## 2 · looper · 节点
+
+- [Looper.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/Looper.cpp) 按周期捕获、倒放、叠加、消减、位移和切片，可交换、复制、合并、撤销、保存并重新载入。
+- Loop capture `looper`　支持下一轮捕获、正负速率、独立音高、左右拍位、折返切片、加倍长度、烘焙增益、载入和导出 WAV。保存会将录音存入样本库，打包时携带音频。
+- [验证用例](../tests/effects-parity.mjs) 两台实时循环交叉交换、撤销、合并、复制、清空及长度加倍，点击保存后重载并在新上下文以不同采样率重放。
+- **边界**　保存需主动触发。撤销仅保留上次缓存替换，未复刻原生波形拖拽与 Push 触控。
+
+<a id="looperrewriter"></a>
+
+## 3 · looperrewriter · 部分
+
+- [Rewriter.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/Rewriter.cpp) 从音频链捕获已处理信号，按最近的循环时段或自由时长覆盖关联 Looper。
+- Loop rewrite `looperRewriter`　支持从 Side 或主输入回溯写回目标循环，保留本地侧链混入，支持自由定长和匹配工程速度。
+- [验证用例](../tests/effects-parity.mjs) 主输入和侧链输入分别使用不同正负电平，验证回写后两台独立 Looper 都是侧链选定的录音内容。
+- **边界**　写回后不自动切换上游 Send 线路。跨节点执行与 Web Audio 渲染块边界相关。
+
+<a id="vocodercarrier"></a>
+
+## 4 · vocodercarrier · 节点
+
+- [VocoderCarrierInput.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/VocoderCarrierInput.cpp) 将外部载波首声道送入声码器。
+- `vocoderCarrier`　接入 Audio 后从首声道取载波，输出接 Vocoder 的 Side。断开时保留内置双振荡器。
+- [验证用例](../tests/studio-routing.mjs) 输入左右 0.8 和 −0.2，检查两路都只输出 0.8。
+- **边界**　载波连接和增益由图控制。
+
+<a id="output"></a>
+
+## 5 · output · 节点
+
+- [OutputChannel.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/OutputChannel.cpp) 选择一个物理声道或一对相邻声道，限制输出峰值。
+- `output`　支持 Master 和 1–32 声道，按音频设备能力检查范围。立体声导出折回额外总线。
+- [验证用例](../tests/studio-routing.mjs) 六通道渲染检查第 4、5 路限幅，单声道检查第 3 路，另测双声道导出。
+- **边界**　未连接多输出音频接口。
+
+<a id="feedback"></a>
+
+## 6 · feedback · 节点
+
+- [FeedbackModule.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/FeedbackModule.cpp) 保留主路并通过延时和限幅回送上游。
+- Feedback loop `feedback`　Through 和 Return 可分开连线，禁用后停止回送。
+- [验证用例](../tests/studio-routing.mjs) 冲激返回峰值依次为 0.25、0.125、0.0625，旁路无返回，普通连线成环会拒绝。
+- **边界**　采用硬限幅，Chrome 闭环有额外 128 帧延迟。
+
+<a id="sampler"></a>
+
+## 7 · sampler · 节点
+
+- [Sampler.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/Sampler.cpp) 从接入的音频录音，越过阈值后保留采样，可监听输入、估计根音并用音符及包络控制复音回放。
+- `sampler`　Sampler 可录制选定的上游输出，去除录音开头未达到阈值的部分，检测根音，独立开关输入监听。支持选区、反向、循环、移调及 ADSR。
+- [验证用例](../tests/media-browser.mjs) 用静音信号链录制 330 Hz，检测为 MIDI 64。离线输入去掉开头 0.25 秒静默，另验直通电平、衰减与释音。
+- **边界**　一次录一条上游主输出，命名支路需先接 Gain。结束后裁去阈值前的静默，录制期间须保持面板打开。
+
+<a id="sampleplayer"></a>
+
+## 8 · sampleplayer · 部分
+
+- [SamplePlayer.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/SamplePlayer.cpp) 按区域和速度播放录音，设置多个可由音符触发的提示点，支持切片、弹起停播、录音和导出。
+- `samplePlayer`　Sample Player 可按 4、8、16、32 等分，逐点编辑起止、速度及门长，按键试听、追加录音，拖动波形试听，悬停后可播放、保存本地切片或导出原速 WAV。播放时运行 python scripts/native.py osc-listen 12345 --sample-player 节点ID 可接收 /wheel/z、/wheel/x、/Fader/x 及即时嵌套包。
+- [验证用例](../tests/media-reference.mjs) 从上游读取四档自动切片数量，对 384000 帧素材逐一核对 60 个切片的起始帧、长度与初始速度。media-browser.mjs 验证选片、抓取、门结束停播、轮盘速度乘 70 且限幅 ±5，实测拖动、按住、反拨和松手时电平依次为 0.375、0、0.25、0.375。native_test.py 另验本机 UDP 嵌套包经 SSE 顺序送达且工程不变。
+- **边界**　仅处理本地文件和录音。起始键可配置，超出范围的键循环映射。抓取保存到本地样本库。OSC 需显式开启本机桥，控制当前播放头，重建节点后复位，不随离线导出重演。未接入在线检索或验证实体轮盘。
+
+<a id="scaledetect"></a>
+
+## 9 · scaledetect · 部分
+
+- [ScaleDetect.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/ScaleDetect.cpp) 累积演奏音级，以最近的音为根音，列出兼容音阶并可清空、套用。
+- Scale detector `scaleDetect`　显示相对音程和候选列表，可清空历史或把根音、音阶应用到指定网格键盘。
+- [验证用例](../tests/performance-browser.mjs) 按上游逻辑手算，73、66、61、57 后的零力度 60 不改变 A 根音及 0、4、9 三个音程。另测应用到键盘和清空。
+- **边界**　使用内置音阶集，作用于所选键盘，未广播到全局调律系统。
+
+<a id="gridnotedisplayer"></a>
+
+## 10 · gridnotedisplayer · 节点
+
+- [LaunchpadNoteDisplayer.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/LaunchpadNoteDisplayer.cpp) 透传音符，将力度及按下、松开状态同步到关联键盘。
+- Pitch grid `gridNoteDisplayer`　按所选键盘布局显示同时匹配的所有格位和力度，未连接时提供半音预览。
+- [验证用例](../tests/performance-browser.mjs) 检查键号 53 在显示器和所关联键盘上各亮两格。performance.test.ts 另验力度和释放时间。
+- **边界**　反馈显示在网页上，未发送特定硬件的灯光协议。
+
+<a id="sustainpedal"></a>
+
+## 11 · sustainpedal · 节点
+
+- [SustainPedal.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/SustainPedal.cpp) 踏板按下时推迟松键，重击同键替换旧声部，抬起时仅释放暂存音。
+- `sustainPedal`　现场演奏可切换踏板，MIDI CC64 按端口与通道接收。静态音序可按窗口或侧链延长。
+- [验证用例](../tests/performance-browser.mjs) Chrome 中松键后仍有声部信号，点击释放后峰值为零。performance.test.ts 另测重奏和 MIDI 通道隔离。
+- **边界**　现场踏板仅控制支持按住和松键的路径，离线音序使用时值。
+
+<a id="pitchbender"></a>
+
+## 12 · pitchbender · 节点
+
+- [PitchBender.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/PitchBender.cpp) 演奏时对各声部现有弯音叠加可调范围的弯音。
+- Pitch bend `pitchBender`　提供固定音分及 0–48 半音范围的回弹滑杆，原生持续声部可在按住时改变音高。
+- [验证用例](../tests/performance.test.ts) 验证输入弯音、固定偏移与现场偏移相加，复位后不改变音符。performance-browser.mjs 另验滑杆释放归零。
+- **边界**　现场滑杆不写入离线曲线。
+
+<a id="noteflusher"></a>
+
+## 13 · noteflusher · 节点
+
+- [NoteFlusher.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/NoteFlusher.cpp) 按键立即释放经此模块输出的所有活动音符。
+- Flush notes `noteFlusher`　Flush now 按路由释放当前持续声部，保留侧链及定长截断，另支持手动模式。
+- [验证用例](../tests/performance-browser.mjs) 按住时点击 Flush now，检查音频峰值和活动音数量归零。performance.test.ts 另验重复清除及旁路隔离。
+- **边界**　不会向外部 MIDI 设备广播全通道复位。
+
+<a id="modulationvizualizer"></a>
+
+## 14 · modulationvizualizer · 节点
+
+- [ModulationVisualizer.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/ModulationVisualizer.cpp) 显示全局和各声部的弯音、调制轮、压力与声像。
+- Expression monitor `modulationVisualizer`　显示最多 16 个活动音的表情和声像，按键、端口与通道区分弯音、触后、CC1 与 CC74。
+- [验证用例](../tests/performance.test.ts) 模拟多通道 MIDI、逐键触后及弯音，检查各声部表情。performance-browser.mjs 另验第 4 通道的持续弯音显示。
+- **边界**　约 55 毫秒刷新一次，无活动音时不显示空闲通道数据。
+
+<a id="chorddisplayer"></a>
+
+## 15 · chorddisplayer · 节点
+
+- [ChordDisplayer.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/ChordDisplayer.cpp) 识别按住的和弦并选择多种解释、音阶级数和音程标注。
+- Chord display `chordDisplayer`　支持转位和弦名、多个候选、指定根音的级数及半音间隔。
+- [验证用例](../tests/performance.test.ts) 验证转位、级数与音程，检查同一组音的两种解释。performance-browser.mjs 另验转位名称显示。
+- **边界**　识别范围以本地和弦词典为限，未复制原和弦数据库。
+
+<a id="notestream"></a>
+
+## 16 · notestream · 节点
+
+- [NoteStreamDisplay.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/NoteStreamDisplay.cpp) 按滚动时间窗口显示力度、音符起止和小节线，支持重设音域。
+- `noteStream`　SVG 实时显示活动及结束的音符、力度与小节线，可调整时间窗口、重新适配音域。
+- [验证用例](../tests/performance.test.ts) 验证持续时长、历史上限、结束时清理记录。performance-browser.mjs 另验三个并发音符的图形数量。
+- **边界**　现场历史最多保留 256 个事件。
+
+<a id="unstablepitch"></a>
+
+## 17 · unstablepitch · 节点
+
+- [UnstablePitch.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/UnstablePitch.cpp) 为各声部连续叠加由幅度、速度及噪声控制的随机音高漂移。
+- Pitch drift `unstablePitch`　以各声部独立的连续插值噪声驱动弯音，保持 MIDI 键号不变，可复现相同种子。
+- [验证用例](../tests/performance-browser.mjs) 对比弯音持续变化和固定起音两次离线渲染，后半段波形存在差异。performance.test.ts 另验键号和种子重现。
+- **边界**　使用独立的插值噪声和控制速率更新，波形不逐样本匹配。
+
+<a id="unstablemodwheel"></a>
+
+## 18 · unstablemodwheel · 节点
+
+- [UnstableModWheel.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/UnstableModWheel.cpp) 各声部持续叠加可调幅度、速度和噪声的调制轮信号。
+- Wheel drift `unstableModWheel`　中心、范围、漂移和噪声参数叠加到原有调制轮，限定为 0 至 1。
+- [验证用例](../tests/performance-browser.mjs) 对比调制轮持续变化和固定起音两次离线渲染，后半段波形存在差异。performance.test.ts 另验独立声部及重现性。
+- **边界**　使用独立的插值噪声和控制速率更新，波形不逐样本匹配。
+
+<a id="unstablepressure"></a>
+
+## 19 · unstablepressure · 节点
+
+- [UnstablePressure.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/UnstablePressure.cpp) 持续生成每声部的压力扰动，并与输入压力相加。
+- Pressure drift `unstablePressure`　中心、范围、漂移和噪声参数驱动持续压力，限定为 0 至 1。
+- [验证用例](../tests/performance-browser.mjs) 对比压力持续变化和固定起音两次离线渲染，后半段波形存在差异。performance.test.ts 另验独立声部及重现性。
+- **边界**　使用独立的插值噪声和控制速率更新，波形不逐样本匹配。
+
+<a id="mpesmoother"></a>
+
+## 20 · mpesmoother · 节点
+
+- [MPESmoother.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/MPESmoother.cpp) 为声部的弯音、压力及调制轮分别平滑持续变化。
+- Expression smoothing `mpeSmoother`　每个声部在起音时建立独立状态，各轴可调整响应、单独关闭平滑。
+- [验证用例](../tests/performance.test.ts) 模拟表情阶跃，验证各轴速度、旁路和新声部无串扰。performance-browser.mjs 另验经过平滑器的长音由约 440 Hz 弯至约 880 Hz。
+- **边界**　采用指数平滑，响应曲线与上游不同。
+
+<a id="mpetweaker"></a>
+
+## 21 · mpetweaker · 节点
+
+- [MPETweaker.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/MPETweaker.cpp) 分轴设置弯音、压力、调制轮的缩放与偏置。
+- Expression shaper `mpeTweaker`　持续处理三轴输入，支持负缩放反相并限制压力及调制轮范围。
+- [验证用例](../tests/performance-browser.mjs) 按上游先乘后加手算，弯音、压力和调制轮输入 −1.25、0.75、0.25，经指定缩放与偏置得到 3、0.25、0.625。
+- **边界**　弯音偏置的可调范围扩展到 ±24 半音。压力和调制轮在输出前限制为 0 至 1。
+
+<a id="noteexpression"></a>
+
+## 22 · noteexpression · 部分
+
+- [NoteExpressionRouter.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/NoteExpressionRouter.cpp) 五条表达式分别判断音高和力度，可将同一音送到多个输出。
+- `noteExpression`　提供 A–E 五个独立编辑框和输出口，支持四则、比较、分组及逻辑组合，兼容原 Match 与 Reject 输出。
+- [验证用例](../tests/performance.test.ts) 验证五路重叠分发和非法语法拦截。performance-browser.mjs 另按上游原始力度模式核对阈值 96 时，95 拒绝，96 和 127 通过。
+- **边界**　使用受限数值表达式，未实现完整 ExprTk 函数库。v 默认使用归一化力度，切换到 MIDI 模式可按上游原始力度判断。
+
+<a id="gridkeyboard"></a>
+
+## 23 · gridkeyboard · 节点
+
+- [LaunchpadKeyboard.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/LaunchpadKeyboard.cpp) 网格键盘可切换音程、音阶、和弦、吉他、鼓等布局与分区，并支持保持音符。
+- `gridKeyboard`　提供十种布局和分区音程栏。可暂按音程、独立锁住和弦音、再次点按取消、保护根音或旁路和声。支持页面触控、上游 MIDI 与录制音序。
+- [验证用例](../tests/performance-browser.mjs) 依据上游源码手算 8×8 网格九组布局和分区的 36 个坐标，逐项核对键号和空格。页面锁住三度，保留根音得到 48、52，取消根音保护后可只发 52。另测模拟 MIDI 松开和录制音序。未运行上游程序。
+- **边界**　和声按键盘内置音阶计算，不控制独立的外部和弦模块。未实现特定硬件灯光。
+
+<a id="notesinger"></a>
+
+## 24 · notesinger · 部分
+
+- [NoteSinger.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/NoteSinger.cpp) 从输入声音选择当前主音，按音阶和八度输出音符，音高变化时释放前一个音。
+- Pitch to notes `noteSinger`　Pitch to notes 可实时跟踪单音或离线分析文件，以局部音阶、根音、八度和半音移调转换结果。支持持续按键的音源在输入消失时释放。
+- [验证用例](../tests/media-browser.mjs) 接入静音的 330 Hz 实时测试源，八度设为加一。保持期间只发送 MIDI 76 一次，断开后只释放一次，销毁后清理状态。
+- **边界**　采用单音周期估计和局部音阶，未复现全局音阶滤波器组。实时检测受浏览器调度影响，无持续按键接口的音源会定时续响。
+
+<a id="circlesequencer"></a>
+
+## 25 · circlesequencer · 节点
+
+- [CircleSequencer.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/CircleSequencer.cpp) 每圈独立设置音高、步数、相位与力度。
+- `circleSequencer`　四个同心圆可点选和拖动，分别设置休止、偏移和节数。
+- [验证用例](../tests/session-controls.test.ts) 比较四个不同长度的环产生的六次触发位置、音高与力度。
+- **边界**　每环最多 64 步。
+
+<a id="notelooper"></a>
+
+## 26 · notelooper · 节点
+
+- [NoteLooper.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/NoteLooper.cpp) 按演奏时值记录循环，支持擦除和分轨静音。
+- `noteLooper`　从连线或面板采集按键至松键，支持叠录、擦除、按音高静音和四个版本。
+- [验证用例](../tests/session-controls.test.ts) 模拟时钟与松键，检查时值、四槽保存、覆盖和静音。
+- **边界**　以音符事件和工程步长存储。
+
+<a id="playsequencer"></a>
+
+## 27 · playsequencer · 节点
+
+- [PlaySequencer.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/PlaySequencer.cpp) 编辑与录制可循环的音符序列。
+- `playSequencer`　滚动钢琴卷帘可量化、覆盖、调力度、静音及删除。
+- [验证用例](../tests/session-controls.test.ts) 检查吸附位置、力度、替换范围、静音和重复触发。
+- **边界**　以工程节拍为时基。
+
+<a id="m185sequencer"></a>
+
+## 28 · m185sequencer · 节点
+
+- [M185Sequencer.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/M185Sequencer.cpp) 按分段脉冲数进行跳步、重复、保持、休止和复位。
+- Stage sequencer `m185Sequencer`　八段面板支持音高、0–8 拍、四种门控与外部时钟。
+- [验证用例](../tests/session-controls.test.ts) 单测覆盖复位及四种门控。可选 C++ 对照 24 组程序、1,152 拍及 1,032 次音符起止。
+- **边界**　上游比较使用模拟脉冲时钟。
+
+<a id="eventcanvas"></a>
+
+## 29 · eventcanvas · 节点
+
+- [EventCanvas.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/EventCanvas.cpp) 定时修改控制参数，并从操作记录事件。
+- `eventCanvas`　按目标和参数写入、吸附、录制或删除控制事件。事件轨与音频轨共用传输位置。
+- [验证用例](../tests/session-controls.test.ts) 检查第 4 步改音高和越界拒绝。浏览器另测定时增益与开关。
+- **边界**　每节点最多 512 个控制事件。
+
+<a id="selector"></a>
+
+## 30 · selector · 节点
+
+- [Selector.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/Selector.cpp) 按键切换多路控制目标中唯一的活动目标。
+- `selector`　支持手动选择和音高取模，可控制模块启用及 0–1 参数。
+- [验证用例](../tests/session-controls.test.ts) 三路选择后仅第二路开启，另测激活关闭的音频总线。
+- **边界**　即时改变参数需目标支持实时更新。
+
+<a id="groupcontrol"></a>
+
+## 31 · groupcontrol · 节点
+
+- [GroupControl.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/GroupControl.cpp) 一键同时启用或关闭多个控制目标。
+- `groupControl`　可成组操作模块开关和 0–1 控件。
+- [验证用例](../tests/session-controls.test.ts) 比较布尔参数与启用状态，并渲染全组静音的波形。
+- **边界**　外部设备和原生插件仍需手动接入。
+
+<a id="script"></a>
+
+## 32 · script · 部分
+
+- [ScriptModule.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/ScriptModule.cpp) Python 生成音符、处理脉冲和演奏回调，控制其他模块。
+- Python script `script`　运行脚本后可接收音符、脉冲和网格事件，安排延时音符与参数。脚本结果作为整次修改保存。
+- [验证用例](../tests/patch-browser.mjs) 浏览器运行 Python，核验 32 个音符、第 4 步的时值和增益事件。
+- **边界**　提供受支持的 API 子集。单文件版只播放已保存的结果。
+
+<a id="scriptstatus"></a>
+
+## 33 · scriptstatus · 节点
+
+- [ScriptStatus.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/ScriptStatus.cpp) 查看脚本运行状态与作用域。
+- Script monitor `scriptStatus`　监视选定脚本的变量，支持手动脉冲与重置运行环境。
+- [验证用例](../tests/patch-browser.mjs) 浏览器观察计数从 32 变为 33，检查重置后清空。
+- **边界**　最多显示 128 个名字，单个值展示最多 240 字符。
+
+<a id="grid"></a>
+
+## 34 · grid · 节点
+
+- [GridModule.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/GridModule.cpp) 脚本可读写网格并响应按键。
+- `grid`　支持 grid(id) 读写、清除、力度和网格按键回调，可与音符事件一并写回。
+- [验证用例](../tests/patch-browser.mjs) 脚本在第 2 步写入音高 63、力度 0.75，并核验事务结果。
+- **边界**　持久化网格修改需要执行脚本，未验证外置网格灯。
+
+<a id="notetoggle"></a>
+
+## 35 · notetoggle · 节点
+
+- [NoteToggle.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/NoteToggle.cpp) 保持目标打开直至最后一个按住的音释放。
+- `noteToggle`　合并重叠门控，实时演奏统计当前按键数，另保留原有切换模式。
+- [验证用例](../tests/session-controls.test.ts) 交叠音合并期间不提前关闭，最后释放时才关闭。
+- **边界**　实时开关作用于当前工作站图。
+
+<a id="songbuilder"></a>
+
+## 36 · songbuilder · 节点
+
+- [SongBuilder.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/SongBuilder.cpp) 存储并按顺序调用控制场景。
+- `songBuilder`　A–Z 场景支持捕捉、覆盖、复制、命名和删除，按段长重复或停止。离散音源状态按音频时钟切换。
+- [验证用例](../tests/session-controls.test.ts) 检查调用、重复、停止和未启用场景。另测音频切换时从直流到脉冲再返回直流。
+- **边界**　每节点最多 32 种额外离散状态。实时输入、外接插件和录音缓存不做并行场景复制。
+
+<a id="vinylcontrol"></a>
+
+## 37 · vinylcontrol · 部分
+
+- [VinylTempoControl.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/VinylTempoControl.cpp) 由立体声时间码测量转速和参考速度比，识别停转。
+- `vinylControl`　Learn 学习参考、Lock 锁定频率，音频线程输出带方向的速度比。
+- [验证用例](../tests/studio-routing.mjs) 用正交测试信号核验 1.25 倍速、反转、停转和校准后 1 倍速。
+- **边界**　基于相位差，无 xwax 依赖。未用实体唱盘或 Serato 控制胶片实测。
+
+<a id="curvelooper"></a>
+
+## 38 · curvelooper · 节点
+
+- [CurveLooper.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/CurveLooper.cpp) 按节拍循环读取绘制的曲线。
+- `curveLooper`　支持 129 点绘图、随机化和八步兼容模式，可选 1/4 到 128 小节。
+- [验证用例](../tests/session-controls.test.ts) 检查跨周期插值。可选 C++ 对照 12 档长度共 84 个相位。
+- **边界**　使用线性插值。
+
+<a id="gridsliders"></a>
+
+## 39 · gridsliders · 节点
+
+- [GridSliders.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/GridSliders.cpp) 用网格位置操作一组横向或竖向滑杆。
+- `gridSliders`　网页 8×8 网格、MIDI 键映射和八个独立控制出口。
+- [验证用例](../tests/session-controls.test.ts) 检查端点。可选 C++ 比较横竖方向全部 128 个位置。
+- **边界**　未接硬件灯光控制器。
+
+<a id="dataprovider"></a>
+
+## 40 · dataprovider · 节点
+
+- [DataProvider.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/DataProvider.cpp) 提供时钟、设备、日期和工程数据作为调制源。
+- `dataProvider`　57 项原始度量和三项归一化指标，支持连续或脉冲采样保持。
+- [验证用例](../tests/session-controls.test.ts) 枚举 60 项数值，检查三拍子、日历和采样率，另测浏览器时钟采样与保持。
+- **边界**　使用浏览器和本机图的实际数据，内部计数定义与桌面宿主有别。
+
+<a id="audiotopulse"></a>
+
+## 41 · audiotopulse · 节点
+
+- [AudioToPulse.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/AudioToPulse.cpp) 跟踪音频峰值并在包络越过门限时输出脉冲，释放时间控制何时允许下一次触发。
+- `audioToPulse`　Audio to pulse 可监听输入或离线提取脉冲，显示峰值及重新就绪状态。正阈值采用峰值保持与释放门，阈值为零时自动检测起音。
+- [验证用例](../tests/media-reference.mjs) 从上游读取 1 毫秒起音、10 毫秒峰值半衰期与 0.01 触发边界。在 48 kHz、阈值 0.4、释放 50 毫秒下，向第 0、2808、6000 帧输入三次激励，只有第 0 和 6000 帧触发。
+- **边界**　数值对照使用离线单声道信号。实时检测按浏览器分析窗口更新，短脉冲时刻可能偏移。阈值为零的自动检测是本项目扩展。
+
+<a id="boundstopulse"></a>
+
+## 42 · boundstopulse · 节点
+
+- [BoundsToPulse.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/BoundsToPulse.cpp) 滑杆到达上界或下界分别输出脉冲。
+- `boundsToPulse`　跟踪现场滑杆和自动化，按目标范围归一化，Min 和 Max 可单独接线。
+- [验证用例](../tests/session-controls.test.ts) 检查两种阈值模式、重复停在边界不会连发、两路输出分离。
+- **边界**　自动化按控制点判定，未对点间插值求穿越时刻。
+
+<a id="pulseflag"></a>
+
+## 43 · pulseflag · 节点
+
+- [PulseFlag.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/PulseFlag.cpp) 对输入脉冲附加或替换控制标志。
+- `pulseFlag`　支持清空、复位、随机、同步、反向、对齐、重复和额外跳步。
+- [验证用例](../tests/session-controls.test.ts) 检查组合与覆盖。可选 C++ 验证 84 组标志输入。
+- **边界**　随机模式采用可复现的本地种子。
+
+<a id="freeverb"></a>
+
+## 44 · freeverb · 节点
+
+- [FreeverbEffect.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/FreeverbEffect.cpp) 提供算法混响，房间与高频阻尼分别改变衰减，独立调节湿声、干声和立体声宽度。
+- Room reverb `freeverb`　每声道八组带阻尼的并行梳状延迟和四级全通扩散，可控制预延迟、尾音时长、音色、干湿电平与宽度。
+- [验证用例](../tests/effects-parity.mjs) 输入脉冲，比较房间大小对应的尾音能量、阻尼对高频差分能量的影响、预延迟、干声增益与零宽度双声道一致性。
+- **边界**　延迟长度、反馈映射与扩散系数独立设计，未做逐样本等同或听感盲测。
+
+<a id="autotalent"></a>
+
+## 45 · autotalent · 节点
+
+- [Autotalent.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/Autotalent.cpp) 把单声部输入向音阶或单一 MIDI 音级校正，提供平滑、移调、音级旋转、LFO 与共振峰控制。
+- Pitch correction `autoTalent`　差分周期检测和双读头移调，支持项目大小调、十二音自选、MIDI 音级锁定、量化振音和可移动的短时频谱包络。
+- [验证用例](../tests/effects-parity.mjs) 415 Hz 输入由 MIDI 锁定至 440 Hz，自选单音 G 得到 392 Hz，验证量化方波振音与两种共振峰偏移产生不同输出。
+- **边界**　周期估计约覆盖 60–1100 Hz。共振峰采用独立的频谱包络算法，未用真实人声作听感对照。
+
+<a id="loopstorer"></a>
+
+## 46 · loopstorer · 节点
+
+- [LoopStorer.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/LoopStorer.cpp) 保存多个关联 Looper 缓存，在即时、按拍或按小节模式下切换和改写选中槽位。
+- Loop bank `loopStorer`　支持 16 个按需分配的立体声槽位，可存入、调用、切换或重写关联循环。项目保存包含各槽实际波形和长度。
+- [验证用例](../tests/effects-parity.mjs) 关联 Looper 在下一拍从 0.32 切到 −0.4 再恢复。另验证多槽存入、回调与跨浏览器上下文恢复。
+- **边界**　槽位固定为 16 个可选位置。使用独立样本 ID，不能读取上游二进制存档。
+
+<a id="pitchchorus"></a>
+
+## 47 · pitchchorus · 节点
+
+- [PitchChorus.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/PitchChorus.cpp) 以 MIDI 60 为原音基准，先用首个空闲声部，五声部满时忽略新音。等增益、100 毫秒起音和松键淡出，允许原声直通。
+- `pitchChorus`　默认五声部按顺序分配，满员不抢音，零力度释放首个匹配音高。默认等增益线性起落各 100 毫秒，保留原声。另可选八声部力度响应、混合和关闭直通。
+- [验证用例](../tests/effects-parity.mjs) 220 Hz 输入加 MIDI 67 和 72 得直通、329.63 Hz 和 440 Hz。六音齐发时验证前五音保留、第六音静音及空位复用，对照八声部模式。测量两次同音异力度的线性起落和逐音释放。
+- **边界**　独立双读头立体声移调，偏移限制为正负两个八度。音符开关由音频渲染块调度。
+
+<a id="samplefinder"></a>
+
+## 48 · samplefinder · 节点
+
+- [SampleFinder.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/SampleFinder.cpp) 选择采样区间并循环试听，按小节数对齐速度，调整偏移、方向和缩放，写出选区。
+- `sampleFinder`　Sample finder 支持波形拖选、局部放大、偏移、反转、调速、1–16 小节适配、按键试听和保存切片。
+- [验证用例](../tests/media-browser.mjs) 在分段恒定电平的信号中将偏移设为 250 毫秒，检查第二段电平。反向并对齐一小节后检查下一轮读到第四段，另测小节翻倍及缩放按钮。
+- **边界**　保存到浏览器采样库的切片取自调速前素材。按小节对齐会同时改变音高。
+
+<a id="producer"></a>
+
+## 49 · producer · 节点
+
+- [Producer.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/Producer.cpp) 按节拍划分录音，选择范围、估算速度、取舍小节并重新播放或写出素材。
+- Bar editor `producer`　Bar editor 从所选时段及标记的小节数推算 BPM，按键触发保留的小节或连续播放，可跳过指定小节、适配工程速度并保存或导出拼接结果。
+- [验证用例](../tests/media-browser.mjs) 将一秒测试录音分为四小节，去掉中间两节后结果恰为 24000 帧，后半段与第四节的电平一致。另验界面切换第二小节。
+- **边界**　按等长小节切分，未实现独立缩放编辑器、逐段滤波或原版文件写回。导出保留原速。
+
+<a id="chaosengine"></a>
+
+## 50 · chaosengine · 节点
+
+- [ChaosEngine.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/ChaosEngine.cpp) 按歌曲段落组织和弦级数、类型与转位，可推进、保持及随机生成和弦进行。
+- Chord progression `chaosEngine`　Chord progression 可编辑四个段落，插入、替换或删除和弦，选择三和弦或七和弦、转位、停留时长、固定位置及种子变异。
+- [验证用例](../tests/media.test.ts) 指定第二段和第二个和弦的第一转位，确认两次出现的音高均为 67、59、62。恢复循环后验证首音回到 MIDI 50。
+- **边界**　仅在当前节点内使用四种调式。没有原版歌曲数据库、全局调性切换或吉他指板。
+
+<a id="multiband"></a>
+
+## 51 · multiband · 节点
+
+- [MultibandCompressor.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/MultibandCompressor.cpp) 按可选频带数和上下分频点分解信号，通过峰值记忆与单段上限改变动态范围。
+- Multiband compressor `multiband`　一至十段立体声联动压缩。四阶分频、相位对齐、对数频点、峰值记忆和上限可控，低中高三组阈值与补偿。
+- [验证用例](../tests/effects-parity.mjs) 用 56 Hz 与 7000 Hz 混合输入对比单段、十段和开启上限，确认低频受压而高频保持约 0.08。
+- **边界**　使用每频带独立峰值与压缩比。中间多个频带共用阈值和补偿设置。
+
+<a id="controllingsong"></a>
+
+## 52 · controllingsong · 部分
+
+- [ControllingSong.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/ControllingSong.cpp) 从歌曲列表切换录音和配套分轨，读取 MIDI 速度及拍点，让从轨跟随主轨的播放位置、速度与音量。
+- Stem leader `controllingSong`　Stem leader 管理八组本地分轨，支持下一组、随机切换、起始小节、拍点偏移、循环、组增益与启停。可从 MIDI 文件读取第一个速度事件。
+- [验证用例](../tests/media.test.ts) 读取 108 BPM 的合成 MIDI 元数据并校验一拍偏移为 60/108 秒，验证主从轨共用位置与组号，缺失的分轨不会误用其他组文件。
+- **边界**　工程时钟保持主导，只读取首个速度。没有逐拍跟随变速图、全局调性更新或上游歌曲清单格式导入。
+
+<a id="debugaudiosource"></a>
+
+## 53 · debugaudiosource · 节点
+
+- [DebugAudioSource.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/DebugAudioSource.cpp) 在启用时向第一个声道连续写入单位常量，便于检查信号通路。
+- Test signal `debugAudioSource`　Test signal 选择 DC · left only 后输出左声道常量，右声道为零，电平可调。另有正弦、扫频、脉冲和左右交替模式。
+- [验证用例](../tests/media-reference.mjs) 直接从上游读取目标通道 0 和常量 1。将电平设为 1，在浏览器离线渲染 8192 帧并逐样本核对，两声道各有 0 个不匹配样本。
+- **边界**　默认使用低电平正弦。常量模式需要手动选择，建议只接测量节点。
+
+<a id="followingsong"></a>
+
+## 54 · followingsong · 节点
+
+- [FollowingSong.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/FollowingSong.cpp) 按主控指定的录音、播放位置、速率与音量同步输出，并单独控制静音。
+- Stem follower `followingSong`　Stem follower 跟随同组第一台启用的 Stem leader，按相同槽位选取录音，可独立调电平、静音和文件起始偏移。
+- [验证用例](../tests/media-browser.mjs) 对从轨从第二步开始读入合成分段录音，检查对应电平为 0.25。切换到没有当前分轨的槽位，断言整段渲染为零。
+- **边界**　要求录音具有共同的时间起点。文件不足一个指定区间时播完即静音，不单独循环或拉伸补齐。
+
+<a id="beatbloks"></a>
+
+## 55 · beatbloks · 部分
+
+- [BeatBloks.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/BeatBloks.cpp) 把录音拆为可试听的区块，在重混序列中插入、移动、删除区块并重新播放。
+- Beat blocks `beatBloks`　Beat blocks 支持 4–32 段等分或本地起音分析，可拖动重排、反向、复制、插入休止和保存重混切片。
+- [验证用例](../tests/media-browser.mjs) 从合成脉冲提取相对边界 0、0.1、0.3、0.75。断言重排后的首段有信号、休止段静音，并用鼠标把反向的第二区块移到第四位。
+- **边界**　使用本地起音位置替代上游节拍分析数据。最多编排 128 个区块，输出各格等长，未实现多层分析视图。
+
+<a id="freqdomainboilerplate"></a>
+
+## 56 · freqdomainboilerplate · 节点
+
+- [FreqDomainBoilerplate.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/FreqDomainBoilerplate.cpp) 1024 点滚动频谱转换、幅相调整、逆变换及干湿混合。
+- Spectral filter `freqDomainBoilerplate`　立体声重叠窗 FFT，包含前置增益、相位、频谱斜率、门限及输出增益。可使用延迟对齐或直通的干声。
+- [验证用例](../tests/effects-parity.mjs) 375 Hz 输入在 0.5 前置增益后幅度为 0.1。旋转 180 度后与原处理结果相消，直通模式没有 FFT 延迟。
+- **边界**　独立窗函数和重叠相加方式，频谱路径延迟为 1024 帧。
+
+<a id="ffttoadditive"></a>
+
+## 57 · ffttoadditive · 节点
+
+- [FFTtoAdditive.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/FFTtoAdditive.cpp) 使用 1024 点 FFT 提取各频带幅相，用分音合成重建单声部信号。
+- `fftToAdditive`　提供最多 512 个频点的幅相合成和最多 32 个峰值振荡器两种模式，另有移调、前置增益、相位和干湿控制。
+- [验证用例](../tests/effects-parity.mjs) 合成包含 375 Hz 与 3000 Hz 的双音，512 频点模式保留两个分量，限制到 19 个频点后仅保留 375 Hz。
+- **边界**　全频点模式采用等价的逆变换叠加正弦分音，未使用原实现的查表振荡器。
+
+<a id="slowlayers"></a>
+
+## 58 · slowlayers · 节点
+
+- [SlowLayers.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/SlowLayers.cpp) 按小节写入共享循环，同时以原速、一半、四分之一和八分之一速度读取，控制写入量、音量和清空。
+- `slowLayers`　四层模式支持一至十二小节的立体声共享循环和各层增益，另保留双读头回声模式。
+- [验证用例](../tests/effects-parity.mjs) 使用 480 Hz 信号，同时测得 480、240、120、60 Hz 四层，振幅符合各自增益，清空后无残留。
+- **边界**　循环用可调保留比例和限幅约束累加峰值，录音层长度受浏览器缓存上限限制。
+
+<a id="cliplauncher"></a>
+
+## 59 · cliplauncher · 节点
+
+- [ClipLauncher.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/ClipLauncher.cpp) 从多段录音中互斥选择当前循环，按各片段小节数对齐播放位置，调整主音量与单片段音量。
+- `clipLauncher` · `audioClipLauncher`　Audio clip launcher 在八个槽中独奏一条本地录音，可设置每槽小节数、音量、切换和停止。已有 Clip launcher 继续处理事件段落，并能添加音频版。
+- [验证用例](../tests/media-browser.mjs) 两段已知波形分别启动，在第二轮对应时刻检查电平为 0.0625 和 −0.0625，停止后全段为零。另验从事件面板添加音频版、分配和启动 B 槽。
+- **边界**　音频与音符入口分离。音频版切换时按工作站当前相位重新起播，未核对上游跳转平滑曲线。
+
+<a id="razor"></a>
+
+## 60 · razor · 部分
+
+- [Razor.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/Razor.cpp) 用可调分音、谱峰和衰减曲线构成加法音色，按音符触发包络并手动微调泛音。
+- Harmonic bank `razor`　Harmonic bank 最多使用 320 次谐波，支持三个谱峰、偶次分量、幂次衰减、ADSR，以及前 16 个分音的独立电平与音分失谐。
+- [验证用例](../tests/media-browser.mjs) 仅启用基频并将 MIDI 69 的第一分音调高 100 音分，测得约 465.56 Hz，与理论值约 466.16 Hz 相差小于 2 Hz。另验音分编辑和重置。
+- **边界**　谱峰按谐波序号定位，没有原版分音历史图。仅校验指定频率和包络行为，未做原版音色等价对照。

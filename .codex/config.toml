@@ -1,0 +1,3 @@
+[mcp_servers.wirelude]
+command = "node"
+args = ["--import", "tsx", "server/mcp.ts"]

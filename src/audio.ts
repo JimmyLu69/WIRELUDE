@@ -1,0 +1,458 @@
+import { buildGraph, prepareGraph, type Graph } from './patchAudio.ts'
+import { specs, stepsFor } from './patch.ts'
+import type { Note, Project, Track, Wave } from './types.ts'
+
+const STEPS = 128
+const TAU = 2 * Math.PI
+const stepTime = (bpm: number) => 15 / bpm
+const wrap = (step: number, span = STEPS) => ((step % span) + span) % span
+const clamp = (x: number) => Math.max(0, Math.min(1, x))
+const gain = (ctx: BaseAudioContext, value = 1) => {
+  const node = ctx.createGain()
+  node.gain.value = value
+  return node
+}
+
+function drumWave(wave: Wave, phase: number) {
+  const cycle = phase % 1
+  if (wave === 'square') return cycle < 0.5 ? 1 : -1
+  if (wave === 'sawtooth') return 2 * cycle - 1
+  if (wave === 'triangle') return 1 - 4 * Math.abs(cycle - 0.5)
+  return Math.sin(TAU * phase)
+}
+
+// One deterministic, synthesized hit per pad, reused within this render.
+// The hat's metal resonances and snare wires are both excited by seeded noise.
+function percussion(ctx: BaseAudioContext, track: Track, pitch: number) {
+  const kick = pitch === 36
+  const snare = pitch === 38
+  const open = pitch === 46
+  const attack = track.attack
+  const decay = track.release * (kick ? 0.49 : snare ? 0.31 : open ? 0.48 : 0.12)
+  const hit = ctx.createBuffer(1, Math.ceil((attack + decay * 7) * ctx.sampleRate), ctx.sampleRate)
+  const samples = hit.getChannelData(0)
+  let seed = 314159 + pitch
+  let lo = 0,
+    hi = 0
+  for (let i = 0; i < samples.length; i++) {
+    const t = i / ctx.sampleRate
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0
+    const noise = seed / 2147483648 - 1
+    lo += 0.16 * (noise - lo)
+    hi += 0.61 * (noise - hi)
+    const env = Math.min(1, t / attack) * Math.exp(-Math.max(0, t - attack) / decay)
+    if (kick) {
+      const phase = 46.25 * t + 2.6 * (1 - Math.exp(-t / 0.016))
+      const body = drumWave(track.wave, phase)
+      samples[i] = env * (0.97 * Math.tanh(body * 1.55) + 0.17 * noise * Math.exp(-t * 280))
+    } else if (snare) {
+      const body = drumWave(track.wave, 181 * t + 0.72 * (1 - Math.exp(-t / 0.009)))
+      const clap = 1 + (t < 0.029 ? 0.48 * Math.cos(t * 671) : 0)
+      samples[i] = env * (0.35 * body * Math.exp(-t * 17) + 0.59 * (noise - lo) * clap)
+    } else {
+      const metal = Math.sin(5091 * TAU * t) + Math.sin(6783 * TAU * t) + Math.sin(9571 * TAU * t)
+      samples[i] = env * (0.5 * (noise - hi) + 0.028 * metal)
+    }
+  }
+  return hit
+}
+
+function pitched(ctx: BaseAudioContext, track: Track, note: Note, dt: number, out: AudioNode) {
+  const bass = track.id === 'bass'
+  const pad = track.id === 'pad'
+  const hz = 440 * 2 ** ((note.pitch - 69) / 12)
+  const start = note.step * dt
+  const gate = note.length * dt
+  const peak = start + Math.min(track.attack, gate)
+  const end = start + gate + track.release
+  const volume = note.velocity * (bass ? 0.385 : pad ? 0.132 : 0.324)
+  const amp = gain(ctx, 0)
+  amp.connect(out)
+  amp.gain.setValueAtTime(0, start)
+  amp.gain.linearRampToValueAtTime(volume * Math.min(1, gate / track.attack), peak)
+  if (peak < start + gate) {
+    amp.gain.setTargetAtTime(volume * (bass ? 0.69 : pad ? 0.79 : 0.31), peak, bass ? 0.085 : 0.12)
+  }
+  amp.gain.setTargetAtTime(0, start + gate, track.release / 5)
+  amp.gain.setValueAtTime(0, end)
+
+  function voice(wave: Wave, ratio: number, level: number, pan: number) {
+    const osc = ctx.createOscillator()
+    osc.type = wave
+    osc.frequency.value = hz * ratio
+    const balance = ctx.createStereoPanner()
+    balance.pan.value = pan
+    osc.connect(gain(ctx, level)).connect(balance).connect(amp)
+    osc.start(start)
+    osc.stop(end)
+  }
+
+  if (bass) {
+    // A steady fundamental under the brighter, articulated edge.
+    voice(track.wave, 1, 0.71, 0)
+    voice('sine', 1, 0.71, 0)
+    voice(track.wave, 2.002, 0.16, 0)
+  } else if (pad) {
+    voice(track.wave, 0.995, 0.53, -0.82)
+    voice(track.wave, 1.005, 0.53, 0.82)
+    voice('sine', 1, 0.41, 0)
+  } else {
+    voice(track.wave, 1, 0.85, -0.18)
+    voice(track.wave, 1.003, 0.43, 0.28)
+    voice('sine', 2.001, 0.18, 0)
+  }
+}
+
+// Bake the dry instrument into one loop. Native looping keeps the beat when
+// the page's timers are throttled. Knobs and modulation stay downstream.
+export async function instrument(track: Track, bpm: number, rate: number) {
+  const dt = stepTime(bpm)
+  const frames = Math.round(dt * STEPS * rate)
+  const ctx = new OfflineAudioContext(2, frames, rate)
+  const out = gain(ctx)
+  const hits = new Map<number, AudioBuffer>()
+  out.connect(ctx.destination)
+  out.gain.setValueAtTime(1, frames / rate - 0.012)
+  out.gain.linearRampToValueAtTime(0, frames / rate)
+
+  for (const note of track.notes) {
+    if (track.id !== 'drums') {
+      pitched(ctx, track, note, dt, out)
+      continue
+    }
+    if (!hits.has(note.pitch)) hits.set(note.pitch, percussion(ctx, track, note.pitch))
+    const hit = ctx.createBufferSource()
+    hit.buffer = hits.get(note.pitch)!
+    const pan = ctx.createStereoPanner()
+    pan.pan.value = note.pitch === 42 ? 0.26 : note.pitch === 46 ? -0.26 : 0
+    const level = gain(ctx, note.velocity * Math.min(1, Math.sqrt(0.32 / track.release)))
+    level.gain.setTargetAtTime(0, (note.step + note.length) * dt, Math.min(0.05, track.release / 5))
+    hit.connect(level).connect(pan).connect(out)
+    hit.start(note.step * dt)
+  }
+  return ctx.startRendering()
+}
+
+function masterBus(ctx: BaseAudioContext, output: AudioNode, volume: number) {
+  // Unity up to the knee, then gentle saturation with headroom for WAV output.
+  const sat = ctx.createWaveShaper()
+  sat.curve = Float32Array.from({ length: 8193 }, (_, i) => {
+    const x = (i / 4096 - 1) * 3
+    const a = Math.abs(x)
+    return a <= 0.58 ? x : Math.sign(x) * (0.58 + 0.4 * Math.tanh((a - 0.58) / 0.4))
+  })
+  const input = gain(ctx, 1 / 3)
+  const master = gain(ctx, clamp(volume))
+  input.connect(sat).connect(master).connect(output)
+  return { input, master }
+}
+
+// This exact graph also runs in the offline WAV renderer.
+export function channel(
+  ctx: BaseAudioContext,
+  out: AudioNode,
+  buffer: AudioBuffer,
+  start: number,
+  step: number,
+) {
+  const source = ctx.createBufferSource()
+  source.buffer = buffer
+  source.loop = true
+  const filter = ctx.createBiquadFilter()
+  filter.type = 'lowpass'
+  const tremolo = gain(ctx)
+  const send = gain(ctx)
+  const volume = gain(ctx)
+  const pan = ctx.createStereoPanner()
+  const fade = gain(ctx, 0)
+  source.connect(filter).connect(tremolo).connect(volume).connect(pan).connect(fade).connect(out)
+
+  const lfo = ctx.createOscillator()
+  const pitchDepth = gain(ctx)
+  const levelDepth = gain(ctx)
+  lfo.connect(pitchDepth).connect(filter.detune)
+  lfo.connect(levelDepth).connect(tremolo.gain)
+
+  // A band-limited, alternating dotted-eighth echo with a finite tail.
+  const damp = ctx.createBiquadFilter()
+  damp.frequency.value = 3900
+  tremolo.connect(damp)
+  for (let tap = 1; tap <= 3; tap++) {
+    const time = ctx.createDelay(3)
+    time.delayTime.value = (tap * 3 * buffer.duration) / STEPS
+    const balance = ctx.createStereoPanner()
+    balance.pan.value = tap % 2 ? -0.64 : 0.64
+    damp
+      .connect(time)
+      .connect(balance)
+      .connect(gain(ctx, 0.91 * 0.47 ** (tap - 1)))
+      .connect(send)
+  }
+  send.connect(volume)
+  const offset = (step / STEPS) * buffer.duration
+  source.start(start, offset)
+  lfo.start(start)
+  fade.gain.setValueAtTime(0, start)
+  fade.gain.linearRampToValueAtTime(1, start + (step ? 0.016 : 0.002))
+  let initial = true
+
+  return {
+    buffer,
+    set(track: Track, anySolo: boolean) {
+      const now = ctx.currentTime
+      function ramp(param: AudioParam, value: number) {
+        if (initial) param.value = value
+        else param.setTargetAtTime(value, now, 0.01)
+      }
+      const depth = track.lfoTarget === 'volume' ? 0.5 * track.lfoDepth : 0
+      ramp(filter.frequency, track.cutoff)
+      // The UI shows linear Q. Web Audio low-pass filters take it in dB.
+      ramp(filter.Q, 20 * Math.log10(track.resonance))
+      ramp(lfo.frequency, track.lfoRate)
+      ramp(pitchDepth.gain, track.lfoTarget === 'cutoff' ? track.lfoDepth * 2100 : 0)
+      ramp(tremolo.gain, 1 - depth)
+      ramp(levelDepth.gain, depth)
+      ramp(pan.pan, track.pan)
+      ramp(send.gain, track.delay)
+      const audible = !track.muted && (!anySolo || track.solo)
+      ramp(volume.gain, audible ? track.volume / Math.hypot(1, track.delay) : 0)
+      initial = false
+    },
+    stop(when: number) {
+      fade.gain.cancelAndHoldAtTime(when)
+      fade.gain.linearRampToValueAtTime(0, when + 0.016)
+      source.stop(when + 0.02)
+      lfo.stop(when + 0.02)
+      window.setTimeout(() => fade.disconnect(), 80)
+    },
+  }
+}
+
+type Channel = ReturnType<typeof channel>
+type Run = {
+  project: Project
+  start: number
+  step: number
+  duration: number
+  channels: Channel[]
+  pending: boolean
+  graph?: Graph
+  topology?: string
+  span: number
+}
+
+function position(run: Run, time: number) {
+  return wrap(run.step + (Math.max(0, time - run.start) * run.span) / run.duration, run.span)
+}
+
+export class Engine {
+  private ctx?: AudioContext
+  private mix?: ReturnType<typeof masterBus>
+  private meter?: AnalyserNode
+  private spectrum = new Uint8Array(1024)
+  private volume = 0.8
+  private run?: Run
+  private cache: { key: string; buffer: Promise<AudioBuffer> }[] = []
+
+  async play(project: Project, step = 0): Promise<void> {
+    this.stop()
+    const ctx = (this.ctx ??= new AudioContext())
+    if (!this.mix) {
+      this.meter = ctx.createAnalyser()
+      this.meter.fftSize = 2048
+      this.meter.smoothingTimeConstant = 0.72
+      this.meter.maxDecibels = -14
+      this.meter.minDecibels = -84
+      this.meter.connect(ctx.destination)
+      this.mix = masterBus(ctx, this.meter, this.volume)
+    }
+    const run: Run = {
+      project,
+      step: wrap(step, stepsFor(project.patch)),
+      span: stepsFor(project.patch),
+      start: Infinity,
+      duration: stepsFor(project.patch) * stepTime(project.bpm),
+      channels: [],
+      pending: false,
+    }
+    this.run = run
+    await Promise.all([ctx.resume(), this.refresh(run)])
+  }
+
+  private async refresh(run: Run) {
+    if (run.pending) return
+    run.pending = true
+    const ctx = this.ctx!
+    try {
+      // Coalesce changes while a voice is rendering. Discard stale versions
+      // and commit all changed tracks against the same audio-clock instant.
+      while (this.run === run) {
+        const p = run.project
+        const { tracks, bpm, patch } = p
+        const span = stepsFor(patch)
+        const topology = patch
+          ? JSON.stringify([
+              bpm,
+              patch.nodes.some((n) => n.kind === 'trackNotes') ? tracks.map((t) => t.notes) : null,
+              {
+                ...patch,
+                nodes: patch.nodes.map(({ name: _, x: _x, y: _y, cc: _cc, cc14: _cc14, ...n }) => ({
+                  ...n,
+                  params: Object.fromEntries(
+                    Object.entries(n.params).filter(
+                      ([k]) => !specs[n.kind].modulatable?.includes(k) || !!n.automation?.[k]?.length,
+                    ),
+                  ),
+                })),
+              },
+            ])
+          : undefined
+        const rebuild = run.topology !== topology
+        const samples = await prepareGraph(ctx, p)
+        const buffers = await Promise.all(
+          tracks.map((track, i) => {
+            const { id, wave, attack, release, notes } = track
+            const key = JSON.stringify([bpm, id, wave, attack, release, notes])
+            if (this.cache[i]?.key !== key) {
+              this.cache[i] = { key, buffer: instrument(track, bpm, ctx.sampleRate) }
+            }
+            return this.cache[i].buffer
+          }),
+        )
+        if (this.run !== run) return
+        if (tracks !== run.project.tracks || bpm !== run.project.bpm) continue
+        const start = ctx.currentTime + 0.018
+        const step = wrap(position(run, start), span)
+        if (rebuild) {
+          const next = patch ? buildGraph(ctx, p, this.mix!.input, samples, start, step) : undefined
+          run.graph?.stop(start)
+          run.graph = next
+          run.topology = topology
+        } else if (patch) run.graph?.refresh(patch)
+        const anySolo = tracks.some((t) => t.solo)
+        buffers.forEach((buffer, i) => {
+          if (!rebuild && run.channels[i]?.buffer === buffer) return
+          run.channels[i]?.stop(start)
+          const row = channel(ctx, run.graph?.tracks[i] ?? this.mix!.input, buffer, start, wrap(step))
+          row.set(tracks[i], anySolo)
+          run.channels[i] = row
+        })
+        if (!Number.isFinite(run.start) || run.duration !== span * stepTime(bpm)) {
+          run.span = span
+          run.start = start
+          run.step = step
+          run.duration = span * stepTime(bpm)
+        }
+        break
+      }
+    } catch (error) {
+      this.cache = []
+      if (this.run === run) this.stop()
+      throw error
+    } finally {
+      run.pending = false
+    }
+  }
+
+  stop() {
+    const run = this.run
+    this.run = undefined
+    run?.graph?.stop(this.ctx!.currentTime)
+    if (run) run.channels.forEach((row) => row.stop(this.ctx!.currentTime))
+  }
+
+  getBpm() {
+    return this.run?.project.bpm
+  }
+  expression(pressure?: number, wheel?: number, bend?: number) {
+    this.run?.graph?.expression(pressure, wheel, bend)
+  }
+  trigger(id: string, note: Note) {
+    return this.run?.graph?.keys(id, note)
+  }
+  setParam(id: string, key: string, value: number) {
+    this.run?.graph?.set(id, key, value)
+  }
+  update(project: Project) {
+    const run = this.run
+    if (!run) return
+    run.project = project
+    const anySolo = project.tracks.some((t) => t.solo)
+    run.channels.forEach((row, i) => row.set(project.tracks[i], anySolo))
+    void this.refresh(run).catch((error) => console.error('Audio update failed', error))
+  }
+
+  getStep() {
+    return this.run ? position(this.run, this.ctx!.currentTime) : 0
+  }
+
+  setMaster(value: number) {
+    this.volume = clamp(value)
+    this.mix?.master.gain.setTargetAtTime(this.volume, this.ctx!.currentTime, 0.012)
+  }
+
+  getLevels(): number[] {
+    if (!this.meter || !this.run) return Array(24).fill(0)
+    this.meter.getByteFrequencyData(this.spectrum)
+    const bin = this.ctx!.sampleRate / this.meter.fftSize
+    return Array.from({ length: 24 }, (_, i) => {
+      const start = Math.floor((36 * 2 ** (i * 0.37)) / bin)
+      const end = Math.ceil((36 * 2 ** ((i + 1) * 0.37)) / bin)
+      let max = 0
+      for (let k = start; k < end; k++) max = Math.max(max, this.spectrum[k] ?? 0)
+      return max / 255
+    })
+  }
+}
+
+export async function exportWav(project: Project, master = 0.8): Promise<Blob> {
+  const rate = 48000
+  const frames = Math.round(rate * stepsFor(project.patch) * stepTime(project.bpm))
+  if (frames > rate * 300)
+    throw Error('WAV export limit is five minutes. Shorten the patch or increase the tempo.')
+  const ctx = new OfflineAudioContext(2, frames, rate)
+  const mix = masterBus(ctx, ctx.destination, master)
+  const solo = project.tracks.some((t) => t.solo)
+  const buffers = await Promise.all(project.tracks.map((track) => instrument(track, project.bpm, rate)))
+  const graph = project.patch
+    ? buildGraph(ctx, project, mix.input, await prepareGraph(ctx, project), 0, 0, true)
+    : undefined
+  // Sum in stable track order, regardless of which voice rendered first.
+  project.tracks.forEach((track, i) =>
+    channel(ctx, graph?.tracks[i] ?? mix.input, buffers[i], 0, 0).set(track, solo),
+  )
+  mix.master.gain.setValueAtTime(clamp(master), frames / rate - 0.008)
+  mix.master.gain.linearRampToValueAtTime(0, frames / rate)
+  const result = await ctx.startRendering()
+  graph?.stop(0)
+
+  return encodeWav(result)
+}
+export function encodeWav(result: AudioBuffer) {
+  const rate = result.sampleRate
+  const frames = result.length
+  const file = new ArrayBuffer(44 + frames * 4)
+  const header = new DataView(file)
+  function tag(at: number, name: string) {
+    for (let i = 0; i < name.length; i++) header.setUint8(at + i, name.charCodeAt(i))
+  }
+  tag(0, 'RIFF')
+  header.setUint32(4, file.byteLength - 8, true)
+  tag(8, 'WAVEfmt ')
+  header.setUint32(16, 16, true)
+  header.setUint16(20, 1, true)
+  header.setUint16(22, 2, true)
+  header.setUint32(24, rate, true)
+  header.setUint32(28, rate * 4, true)
+  header.setUint16(32, 4, true)
+  header.setUint16(34, 16, true)
+  tag(36, 'data')
+  header.setUint32(40, frames * 4, true)
+  for (let ch = 0; ch < 2; ch++) {
+    const audio = result.getChannelData(Math.min(ch, result.numberOfChannels - 1))
+    for (let i = 0; i < frames; i++) {
+      header.setInt16(44 + i * 4 + ch * 2, Math.round(32767 * Math.max(-1, Math.min(1, audio[i]))), true)
+    }
+  }
+  return new Blob([file], { type: 'audio/wav' })
+}

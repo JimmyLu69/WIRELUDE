@@ -1,0 +1,170 @@
+{
+  "vocodercarrier": {
+    "file": "VocoderCarrierInput.cpp",
+    "target": "将外部载波首声道送入声码器。",
+    "result": "接入 Audio 后从首声道取载波，输出接 Vocoder 的 Side。断开时保留内置双振荡器。",
+    "test": "studio-routing.mjs",
+    "check": "输入左右 0.8 和 −0.2，检查两路都只输出 0.8。",
+    "gap": "载波连接和增益由图控制。"
+  },
+  "output": {
+    "file": "OutputChannel.cpp",
+    "target": "选择一个物理声道或一对相邻声道，限制输出峰值。",
+    "result": "支持 Master 和 1–32 声道，按音频设备能力检查范围。立体声导出折回额外总线。",
+    "test": "studio-routing.mjs",
+    "check": "六通道渲染检查第 4、5 路限幅，单声道检查第 3 路，另测双声道导出。",
+    "gap": "未连接多输出音频接口。"
+  },
+  "feedback": {
+    "file": "FeedbackModule.cpp",
+    "target": "保留主路并通过延时和限幅回送上游。",
+    "result": "Through 和 Return 可分开连线，禁用后停止回送。",
+    "test": "studio-routing.mjs",
+    "check": "冲激返回峰值依次为 0.25、0.125、0.0625，旁路无返回，普通连线成环会拒绝。",
+    "gap": "采用硬限幅，Chrome 闭环有额外 128 帧延迟。"
+  },
+  "circlesequencer": {
+    "file": "CircleSequencer.cpp",
+    "target": "每圈独立设置音高、步数、相位与力度。",
+    "result": "四个同心圆可点选和拖动，分别设置休止、偏移和节数。",
+    "test": "session-controls.test.ts",
+    "check": "比较四个不同长度的环产生的六次触发位置、音高与力度。",
+    "gap": "每环最多 64 步。"
+  },
+  "notelooper": {
+    "file": "NoteLooper.cpp",
+    "target": "按演奏时值记录循环，支持擦除和分轨静音。",
+    "result": "从连线或面板采集按键至松键，支持叠录、擦除、按音高静音和四个版本。",
+    "test": "session-controls.test.ts",
+    "check": "模拟时钟与松键，检查时值、四槽保存、覆盖和静音。",
+    "gap": "以音符事件和工程步长存储。"
+  },
+  "playsequencer": {
+    "file": "PlaySequencer.cpp",
+    "target": "编辑与录制可循环的音符序列。",
+    "result": "滚动钢琴卷帘可量化、覆盖、调力度、静音及删除。",
+    "test": "session-controls.test.ts",
+    "check": "检查吸附位置、力度、替换范围、静音和重复触发。",
+    "gap": "以工程节拍为时基。"
+  },
+  "m185sequencer": {
+    "file": "M185Sequencer.cpp",
+    "target": "按分段脉冲数进行跳步、重复、保持、休止和复位。",
+    "result": "八段面板支持音高、0–8 拍、四种门控与外部时钟。",
+    "test": "session-controls.test.ts",
+    "check": "单测覆盖复位及四种门控。可选 C++ 对照 24 组程序、1,152 拍及 1,032 次音符起止。",
+    "gap": "上游比较使用模拟脉冲时钟。"
+  },
+  "eventcanvas": {
+    "file": "EventCanvas.cpp",
+    "target": "定时修改控制参数，并从操作记录事件。",
+    "result": "按目标和参数写入、吸附、录制或删除控制事件。事件轨与音频轨共用传输位置。",
+    "test": "session-controls.test.ts",
+    "check": "检查第 4 步改音高和越界拒绝。浏览器另测定时增益与开关。",
+    "gap": "每节点最多 512 个控制事件。"
+  },
+  "selector": {
+    "file": "Selector.cpp",
+    "target": "按键切换多路控制目标中唯一的活动目标。",
+    "result": "支持手动选择和音高取模，可控制模块启用及 0–1 参数。",
+    "test": "session-controls.test.ts",
+    "check": "三路选择后仅第二路开启，另测激活关闭的音频总线。",
+    "gap": "即时改变参数需目标支持实时更新。"
+  },
+  "groupcontrol": {
+    "file": "GroupControl.cpp",
+    "target": "一键同时启用或关闭多个控制目标。",
+    "result": "可成组操作模块开关和 0–1 控件。",
+    "test": "session-controls.test.ts",
+    "check": "比较布尔参数与启用状态，并渲染全组静音的波形。",
+    "gap": "外部设备和原生插件仍需手动接入。"
+  },
+  "script": {
+    "file": "ScriptModule.cpp",
+    "target": "Python 生成音符、处理脉冲和演奏回调，控制其他模块。",
+    "result": "运行脚本后可接收音符、脉冲和网格事件，安排延时音符与参数。脚本结果作为整次修改保存。",
+    "test": "patch-browser.mjs",
+    "check": "浏览器运行 Python，核验 32 个音符、第 4 步的时值和增益事件。",
+    "gap": "提供受支持的 API 子集。单文件版只播放已保存的结果。"
+  },
+  "scriptstatus": {
+    "file": "ScriptStatus.cpp",
+    "target": "查看脚本运行状态与作用域。",
+    "result": "监视选定脚本的变量，支持手动脉冲与重置运行环境。",
+    "test": "patch-browser.mjs",
+    "check": "浏览器观察计数从 32 变为 33，检查重置后清空。",
+    "gap": "最多显示 128 个名字，单个值展示最多 240 字符。"
+  },
+  "grid": {
+    "file": "GridModule.cpp",
+    "target": "脚本可读写网格并响应按键。",
+    "result": "支持 grid(id) 读写、清除、力度和网格按键回调，可与音符事件一并写回。",
+    "test": "patch-browser.mjs",
+    "check": "脚本在第 2 步写入音高 63、力度 0.75，并核验事务结果。",
+    "gap": "持久化网格修改需要执行脚本，未验证外置网格灯。"
+  },
+  "notetoggle": {
+    "file": "NoteToggle.cpp",
+    "target": "保持目标打开直至最后一个按住的音释放。",
+    "result": "合并重叠门控，实时演奏统计当前按键数，另保留原有切换模式。",
+    "test": "session-controls.test.ts",
+    "check": "交叠音合并期间不提前关闭，最后释放时才关闭。",
+    "gap": "实时开关作用于当前工作站图。"
+  },
+  "songbuilder": {
+    "file": "SongBuilder.cpp",
+    "target": "存储并按顺序调用控制场景。",
+    "result": "A–Z 场景支持捕捉、覆盖、复制、命名和删除，按段长重复或停止。离散音源状态按音频时钟切换。",
+    "test": "session-controls.test.ts",
+    "check": "检查调用、重复、停止和未启用场景。另测音频切换时从直流到脉冲再返回直流。",
+    "gap": "每节点最多 32 种额外离散状态。实时输入、外接插件和录音缓存不做并行场景复制。"
+  },
+  "vinylcontrol": {
+    "file": "VinylTempoControl.cpp",
+    "target": "由立体声时间码测量转速和参考速度比，识别停转。",
+    "result": "Learn 学习参考、Lock 锁定频率，音频线程输出带方向的速度比。",
+    "test": "studio-routing.mjs",
+    "check": "用正交测试信号核验 1.25 倍速、反转、停转和校准后 1 倍速。",
+    "gap": "基于相位差，无 xwax 依赖。未用实体唱盘或 Serato 控制胶片实测。"
+  },
+  "curvelooper": {
+    "file": "CurveLooper.cpp",
+    "target": "按节拍循环读取绘制的曲线。",
+    "result": "支持 129 点绘图、随机化和八步兼容模式，可选 1/4 到 128 小节。",
+    "test": "session-controls.test.ts",
+    "check": "检查跨周期插值。可选 C++ 对照 12 档长度共 84 个相位。",
+    "gap": "使用线性插值。"
+  },
+  "gridsliders": {
+    "file": "GridSliders.cpp",
+    "target": "用网格位置操作一组横向或竖向滑杆。",
+    "result": "网页 8×8 网格、MIDI 键映射和八个独立控制出口。",
+    "test": "session-controls.test.ts",
+    "check": "检查端点。可选 C++ 比较横竖方向全部 128 个位置。",
+    "gap": "未接硬件灯光控制器。"
+  },
+  "dataprovider": {
+    "file": "DataProvider.cpp",
+    "target": "提供时钟、设备、日期和工程数据作为调制源。",
+    "result": "57 项原始度量和三项归一化指标，支持连续或脉冲采样保持。",
+    "test": "session-controls.test.ts",
+    "check": "枚举 60 项数值，检查三拍子、日历和采样率，另测浏览器时钟采样与保持。",
+    "gap": "使用浏览器和本机图的实际数据，内部计数定义与桌面宿主有别。"
+  },
+  "boundstopulse": {
+    "file": "BoundsToPulse.cpp",
+    "target": "滑杆到达上界或下界分别输出脉冲。",
+    "result": "跟踪现场滑杆和自动化，按目标范围归一化，Min 和 Max 可单独接线。",
+    "test": "session-controls.test.ts",
+    "check": "检查两种阈值模式、重复停在边界不会连发、两路输出分离。",
+    "gap": "自动化按控制点判定，未对点间插值求穿越时刻。"
+  },
+  "pulseflag": {
+    "file": "PulseFlag.cpp",
+    "target": "对输入脉冲附加或替换控制标志。",
+    "result": "支持清空、复位、随机、同步、反向、对齐、重复和额外跳步。",
+    "test": "session-controls.test.ts",
+    "check": "检查组合与覆盖。可选 C++ 验证 84 组标志输入。",
+    "gap": "随机模式采用可复现的本地种子。"
+  }
+}

@@ -1,0 +1,133 @@
+# WIRELUDE 本机 Agent 接入指南
+
+浏览器、Codex、Claude Code 和命令行共用同一份本地工程。第一次可以先试一句「只把铺底的滤波器调暗，留一份草案让我比较」。在网页决定是否保留，也可以在 Agent 会话里继续修改。
+
+## 启动工作站
+
+使用 Node.js 22.12 或更新版本。在 Windows PowerShell 中进入项目根目录，路径含空格时保留引号。首次安装或依赖更新后需要执行 `npm.cmd ci`。
+
+```powershell
+Set-Location -LiteralPath '.\WIRELUDE'
+node --version
+npm.cmd ci
+npm.cmd run dev
+```
+
+保留这个窗口，打开 [本机工作站](http://127.0.0.1:4317)，点一次播放以启用浏览器声音。另开一个终端，进入同一目录，用下面任一种方式接入。
+
+## 连接 Codex 或 Claude Code
+
+| 客户端 | 项目内配置 | 检查方式 |
+| --- | --- | --- |
+| Codex | [项目配置](../.codex/config.toml) | 从项目根目录执行 `codex mcp get wirelude --json`。Codex 只在信任项目后加载项目配置。 |
+| Claude Code | [项目配置](../.mcp.json) | 执行 `claude mcp get wirelude`。首次进入交互式会话时检查并允许该项目的服务器，在 `/mcp` 中确认连接。 |
+
+项目已包含两个配置文件，无需全局注册。若工具列表尚未更新，从项目根目录重启会话。其他支持 stdio MCP 的客户端可将工作目录设为项目根目录，命令设为 `node`，参数设为 `["--import","tsx","server/mcp.ts"]`。MCP 客户端负责启动该进程。
+
+配置检查通过后，让 Agent 调用 `wirelude_read`，输入 `{"summary":true}`。返回的工程名、速度、锁定轨和修订号应与当前工作站一致。[Codex 配置说明](https://developers.openai.com/codex/mcp)和 [Claude Code 项目作用域说明](https://code.claude.com/docs/en/mcp#project-scope)介绍了各自的信任机制。
+
+网页里的模型输入框是另一条入口。它会调用服务端所在机器已安装、登录的模型 CLI，发送提示词和当前工程给所选模型，可能消耗相应账户的用量。浏览器外的 MCP 工具和下方命令行示例都可独立操作工程。查看 [CLI 检测结果](http://127.0.0.1:4317/api/harnesses) 可确认服务端找到哪些命令。检测结果不代表已经登录。
+
+## 先试听再接受
+
+假设 `wirelude_read` 刚返回 `revision` 为 7。调用 `wirelude_propose` 提交一份候选版本。
+
+```json
+{
+  "revision": 7,
+  "label": "调暗铺底",
+  "edits": [{"op": "track", "track": "pad", "set": {"cutoff": 900}}]
+}
+```
+
+用 `wirelude_playback` 依次发送 `{"command":"original","step":64}` 和 `{"command":"preview","step":64}`，从第 5 小节对齐比较。返回的 `listeners` 只说明有几个网页连接。使用 `{"command":"stop"}` 停止播放。
+
+在网页保留或丢弃草案，也可以让 Agent 调用 `wirelude_accept` 或 `wirelude_reject`。若提案响应里的新修订号为 8，输入就是 `{"revision":8}`。随后的手动编辑会清除旧草案，重复提案会从已提交版本重新生成候选。发生版本冲突时，先重新读取工程并核对最新改动。
+
+## 只留下几项修改
+
+在完整草案出现后调用 `wirelude_review`，它返回最新的 revision、每项变更的 id、说明和前后差异。想听原版和任意组合可以在网页勾选，或者让 Agent 通过 `wirelude_keep` 一次性合并你点名的几项。例如，如果 review 返回的当前修订号为 8 且有下面两项，调用参数如下。
+
+```json
+{"revision":8,"ids":["drums:bar:7","bass:cutoff"]}
+```
+
+这里的小节索引从零开始，对应第 8 小节鼓点和整条贝斯的截止频率。请用实际读取的 ID，不猜测。未选项会丢弃，可在提交前通过 Share 下载含完整候选的 HTML。MCP 的 preview 播放指令只发给打开的工作站，需先解锁浏览器声音。
+
+## 直接应用
+
+明确要立即生效时，调用 `wirelude_apply`。以下示例假设最新修订号为 9。
+
+```json
+{
+  "revision": 9,
+  "label": "设置铺底调制",
+  "edits": [{"op":"track","track":"pad","set":{"lfoTarget":"volume","lfoRate":2,"lfoDepth":0.25}}]
+}
+```
+
+`wirelude_undo` 和 `wirelude_redo` 都使用操作前最新的修订号。直接应用、撤销和重做都会清除当前候选。锁轨、解锁和整个工程的导入由网页控制。
+
+## 在 PowerShell 中直接操作
+
+下面的脚本会读取修订号并提交上面的试听草案。它会替换已有草案。先在网页检查是否有需要保留的版本。
+
+```powershell
+$session = node --import tsx server/cli.ts read | ConvertFrom-Json
+$session.project.tracks | Select-Object id,locked,cutoff
+$edits = '[{"op":"track","track":"pad","set":{"cutoff":900}}]'
+$draft = $edits | node --import tsx server/cli.ts propose $session.revision - "Darker pad" | ConvertFrom-Json
+$draft
+node --import tsx server/cli.ts playback preview 64
+```
+
+满意后执行 `node --import tsx server/cli.ts accept $draft.revision`，或将 `accept` 换成 `reject` 丢弃。将编辑数组保存为 JSON 文件时，可用文件路径代替 `-`。运行 `node --import tsx server/cli.ts --help` 查看所有命令。
+
+修改音符时用绝对十六分音符步数，范围为 0 到 127。每小节 16 步。`replace` 会替换指定轨道从 `from` 开始、在 `to` 之前起音的所有音符。只改踩镲时，也要保留同一区间的底鼓和军鼓。空工程可在同一批操作里对四条轨分别提交 `replace`。完整字段和范围见 [工程类型](../src/types.ts)。
+
+## 模块图与无界面渲染
+
+用 `wirelude_modules` 查询模块。空对象返回清单，传 `{"kind":"oscillator"}` 查看插口、参数上下界及初值。用 `{"template":"tracks"}`、`{"template":"synth"}` 或 `{"template":"band"}` 取得可直接提议的接线图。读取接口 `GET /api/modules` 返回注册表。
+
+- 新建或修改连线时，先用 `wirelude_read` 取回完整 patch，再提交 `{"op":"patch","value":完整接线图}`。value 为 null 时清除画布并使用原四轨直通。整个图是一项审核决定。图里的音频可以影响锁定轨道听起来的效果，轨道锁只保护原轨数据。
+- 只调参数时用 `{"op":"module","id":"voice","set":{"cutoff":980}}`。ID 看当前工程，不能猜。将多次改动放在一个 `wirelude_propose` 批次里，若只改了旋钮，最多 24 个独立改动可以分开审核。更多改动作为一整张图审核。
+- 接线对象包含 from、to、port 和可选的 amount。port 对应目标插口，例如 audio、side、events、control 和 @cutoff。模块 id 以字母开头，限 32 字符。每个节点必须带 id、kind、x、y 和 params，未填写的参数按默认值补齐。
+- `wirelude_render` 输入 revision 和可选 preview。它通过已构建的单文件播放器，在断网的无头浏览器里导出 48 kHz WAV，并返回文件、时长、峰值与 RMS。文件写入项目的 artifacts 目录。使用默认主音量 80%，每次最多 90 秒，不支持当前用户浏览器中的采样、麦克风和已连接的 VST3。外部 MIDI 输出不会录入。离线峰值不能衡量音乐品质。
+
+单个模块的查询结果包含 `taps`。当这个数组非空时，连接可加 `tap` 选择输出。例如 `{"from":"router","tap":"Low","to":"bass","port":"events"}` 与 `{"from":"router","tap":"High","to":"lead","port":"events"}` 能让同一个 noteRouter 给两台合成器分配音区。省略 `tap` 时跟随节点面板的设置。audioMeter 接音频输入时透传原声，接控制输入时发送平滑后的 RMS。
+
+处理已有采样节点时保留 `sample`、`pads` 和 `clips` 中的本地 ID。不要用本机路径或下载链接代替 ID。采样分配保存在工程中，源音频由浏览器保管。可以在浏览器中导出含录音的 HTML。
+
+如下提案将原轨 Lead 音符接到 FM 合成器并混响后输出，会替换原图。先检查工程中是否有需要保留的其他信号。
+
+```json
+[
+  {
+    "op": "patch",
+    "value": {
+      "bars": 8,
+      "beats": 4,
+      "nodes": [
+        {"id":"leadNotes","kind":"trackNotes","x":20,"y":80,"params":{"track":2}},
+        {"id":"voice","kind":"fmSynth","x":280,"y":80,"params":{"level":0.2,"index":1.8}},
+        {"id":"room","kind":"freeverb","x":540,"y":80,"params":{"mix":0.22}},
+        {"id":"master","kind":"output","x":800,"y":80,"params":{}}
+      ],
+      "cables": [
+        {"from":"leadNotes","to":"voice","port":"events"},
+        {"from":"voice","to":"room","port":"audio"},
+        {"from":"room","to":"master","port":"audio"}
+      ]
+    }
+  }
+]
+```
+
+命令行示例使用 PowerShell 读取当前修订并渲染，不提交任何修改。
+
+```powershell
+node --import tsx server/cli.ts modules fmSynth
+$s = node --import tsx server/cli.ts read | ConvertFrom-Json
+node --import tsx server/cli.ts render $s.revision
+if ($s.draft) { node --import tsx server/cli.ts render $s.revision preview }
+```

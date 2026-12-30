@@ -1,0 +1,48 @@
+# WIRELUDE
+
+For music edits, use the local `wirelude` MCP tools or the CLI from this project root.
+The browser, CLI and MCP server share one session at `http://127.0.0.1:4317`.
+Start it with `npm run dev` if offline. Install dependencies with `npm ci` on first use.
+Use a trusted workspace in Codex. Claude Code may prompt to enable the project MCP server.
+The stdio command for another MCP client is `node --import tsx server/mcp.ts` with the project root as its working directory.
+
+## Editing a session
+
+1. Call `wirelude_read` to get the latest revision, project and track locks. Narrow a read with `track`, `from` and `to`. Use `preview: true` to inspect the pending draft.
+2. Call `wirelude_propose` with `revision`, `label` and `edits` for an A/B audition. It starts from the committed project and replaces any existing draft. Use `wirelude_apply` for a direct edit. Each accepted request increments the revision. If the project changed, read again and reconcile the user's recent changes.
+3. Browser audio requires a first click on Play. Send `wirelude_playback` commands `original` and `preview` with the same `step` to compare. A listener count only confirms a connection. Use `stop` to end playback.
+4. Call `wirelude_review` with `{}` to see the current revision and selectable changes. Each change has an `id`, `track`, `label` and `detail`. Note changes also have a zero-based `bar`, so bar 8 has index 7.
+5. To keep part of the draft, call `wirelude_keep` with the review's `revision` and a nonempty `ids` array. For example, if the review returned revision 12 and both IDs, use `{"revision":12,"ids":["drums:bar:7","bass:cutoff"]}` to keep the final drum bar and the bass filter cutoff together. Unselected changes are discarded. Use only IDs in that review. Unknown IDs, duplicates or a stale revision reject the entire selection. Review again after any intervening change.
+6. To keep or discard the whole draft, use `wirelude_accept` or `wirelude_reject` with the latest revision. A committed change, undo or redo also discards the draft. Locks and loading whole projects are controlled in the browser. Use `wirelude_undo` and `wirelude_redo` for individual committed edits. One `wirelude_keep` is one undo step.
+
+## Edit format
+
+Eight bars in 4/4 use 128 absolute sixteenth-note steps, starting at zero. Bar 5 starts at step 64.
+Track IDs are `drums`, `bass`, `lead`, `pad`. A `replace` changes every note starting in `[from, to)` on one track. Preserve other notes in that interval explicitly. An empty notes array clears it. Drum pitches are 36 kick, 38 snare, 42 closed hat and 46 open hat.
+Use `project` for tempo or metadata, `track` for controls, `transpose` for pitched tracks, and `replace` for notes. See `src/types.ts` for units and ranges.
+
+One valid edit batch for a draft
+
+```json
+[
+  {"op":"track","track":"pad","set":{"lfoTarget":"cutoff","lfoRate":0.5,"lfoDepth":0.3}},
+  {"op":"transpose","track":"lead","from":64,"to":128,"semitones":-12}
+]
+```
+
+## CLI fallback
+
+`node --import tsx server/cli.ts read` prints the complete session as JSON.
+Save an edit array in a separate file. Run `node --import tsx server/cli.ts propose <revision> edits.json "Softer ending"`.
+Use the new revision for `accept`, `reject`, `undo` or `redo`. Run `node --import tsx server/cli.ts --help` for all commands.
+Only the server writes the session history in `.wirelude/`.
+
+## Development
+
+Run `npm test` and `npm run build` after code changes. Use a separate `WIRELUDE_DATA_DIR` and `WIRELUDE_PORT` when testing against a live server so the creator's project is preserved.
+
+## Modular graph and rendering
+
+Read the committed graph from project.patch. Call wirelude_modules with {} for kind names, { "kind": "fmSynth" } for ports and parameter limits, or { "template": "tracks" }, { "template": "synth" } or { "template": "band" } for a working graph. Propose topology as a single { "op": "patch", "value": { "nodes": [...], "cables": [...] } } edit. Preserve existing routing where relevant. For individual knobs, prefer { "op": "module", "id": "existingModuleId", "set": { "cutoff": 1800 } }. Check track locks and preserve the intended sound of protected tracks. Patch transport can have its own length and meter. See docs/agents.md.
+
+Call wirelude_render with the latest revision and optional preview=true to render and measure the current project or a proposal in a headless browser. Reads the built player from dist and writes a new stereo WAV inside artifacts. The agent renderer has no access to personal browser samples, live inputs, or native effects. Use the studio for those projects.

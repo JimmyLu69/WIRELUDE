@@ -1,0 +1,167 @@
+import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http'
+import { specs } from '../src/patch.ts'
+import { z } from 'zod'
+import { IDS, type Project } from '../src/types.ts'
+import { Conflict, openStore } from './store.ts'
+
+const ask = z
+  .object({
+    provider: z.enum(['codex', 'claude']),
+    prompt: z.string().trim().min(1).max(4000),
+    revision: z.number().int().nonnegative(),
+    track: z.enum(IDS),
+  })
+  .strict()
+const playback = z
+  .object({
+    command: z.enum(['play', 'stop', 'preview', 'original']),
+    step: z.number().int().min(0).max(127).optional(),
+  })
+  .strict()
+
+interface Harness {
+  getHarnesses(): Promise<unknown>
+  askHarness(input: z.infer<typeof ask>, project: Project): Promise<unknown>
+}
+
+function json(res: ServerResponse, data: unknown, code = 200) {
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+  res.end(JSON.stringify(data))
+}
+
+async function readBody(req: IncomingMessage) {
+  if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
+    throw new Error('Expected Content-Type application/json.')
+  }
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > 1024 * 1024) throw new Error('Request exceeds 1 MiB.')
+    chunks.push(chunk)
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
+}
+
+export function createHandler(directory: string, web?: RequestListener, harness?: Harness): RequestListener {
+  const store = openStore(directory)
+  const clients = new Set<ServerResponse>()
+  let asking = false
+  function broadcast(data: unknown, event?: string) {
+    const message = (event ? `event: ${event}\n` : '') + `data: ${JSON.stringify(data)}\n\n`
+    for (const client of clients) {
+      if (client.writableLength > 2 * 1024 * 1024) client.destroy()
+      else client.write(message)
+    }
+  }
+
+  return async (req, res) => {
+    const { host, origin } = req.headers
+    // A local CLI sends no Origin. Browser requests, including the model endpoint, must stay same-origin.
+    if (
+      !host ||
+      !/^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host) ||
+      (origin !== undefined && origin !== 'http://' + host) ||
+      req.headers['sec-fetch-site'] === 'cross-site'
+    ) {
+      return json(res, { error: 'Local requests only.' }, 403)
+    }
+    const path = req.url?.split('?')[0] ?? '/'
+    if (!path.startsWith('/api/')) {
+      if (web) return web(req, res)
+      return json(res, { error: 'Not found.' }, 404)
+    }
+    try {
+      if (req.method === 'GET') {
+        if (path === '/api/modules') return json(res, specs)
+        if (path === '/api/session') return json(res, store.read())
+        if (path === '/api/harnesses' && harness) return json(res, await harness.getHarnesses())
+        if (path === '/api/events') {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream',
+            'Cache-Control': 'no-store, no-transform',
+            Connection: 'keep-alive',
+          })
+          clients.add(res)
+          res.write(`data: ${JSON.stringify(store.read())}\n\n`)
+          const heartbeat = setInterval(() => res.write(': keepalive\n\n'), 20_000)
+          res.on('close', () => {
+            clearInterval(heartbeat)
+            clients.delete(res)
+          })
+          return
+        }
+      }
+      if (req.method === 'POST') {
+        const studio = req.headers['x-wirelude'] === 'studio'
+        if (path === '/api/action') {
+          const session = store.dispatch(await readBody(req), studio)
+          broadcast(session)
+          return json(res, session)
+        }
+        if (path === '/api/sync') {
+          const pulse = z
+            .object({
+              bpm: z.number().min(60).max(180),
+              beat: z.number().nonnegative().finite(),
+              at: z.number().finite(),
+              running: z.boolean(),
+              source: z.enum(['master', 'midi', 'link']),
+            })
+            .strict()
+            .parse(await readBody(req))
+          broadcast(pulse, 'sync')
+          return json(res, { listeners: clients.size })
+        }
+        if (path === '/api/playback') {
+          const raw = await readBody(req)
+          if ((raw as { command?: unknown } | null)?.command === 'samplePlayer') {
+            const input = z
+              .object({
+                command: z.literal('samplePlayer'),
+                id: z.string().min(1).max(128),
+                address: z.enum(['/wheel/z', '/wheel/x', '/Fader/x']),
+                value: z.number().finite(),
+              })
+              .strict()
+              .parse(raw)
+            broadcast(input, 'samplePlayer')
+            return json(res, { listeners: clients.size })
+          }
+          const input = playback.parse(raw)
+          if (input.command === 'preview' && !store.read().draft) throw new Conflict('No draft to preview.')
+          broadcast(input, 'playback')
+          return json(res, { listeners: clients.size })
+        }
+        if (path === '/api/ask' && harness) {
+          if (!studio || !origin) return json(res, { error: 'Use the local studio for model requests.' }, 403)
+          const input = ask.parse(await readBody(req))
+          const current = store.read()
+          if (input.revision !== current.revision)
+            throw new Conflict('Project changed. Read the session again.')
+          if (asking) throw new Conflict('An agent is already working on this project.')
+          asking = true
+          try {
+            const reply = await harness.askHarness(input, current.project)
+            if (input.revision !== store.read().revision)
+              throw new Conflict('Project changed while the agent was working.')
+            return json(res, reply)
+          } finally {
+            asking = false
+          }
+        }
+      }
+      return json(res, { error: 'Unknown endpoint.' }, 404)
+    } catch (error) {
+      const message =
+        error instanceof z.ZodError
+          ? error.issues
+              .map((issue) => [issue.path.join('.'), issue.message].filter(Boolean).join(' '))
+              .join('. ')
+          : error instanceof Error
+            ? error.message
+            : 'Invalid request.'
+      return json(res, { error: message }, error instanceof Conflict ? 409 : 400)
+    }
+  }
+}

@@ -1,0 +1,122 @@
+{
+  "scaledetect": {
+    "file": "ScaleDetect.cpp",
+    "target": "累积演奏音级，以最近的音为根音，列出兼容音阶并可清空、套用。",
+    "result": "显示相对音程和候选列表，可清空历史或把根音、音阶应用到指定网格键盘。",
+    "test": "performance-browser.mjs",
+    "check": "按上游逻辑手算，73、66、61、57 后的零力度 60 不改变 A 根音及 0、4、9 三个音程。另测应用到键盘和清空。",
+    "gap": "使用内置音阶集，作用于所选键盘，未广播到全局调律系统。"
+  },
+  "gridnotedisplayer": {
+    "file": "LaunchpadNoteDisplayer.cpp",
+    "target": "透传音符，将力度及按下、松开状态同步到关联键盘。",
+    "result": "按所选键盘布局显示同时匹配的所有格位和力度，未连接时提供半音预览。",
+    "test": "performance-browser.mjs",
+    "check": "检查键号 53 在显示器和所关联键盘上各亮两格。performance.test.ts 另验力度和释放时间。",
+    "gap": "反馈显示在网页上，未发送特定硬件的灯光协议。"
+  },
+  "sustainpedal": {
+    "file": "SustainPedal.cpp",
+    "target": "踏板按下时推迟松键，重击同键替换旧声部，抬起时仅释放暂存音。",
+    "result": "现场演奏可切换踏板，MIDI CC64 按端口与通道接收。静态音序可按窗口或侧链延长。",
+    "test": "performance-browser.mjs",
+    "check": "Chrome 中松键后仍有声部信号，点击释放后峰值为零。performance.test.ts 另测重奏和 MIDI 通道隔离。",
+    "gap": "现场踏板仅控制支持按住和松键的路径，离线音序使用时值。"
+  },
+  "pitchbender": {
+    "file": "PitchBender.cpp",
+    "target": "演奏时对各声部现有弯音叠加可调范围的弯音。",
+    "result": "提供固定音分及 0–48 半音范围的回弹滑杆，原生持续声部可在按住时改变音高。",
+    "test": "performance.test.ts",
+    "check": "验证输入弯音、固定偏移与现场偏移相加，复位后不改变音符。performance-browser.mjs 另验滑杆释放归零。",
+    "gap": "现场滑杆不写入离线曲线。"
+  },
+  "noteflusher": {
+    "file": "NoteFlusher.cpp",
+    "target": "按键立即释放经此模块输出的所有活动音符。",
+    "result": "Flush now 按路由释放当前持续声部，保留侧链及定长截断，另支持手动模式。",
+    "test": "performance-browser.mjs",
+    "check": "按住时点击 Flush now，检查音频峰值和活动音数量归零。performance.test.ts 另验重复清除及旁路隔离。",
+    "gap": "不会向外部 MIDI 设备广播全通道复位。"
+  },
+  "modulationvizualizer": {
+    "file": "ModulationVisualizer.cpp",
+    "target": "显示全局和各声部的弯音、调制轮、压力与声像。",
+    "result": "显示最多 16 个活动音的表情和声像，按键、端口与通道区分弯音、触后、CC1 与 CC74。",
+    "test": "performance.test.ts",
+    "check": "模拟多通道 MIDI、逐键触后及弯音，检查各声部表情。performance-browser.mjs 另验第 4 通道的持续弯音显示。",
+    "gap": "约 55 毫秒刷新一次，无活动音时不显示空闲通道数据。"
+  },
+  "chorddisplayer": {
+    "file": "ChordDisplayer.cpp",
+    "target": "识别按住的和弦并选择多种解释、音阶级数和音程标注。",
+    "result": "支持转位和弦名、多个候选、指定根音的级数及半音间隔。",
+    "test": "performance.test.ts",
+    "check": "验证转位、级数与音程，检查同一组音的两种解释。performance-browser.mjs 另验转位名称显示。",
+    "gap": "识别范围以本地和弦词典为限，未复制原和弦数据库。"
+  },
+  "notestream": {
+    "file": "NoteStreamDisplay.cpp",
+    "target": "按滚动时间窗口显示力度、音符起止和小节线，支持重设音域。",
+    "result": "SVG 实时显示活动及结束的音符、力度与小节线，可调整时间窗口、重新适配音域。",
+    "test": "performance.test.ts",
+    "check": "验证持续时长、历史上限、结束时清理记录。performance-browser.mjs 另验三个并发音符的图形数量。",
+    "gap": "现场历史最多保留 256 个事件。"
+  },
+  "unstablepitch": {
+    "file": "UnstablePitch.cpp",
+    "target": "为各声部连续叠加由幅度、速度及噪声控制的随机音高漂移。",
+    "result": "以各声部独立的连续插值噪声驱动弯音，保持 MIDI 键号不变，可复现相同种子。",
+    "test": "performance-browser.mjs",
+    "check": "对比弯音持续变化和固定起音两次离线渲染，后半段波形存在差异。performance.test.ts 另验键号和种子重现。",
+    "gap": "使用独立的插值噪声和控制速率更新，波形不逐样本匹配。"
+  },
+  "unstablemodwheel": {
+    "file": "UnstableModWheel.cpp",
+    "target": "各声部持续叠加可调幅度、速度和噪声的调制轮信号。",
+    "result": "中心、范围、漂移和噪声参数叠加到原有调制轮，限定为 0 至 1。",
+    "test": "performance-browser.mjs",
+    "check": "对比调制轮持续变化和固定起音两次离线渲染，后半段波形存在差异。performance.test.ts 另验独立声部及重现性。",
+    "gap": "使用独立的插值噪声和控制速率更新，波形不逐样本匹配。"
+  },
+  "unstablepressure": {
+    "file": "UnstablePressure.cpp",
+    "target": "持续生成每声部的压力扰动，并与输入压力相加。",
+    "result": "中心、范围、漂移和噪声参数驱动持续压力，限定为 0 至 1。",
+    "test": "performance-browser.mjs",
+    "check": "对比压力持续变化和固定起音两次离线渲染，后半段波形存在差异。performance.test.ts 另验独立声部及重现性。",
+    "gap": "使用独立的插值噪声和控制速率更新，波形不逐样本匹配。"
+  },
+  "mpesmoother": {
+    "file": "MPESmoother.cpp",
+    "target": "为声部的弯音、压力及调制轮分别平滑持续变化。",
+    "result": "每个声部在起音时建立独立状态，各轴可调整响应、单独关闭平滑。",
+    "test": "performance.test.ts",
+    "check": "模拟表情阶跃，验证各轴速度、旁路和新声部无串扰。performance-browser.mjs 另验经过平滑器的长音由约 440 Hz 弯至约 880 Hz。",
+    "gap": "采用指数平滑，响应曲线与上游不同。"
+  },
+  "mpetweaker": {
+    "file": "MPETweaker.cpp",
+    "target": "分轴设置弯音、压力、调制轮的缩放与偏置。",
+    "result": "持续处理三轴输入，支持负缩放反相并限制压力及调制轮范围。",
+    "test": "performance-browser.mjs",
+    "check": "按上游先乘后加手算，弯音、压力和调制轮输入 −1.25、0.75、0.25，经指定缩放与偏置得到 3、0.25、0.625。",
+    "gap": "弯音偏置的可调范围扩展到 ±24 半音。压力和调制轮在输出前限制为 0 至 1。"
+  },
+  "noteexpression": {
+    "file": "NoteExpressionRouter.cpp",
+    "target": "五条表达式分别判断音高和力度，可将同一音送到多个输出。",
+    "result": "提供 A–E 五个独立编辑框和输出口，支持四则、比较、分组及逻辑组合，兼容原 Match 与 Reject 输出。",
+    "test": "performance.test.ts",
+    "check": "验证五路重叠分发和非法语法拦截。performance-browser.mjs 另按上游原始力度模式核对阈值 96 时，95 拒绝，96 和 127 通过。",
+    "gap": "使用受限数值表达式，未实现完整 ExprTk 函数库。v 默认使用归一化力度，切换到 MIDI 模式可按上游原始力度判断。"
+  },
+  "gridkeyboard": {
+    "file": "LaunchpadKeyboard.cpp",
+    "target": "网格键盘可切换音程、音阶、和弦、吉他、鼓等布局与分区，并支持保持音符。",
+    "result": "提供十种布局和分区音程栏。可暂按音程、独立锁住和弦音、再次点按取消、保护根音或旁路和声。支持页面触控、上游 MIDI 与录制音序。",
+    "test": "performance-browser.mjs",
+    "check": "依据上游源码手算 8×8 网格九组布局和分区的 36 个坐标，逐项核对键号和空格。页面锁住三度，保留根音得到 48、52，取消根音保护后可只发 52。另测模拟 MIDI 松开和录制音序。未运行上游程序。",
+    "gap": "和声按键盘内置音阶计算，不控制独立的外部和弦模块。未实现特定硬件灯光。"
+  }
+}

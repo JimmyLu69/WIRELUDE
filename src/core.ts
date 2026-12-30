@@ -1,0 +1,259 @@
+import { expressions, patchSchema, paramMap, nodeId } from './patch.ts'
+import { z } from 'zod'
+import { IDS, WAVES, type Edit, type Note, type Project, type TrackId } from './types.ts'
+
+const STEPS = 128
+const MAX_NOTES = 512
+const drumPitches = new Set([36, 38, 42, 46])
+const trackId = z.enum(IDS)
+const value = (min: number, max: number) => z.number().finite().min(min).max(max)
+const text = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .max(max)
+    .refine((s) => !!s.trim() && !/[\x00-\x1f\x7f]/.test(s), 'Expected a nonblank, single-line label')
+const name = text(80)
+const header = { name, bpm: value(60, 180).int(), key: text(32) }
+const controls = {
+  name,
+  muted: z.boolean(),
+  solo: z.boolean(),
+  volume: value(0, 1),
+  pan: value(-1, 1),
+  wave: z.enum(WAVES),
+  cutoff: value(80, 16000),
+  resonance: value(0.1, 12),
+  attack: value(0.001, 1),
+  release: value(0.02, 2),
+  lfoRate: value(0.1, 12),
+  lfoDepth: value(0, 1),
+  lfoTarget: z.enum(['cutoff', 'volume', 'off']),
+  delay: value(0, 1),
+}
+const notes = z
+  .array(
+    z
+      .object({
+        ...expressions,
+        step: value(0, STEPS - 1).int(),
+        pitch: value(24, 96).int(),
+        length: value(1, STEPS).int(),
+        velocity: value(0.01, 1),
+      })
+      .strict()
+      .refine((n) => n.step + n.length <= STEPS, 'Note extends beyond the loop'),
+  )
+  .max(MAX_NOTES)
+
+function checkNotes(ctx: z.RefinementCtx, id: TrackId, events: Note[], from = 0, to = STEPS) {
+  const seen = new Set<number>()
+  for (const [index, { step, pitch }] of events.entries()) {
+    const code = step * 128 + pitch
+    const message =
+      step < from || step >= to
+        ? 'Note onset outside the replacement range'
+        : id === 'drums' && !drumPitches.has(pitch)
+          ? 'Drums accept only pitches 36, 38, 42 and 46'
+          : seen.has(code)
+            ? 'Duplicate note at the same step and pitch'
+            : ''
+    if (message) {
+      ctx.addIssue({ code: 'custom', path: ['notes', index], message })
+      return
+    }
+    seen.add(code)
+  }
+}
+
+const trackSchema = z
+  .object({ id: trackId, locked: z.boolean(), ...controls, notes })
+  .strict()
+  .superRefine((track, ctx) => checkNotes(ctx, track.id, track.notes))
+const projectSchema = z
+  .object({
+    version: z.literal(1),
+    patch: patchSchema.optional(),
+    ...header,
+    tracks: z
+      .array(trackSchema)
+      .length(IDS.length)
+      .refine(
+        (tracks) => tracks.every((t, i) => t.id === IDS[i]),
+        'Expected tracks in order: ' + IDS.join(', '),
+      ),
+  })
+  .strict()
+
+const region = { track: trackId, from: value(0, STEPS - 1).int(), to: value(1, STEPS).int() }
+const hasValues = (fields: object) =>
+  Object.keys(fields).length > 0 && !Object.values(fields).includes(undefined)
+const agentOps = [
+  z.object({ op: z.literal('patch'), value: patchSchema.nullable() }).strict(),
+  z
+    .object({ op: z.literal('module'), id: nodeId, set: paramMap.refine(hasValues, 'Expected parameters') })
+    .strict(),
+  z
+    .object(header)
+    .partial()
+    .extend({ op: z.literal('project') })
+    .strict(),
+  z
+    .object({
+      op: z.literal('track'),
+      track: trackId,
+      set: z.object(controls).partial().strict().refine(hasValues, 'Expected at least one track setting'),
+    })
+    .strict(),
+  z.object({ op: z.literal('replace'), ...region, notes }).strict(),
+  z.object({ op: z.literal('transpose'), ...region, semitones: value(-72, 72).int() }).strict(),
+] as const
+
+// Use the same field definitions in MCP. All proposals still pass parseEdits before application.
+export const agentEditsSchema = z
+  .array(z.discriminatedUnion('op', [...agentOps]))
+  .min(1)
+  .max(128)
+const editsSchema = z
+  .array(
+    z
+      .discriminatedUnion('op', [
+        ...agentOps,
+        z.object({ op: z.literal('lock'), track: trackId, locked: z.boolean() }).strict(),
+      ])
+      .superRefine((edit, ctx) => {
+        if (edit.op === 'project') {
+          const { op, ...changes } = edit
+          if (!hasValues(changes))
+            ctx.addIssue({ code: 'custom', message: 'Expected at least one project setting' })
+        }
+        if (edit.op === 'replace' || edit.op === 'transpose') {
+          if (edit.from >= edit.to)
+            ctx.addIssue({ code: 'custom', message: 'Expected a nonempty range with from < to' })
+          if (edit.op === 'replace') checkNotes(ctx, edit.track, edit.notes, edit.from, edit.to)
+          else if (edit.track === 'drums') ctx.addIssue({ code: 'custom', message: 'Cannot transpose drums' })
+        }
+      }),
+  )
+  .min(1)
+  .max(128)
+
+function read<T>(schema: z.ZodType<T>, input: unknown, label: string): T {
+  const result = schema.safeParse(input)
+  if (result.success) return result.data
+  const { path, message } = result.error.issues[0]
+  throw new Error([label, ...path].join('.') + ': ' + message)
+}
+
+export function validateProject(input: unknown): Project {
+  return read(projectSchema, input, 'project')
+}
+
+export function parseEdits(input: unknown): Edit[] {
+  return read(editsSchema, input, 'edits')
+}
+
+export function applyEdits(
+  project: Project,
+  edits: unknown,
+  options: { allowLocks?: boolean } = {},
+): Project {
+  // Both schemas return deep copies, so a failed batch cannot leak partial changes.
+  const next = validateProject(project)
+  for (const edit of parseEdits(edits)) {
+    if (edit.op === 'project') {
+      const { op, ...changes } = edit
+      Object.assign(next, changes)
+      continue
+    }
+    if (edit.op === 'patch') {
+      if (edit.value) next.patch = edit.value
+      else delete next.patch
+      continue
+    }
+    if (edit.op === 'module') {
+      const node = next.patch?.nodes.find((n) => n.id === edit.id)
+      if (!node) throw Error('Unknown module ' + edit.id)
+      Object.assign(node.params, edit.set)
+      next.patch = read(patchSchema, next.patch, 'patch')
+      continue
+    }
+    const track = next.tracks[IDS.indexOf(edit.track)]
+    if (edit.op === 'lock') {
+      if (!options.allowLocks) throw new Error('Only the editor can change track locks')
+      track.locked = edit.locked
+      continue
+    }
+    const monitorOnly =
+      options.allowLocks &&
+      edit.op === 'track' &&
+      Object.keys(edit.set).every((field) => field === 'muted' || field === 'solo')
+    if (track.locked && !monitorOnly) throw new Error(track.id + ' is locked')
+    if (edit.op === 'track') {
+      Object.assign(track, edit.set)
+      continue
+    }
+    // Only the onset selects a note. Sustains that enter a range stay intact.
+    const selected = (n: Note) => n.step >= edit.from && n.step < edit.to
+    if (edit.op === 'replace') {
+      const kept = track.notes.filter((n) => !selected(n))
+      if (kept.length + edit.notes.length > MAX_NOTES)
+        throw new Error('Track exceeds ' + MAX_NOTES + ' notes')
+      // Imported projects need not be sorted. Keep all untouched events in their existing order.
+      const index = kept.findIndex((n) => n.step >= edit.to)
+      kept.splice(index === -1 ? kept.length : index, 0, ...edit.notes.toSorted((a, b) => a.step - b.step))
+      track.notes = kept
+    } else {
+      for (const note of track.notes) {
+        if (!selected(note)) continue
+        const pitch = note.pitch + edit.semitones
+        if (pitch < 24 || pitch > 96) throw new Error('Transposed pitch outside 24–96')
+        note.pitch = pitch
+      }
+    }
+  }
+  return next
+}
+
+function describe(edit: Edit): string {
+  if (edit.op === 'project') {
+    const { op, ...changes } = edit
+    return 'Project · ' + Object.keys(changes).join(', ')
+  }
+  if (edit.op === 'patch')
+    return edit.value ? 'Patch · ' + edit.value.nodes.length + ' modules' : 'Restore direct routing'
+  if (edit.op === 'module') return edit.id + ' · ' + Object.keys(edit.set).join(', ')
+  const track = edit.track[0].toUpperCase() + edit.track.slice(1)
+  if (edit.op === 'lock') return (edit.locked ? 'Lock ' : 'Unlock ') + track
+  if (edit.op === 'track') {
+    const fields = Object.keys(edit.set)
+    if (fields.length === 1 && edit.set.muted !== undefined)
+      return (edit.set.muted ? 'Mute ' : 'Unmute ') + track
+    if (fields.length === 1 && edit.set.solo !== undefined)
+      return (edit.set.solo ? 'Solo ' : 'Unsolo ') + track
+    const names = fields.slice(0, 2).map((f) => f.replace(/^lfo/, 'LFO '))
+    return track + ' · ' + names.join(', ') + (fields.length > 2 ? ' +' + (fields.length - 2) : '')
+  }
+  const first = Math.floor(edit.from / 16) + 1
+  const last = Math.ceil(edit.to / 16)
+  const span =
+    edit.from % 16 || edit.to % 16
+      ? edit.from + 1 === edit.to
+        ? 'step ' + edit.to
+        : 'steps ' + (edit.from + 1) + '–' + edit.to
+      : first === last
+        ? 'bar ' + first
+        : 'bars ' + first + '–' + last
+  const action =
+    edit.op === 'transpose'
+      ? (edit.semitones > 0 ? '+' : '') + edit.semitones + ' st'
+      : edit.notes.length
+        ? 'replace'
+        : 'clear'
+  return track + ' · ' + action + ' ' + span
+}
+
+export function summarizeEdits(edits: Edit[]): string {
+  const preview = edits.slice(0, 2).map(describe).join(' / ')
+  return edits.length > 2 ? preview + ' +' + (edits.length - 2) + ' more' : preview
+}

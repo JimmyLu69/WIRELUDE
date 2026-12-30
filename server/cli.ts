@@ -1,0 +1,60 @@
+import { readFileSync } from 'node:fs'
+import { parseEdits } from '../src/core.ts'
+import { playback, readSession, writeSession } from './client.ts'
+
+const usage = `node --import tsx server/cli.ts <command>
+  read                                  Current session including notes and pending draft
+  propose <revision> <edits> [label]    Stage one batch for A/B listening
+  apply <revision> <edits> [label]      Commit a batch immediately
+  accept|reject <revision>              Commit or discard the pending draft
+  undo|redo <revision>                  Move through committed edits
+  playback play|stop|original|preview [step]
+  modules [kind]                        List modules or get one module's ports and parameters
+  render <revision> [preview]           Export current project or draft to artifacts/
+
+edits = a JSON array, its file path, or - for stdin. Steps are absolute sixteenths (0–127).
+Read again after a conflict. Browser playback requires a click on Play first.`
+
+async function main([command, arg, data, ...rest]: string[]) {
+  if (!command || ['help', '--help', '-h'].includes(command)) return usage
+  if (command === 'read' && arg === undefined) return readSession()
+  if (command === 'modules') {
+    const { specs, inputs, outlet, taps } = await import('../src/patch.ts')
+    if (!arg) return Object.keys(specs)
+    if (!specs[arg]) throw Error('Unknown module')
+    return { ...specs[arg], inputs: inputs(arg), outlet: outlet(arg), taps: taps(arg) }
+  }
+  if (command === 'playback' && arg && !rest.length)
+    return playback(arg, data === undefined ? undefined : Number(data))
+  const revision = Number(arg)
+  if (!Number.isSafeInteger(revision) || revision < 0) throw new Error(usage)
+  const author = 'CLI'
+  switch (command) {
+    case 'render':
+      if (rest.length || (data !== undefined && data !== 'preview')) throw Error(usage)
+      return (await import('./render.ts')).bounce(revision, data === 'preview')
+    case 'apply':
+    case 'propose': {
+      if (!data) throw new Error(usage)
+      const json = data.trimStart().startsWith('[') ? data : readFileSync(data === '-' ? 0 : data, 'utf8')
+      const edits = parseEdits(JSON.parse(json.trim()))
+      return writeSession({ type: command, revision, author, edits, label: rest.join(' ') || undefined })
+    }
+    case 'undo':
+    case 'redo':
+    case 'accept':
+    case 'reject':
+      if (data !== undefined) throw new Error(usage)
+      return writeSession({ type: command, revision, author })
+    default:
+      throw new Error(usage)
+  }
+}
+
+try {
+  const result = await main(process.argv.slice(2))
+  console.log(typeof result === 'string' ? result : JSON.stringify(result))
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error))
+  process.exitCode = 1
+}

@@ -1,0 +1,1025 @@
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { createRoot } from 'react-dom/client'
+import { sampleCommand } from './media-kit.ts'
+import {
+  ChevronDown,
+  CloudCheck,
+  Copy,
+  Download,
+  FileJson,
+  FilePlus2,
+  Headphones,
+  Keyboard,
+  Link,
+  LoaderCircle,
+  Music2,
+  Pause,
+  Pencil,
+  Play,
+  Repeat2,
+  Share2,
+  SkipBack,
+  Sparkles,
+  Square,
+  Terminal,
+  Upload,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react'
+import { performanceIO, stopInput } from './patchAudio.ts'
+import { reconcileControllers } from './controllers.ts'
+import { MidiHub } from './MidiHub.tsx'
+import { PatchView } from './PatchView.tsx'
+import { stepsFor } from './patch.ts'
+import { Arrangement, type Patch } from './Arrangement.tsx'
+import { Agent } from './Agent.tsx'
+import { openPortable, portableCopy, readSnapshot } from './portable.ts'
+import { Rack, type Page } from './Rack.tsx'
+import { NumberField, Slider, Modal } from './Controls.tsx'
+import { Engine, exportWav } from './audio.ts'
+import { demoProject } from './demo.ts'
+import { validateProject, applyEdits } from './core.ts'
+import { changes } from './cherry.ts'
+import { mono, msg, download, findTrack, request, makeLink, readLink, type Send } from './util.ts'
+import type { TrackId, Project, Action, Session, Edit } from './types.ts'
+import '@fontsource/ibm-plex-mono/latin-500.css'
+import './styles.css'
+import './panels.css'
+
+const portable = !!(window as Window & { __WIRELUDE_PORTABLE__?: boolean }).__WIRELUDE_PORTABLE__
+import { syncScripts } from './scriptHost.ts'
+const engine = new Engine()
+type Dialog = 'connect' | 'rename' | 'share' | 'new' | 'demo' | 'keyboard' | 'fork' | null
+type ClockSignal = { bpm: number; beat: number; at: number; running: boolean; source: string }
+type Playback = { command: 'preview' | 'original' | 'stop' | 'play'; step?: number }
+const initial: Session = {
+  revision: -1,
+  project: demoProject(),
+  draft: null,
+  canUndo: false,
+  canRedo: false,
+  activity: [],
+}
+function App() {
+  const [s, setS] = useState(initial)
+  const [connected, setConnected] = useState(false)
+  const [preview, setPreview] = useState(false)
+  const [sessionBusy, setBusy] = useState(false)
+  const [live, setLive] = useState<{ revision: number; project: Project } | null>(null)
+  const [selected, select] = useState<TrackId>('bass')
+  const [page, setPage] = useState<Page>('Devices')
+  const [bar, setBar] = useState(0)
+  const [step, setStep] = useState(0)
+  const [playing, setPlaying] = useState(false)
+  const [region, setRegion] = useState<[number, number]>()
+  const [recordingInput, showInput] = useState(false)
+  useEffect(() => {
+    const change = () => showInput(!!performanceIO.input?.active)
+    window.addEventListener('inputchange', change)
+    window.addEventListener('pagehide', stopInput)
+    return () => {
+      window.removeEventListener('inputchange', change)
+      window.removeEventListener('pagehide', stopInput)
+    }
+  }, [])
+  const [loop, setLoop] = useState(true)
+  const [master, setMaster] = useState(0.8)
+  const [toast, setToast] = useState('')
+  const timer = useRef<number | undefined>(undefined)
+  const [dialog, setDialog] = useState<Dialog>(null)
+  const [menu, setMenu] = useState<'project' | 'export' | null>(null)
+  const [external, setExternal] = useState(false)
+  const [extBpm, setExtBpm] = useState<number>()
+  const sync = useRef<(t: ClockSignal) => void>(() => {})
+  const [modular, setModular] = useState(location.hash === '#modular')
+  const [showAgent, setShowAgent] = useState(false)
+  const [shared, setShared] = useState<Project | null>(null)
+  const [title, setTitle] = useState('')
+  const [link, setLink] = useState('')
+  const [rendering, setRendering] = useState(false)
+  const [audition, setAudition] = useState(false)
+  const [status, setStatus] = useState('')
+  const wrapper = useRef<HTMLDivElement>(null)
+  const file = useRef<HTMLInputElement>(null)
+  const clock = useRef<HTMLDivElement>(null)
+  const playToken = useRef(0)
+  const lastMaster = useRef(0.8)
+  const unlocked = useRef(false)
+  const local = useRef<null | { dispatch: (a: Action) => Session; close: () => void }>(null)
+  const notify = useCallback((message: string) => {
+    clearTimeout(timer.current)
+    setToast(message)
+    timer.current = window.setTimeout(() => setToast(''), 4200)
+  }, [])
+  const sessionRef = useRef<Session>(initial)
+  const inFlight = useRef(false)
+  const [omitted, setOmitted] = useState<string[]>([])
+  const diff = useMemo(() => (s.draft ? changes(s.project, s.draft.project) : []), [s])
+  const picked = useMemo(() => diff.filter((c) => !omitted.includes(c.id)), [diff, omitted])
+  const draftProject = useMemo(() => {
+    if (!omitted.length) return s.draft?.project
+    if (!picked.length) return s.project
+    try {
+      return applyEdits(
+        s.project,
+        picked.map((c) => c.edit),
+      )
+    } catch {
+      return null
+    }
+  }, [s, omitted, picked])
+  const original =
+    preview && draftProject ? draftProject : live && live.revision === s.revision ? live.project : s.project
+  const project = useMemo(
+    () => (external && extBpm ? { ...original, bpm: extBpm } : original),
+    [external, extBpm, original],
+  )
+  useEffect(() => {
+    syncScripts(project.patch)
+    reconcileControllers(
+      project.patch,
+      playing
+        ? (id, note) => {
+            engine.trigger(id, note)
+          }
+        : undefined,
+    )
+  }, [project.patch, playing])
+  useEffect(() => {
+    if (recordingInput && !project.patch?.nodes.some((n) => n.kind === 'input' && !n.bypass)) stopInput()
+  }, [recordingInput, project.patch])
+  const span = stepsFor(project.patch)
+  const unit = project.patch?.beatUnit ?? 4
+  const stride = 16 / unit
+  const barSize = (project.patch?.beats ?? 4) * stride
+  useEffect(() => {
+    setRegion(undefined)
+  }, [barSize, span])
+  const track = findTrack(project, selected)
+  const dragRevision = useRef<number | null>(null)
+
+  const receive = useCallback(
+    (session: Session) => {
+      if (session.revision <= sessionRef.current.revision) return
+      const before = sessionRef.current
+      sessionRef.current = session
+      setLive(null)
+      setS(session)
+      setPreview(false)
+      setOmitted(
+        portable && before.revision < 0 && session.revision === 1 ? (readSnapshot()?.omitted ?? []) : [],
+      )
+      if (before.revision < 0 && portable && session.project.patch) setModular(true)
+      if (session.draft) {
+        setShowAgent(true)
+      }
+      if (
+        before.revision >= 0 &&
+        !session.draft &&
+        session.activity[0] &&
+        session.activity[0].author !== 'Studio'
+      ) {
+        notify(session.activity[0].author + ' · ' + session.activity[0].label)
+      }
+    },
+    [notify],
+  )
+
+  const send: Send = useCallback(
+    async (action, revision = sessionRef.current.revision) => {
+      if (inFlight.current) {
+        notify('Finishing the last edit…')
+        setLive(null)
+        return null
+      }
+      if (revision < 0) return null
+      inFlight.current = true
+      setBusy(true)
+      try {
+        const body = { ...action, revision } as Action
+        const next = local.current ? local.current.dispatch(body) : await request<Session>('action', body)
+        receive(next)
+        return next
+      } catch (e) {
+        setLive(null)
+        notify(msg(e))
+        if (!portable)
+          request<Session>('session')
+            .then(receive)
+            .catch(() => {})
+        return null
+      } finally {
+        inFlight.current = false
+        setBusy(false)
+      }
+    },
+    [receive, notify],
+  )
+
+  function apply(edit: Edit) {
+    void send({ type: 'apply', edits: [edit] }, s.revision)
+  }
+  const patch: Patch = (id, values, commit = true) => {
+    const e: Edit = { op: 'track', track: id, set: values }
+    if (!commit) {
+      dragRevision.current ??= s.revision
+      try {
+        setLive({ revision: dragRevision.current, project: applyEdits(s.project, [e], { allowLocks: true }) })
+      } catch {}
+    } else {
+      const v = dragRevision.current ?? s.revision
+      dragRevision.current = null
+      const current = findTrack(s.project, id)
+      if (
+        v === s.revision &&
+        Object.entries(values).every(([k, value]) => current[k as keyof typeof current] === value)
+      ) {
+        setLive(null)
+        return
+      }
+      void send({ type: 'apply', edits: [e] }, v)
+    }
+  }
+  const paint = useCallback(
+    (position: number) => {
+      wrapper.current?.style.setProperty('--head', ((position % 128) / 128) * 100 + '%')
+      if (clock.current) {
+        const text =
+          mono(1 + Math.floor(position / barSize)) +
+          '.' +
+          mono(1 + Math.floor((position % barSize) / stride)) +
+          '.' +
+          mono(1 + (Math.floor(position) % stride))
+        if (clock.current.textContent !== text) clock.current.textContent = text
+      }
+    },
+    [barSize, stride],
+  )
+  function halt(reset = true) {
+    const pos = playing ? engine.getStep() : step
+    playToken.current++
+    if (performanceIO.input) stopInput()
+    engine.stop()
+    setPlaying(false)
+    setStep(reset ? 0 : pos)
+    paint(reset ? 0 : pos)
+  }
+  async function play(p: Project, from: number) {
+    const key = ++playToken.current
+    setStep(from)
+    paint(from)
+    setPlaying(true)
+    try {
+      await engine.play(p, from)
+      unlocked.current = true
+    } catch (e) {
+      if (key === playToken.current) {
+        setPlaying(false)
+        notify('Audio unavailable. ' + msg(e))
+      }
+    }
+  }
+  function toggle() {
+    if (playing) halt(false)
+    else
+      void play(
+        project,
+        region && loop && (step < region[0] * barSize || step >= region[1] * barSize)
+          ? region[0] * barSize
+          : step,
+      )
+  }
+  function seek(pos: number) {
+    setStep(pos)
+    paint(pos)
+    setBar(Math.floor(pos / 16) % 8)
+    if (playing) void play(project, pos)
+  }
+  function compare(draft: boolean, from?: number) {
+    const latest = sessionRef.current
+    const start = from ?? (picked.find((c) => c.bar !== undefined)?.bar ?? bar) * 16
+    const candidate = latest.revision === s.revision ? draftProject : latest.draft?.project
+    setPreview(draft)
+    void play(draft && candidate ? candidate : latest.project, start)
+  }
+  sync.current = ({ bpm, beat, at, running }) => {
+    if (!external || !unlocked.current) return
+    if (!running) {
+      if (playing) halt()
+      return
+    }
+    const target = ((((beat + ((Date.now() - at) * bpm) / 60000) * 4) % span) + span) % span
+    const gap = Math.abs(engine.getStep() - target)
+    const tempo = Math.round(bpm)
+    setExtBpm(tempo)
+    if (!playing || tempo !== project.bpm || Math.min(gap, span - gap) > 0.65)
+      void play({ ...project, bpm: tempo }, target)
+  }
+  const inbound = useRef<(_: Playback) => void>(() => {})
+  inbound.current = ({ command, step: from }) => {
+    if (command === 'stop') {
+      halt()
+      return
+    }
+    if (!unlocked.current) {
+      notify('Press Play once to enable playback from agents.')
+      return
+    }
+    if (command === 'preview' || command === 'original') compare(command === 'preview', from ?? 0)
+    else void play(project, from ?? 0)
+  }
+
+  useEffect(() => {
+    if (portable) {
+      local.current = openPortable(receive)
+      setConnected(true)
+      return () => {
+        local.current?.close()
+      }
+    }
+    const events = new EventSource('/api/events')
+    events.onmessage = (e) => {
+      receive(JSON.parse(e.data))
+      setConnected(true)
+    }
+    events.onerror = () => setConnected(false)
+    events.addEventListener('sync', (e) => sync.current(JSON.parse(e.data)))
+    events.addEventListener('playback', (e) => inbound.current(JSON.parse(e.data)))
+    events.addEventListener('samplePlayer', (e) => sampleCommand(JSON.parse(e.data)))
+    return () => events.close()
+  }, [receive, notify])
+  useEffect(() => {
+    engine.update(project)
+    document.title = project.name + ' · WIRELUDE'
+  }, [project])
+  useEffect(() => {
+    engine.setMaster(master)
+    if (master > 0.01) lastMaster.current = master
+  }, [master])
+  useEffect(() => {
+    const meters = Array.from(document.querySelectorAll<HTMLElement>('.meter i'))
+    let frame: number,
+      prev = -1
+    function draw() {
+      const pos = engine.getStep()
+      if (
+        region &&
+        loop &&
+        !external &&
+        (pos >= region[1] * barSize || (prev > span * 0.75 && pos < span * 0.25 && region[0] > 0))
+      ) {
+        void play(project, region[0] * barSize)
+        prev = -1
+        frame = requestAnimationFrame(draw)
+        return
+      }
+      if (!loop && prev > span * 0.7 && pos < span * 0.3) {
+        halt()
+        return
+      }
+      prev = pos
+      paint(pos)
+      const values = engine.getLevels()
+      meters.forEach((el, i) => (el.style.height = 3 + values[i] * 21 + 'px'))
+      frame = requestAnimationFrame(draw)
+    }
+    if (playing) draw()
+    else {
+      paint(step)
+      meters.forEach((el) => (el.style.height = '3px'))
+    }
+    return () => cancelAnimationFrame(frame)
+  }, [playing, step, loop, paint, span, region, barSize, external, project])
+  useEffect(() => {
+    const close = (e: PointerEvent) => {
+      if (!(e.target as HTMLElement).closest('.popup-parent')) setMenu(null)
+    }
+    window.addEventListener('pointerdown', close)
+    return () => window.removeEventListener('pointerdown', close)
+  }, [])
+  function undo() {
+    void send({ type: 'undo' }, s.revision)
+  }
+  function redo() {
+    void send({ type: 'redo' }, s.revision)
+  }
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (
+        dialog ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement).tagName)
+      )
+        return
+      if (e.code === 'Space') {
+        e.preventDefault()
+        if (!e.repeat) toggle()
+      }
+      if (e.key === 'Escape') {
+        setMenu(null)
+        setShowAgent(false)
+      }
+      if (e.key === '?' && !e.metaKey && !e.ctrlKey) setDialog('keyboard')
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        if (e.shiftKey) {
+          if (s.canRedo) redo()
+        } else if (s.canUndo) undo()
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        saveJson()
+      }
+      if (e.key === 'Home') {
+        e.preventDefault()
+        seek(0)
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  })
+  const baseName = project.name.replace(/[^\p{L}\p{N} _-]/gu, '_').trim() || 'Wirelude'
+  function saveJson() {
+    download(new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' }), baseName + '.json')
+    setMenu(null)
+  }
+  async function saveWav() {
+    setRendering(true)
+    setMenu(null)
+    try {
+      const blob = await exportWav(project, master)
+      download(blob, baseName + '.wav')
+      notify('Exported 48 kHz stereo WAV')
+    } catch (e) {
+      notify(msg(e))
+    } finally {
+      setRendering(false)
+    }
+  }
+  async function shareFile() {
+    setStatus('Preparing portable project…')
+    try {
+      download(await portableCopy(s, omitted, portable), baseName + (s.draft ? ' — Review' : '') + '.html')
+      setStatus('Saved an offline copy. Send the HTML file to your collaborator.')
+    } catch (e) {
+      setStatus(msg(e))
+    }
+  }
+  function closeDialog() {
+    setDialog(null)
+    setStatus('')
+    if (audition) {
+      engine.stop()
+      setAudition(false)
+      setStep(0)
+    }
+    if (dialog === 'fork' && location.hash.startsWith('#patch='))
+      history.replaceState(null, '', location.pathname)
+  }
+  async function load(p: Project) {
+    const result = await send({ type: 'load', project: p }, s.revision)
+    if (result) {
+      halt()
+      setRegion(undefined)
+      setModular(!!p.patch)
+      setBar(0)
+      select('bass')
+      setPage('Devices')
+      closeDialog()
+    }
+  }
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text)
+      setStatus('Copied to clipboard.')
+    } catch {
+      setStatus('Select the text, then use Ctrl+C to copy.')
+    }
+  }
+  useEffect(() => {
+    async function openLink() {
+      if (location.hash === '#modular') {
+        setModular(true)
+        return
+      }
+      if (!location.hash.startsWith('#patch=')) return
+      try {
+        const p = validateProject(await readLink(location.hash))
+        setShared(p)
+        setDialog('fork')
+      } catch {
+        notify('This link does not contain a valid project.')
+      }
+    }
+    void openLink()
+    window.addEventListener('hashchange', openLink)
+    return () => window.removeEventListener('hashchange', openLink)
+  }, [])
+  const auditionCopy = async () => {
+    if (!shared) return
+    if (audition) {
+      engine.stop()
+      setAudition(false)
+      return
+    }
+    halt()
+    try {
+      await engine.play(shared, 0)
+      setAudition(true)
+    } catch (e) {
+      notify(msg(e))
+    }
+  }
+  function choosePage(p: Page) {
+    setPage(p)
+  }
+  const projectMenu = (d: Dialog) => {
+    setMenu(null)
+    setDialog(d)
+    setTitle(d === 'rename' ? s.project.name : 'Untitled')
+  }
+  if (s.revision === -1)
+    return (
+      <main className="splash">
+        <img src="/mark.svg" alt="" />
+        WIRELUDE <LoaderCircle className="spin" />
+        <small>{toast || 'Connecting to studio…'}</small>
+      </main>
+    )
+  return (
+    <div className="app" ref={wrapper}>
+      <MidiHub {...{ engine, project, playing, send, notify, sessionRef, inFlight, preview, connected }} />
+      <header>
+        <div className="header-left">
+          <div className="wordmark">
+            <img src="/mark.svg" alt="" />
+            WIRELUDE
+          </div>
+          <i className="divider" />
+          <div className="popup-parent">
+            <button
+              className="project-open"
+              aria-label="Project menu"
+              onClick={() => setMenu(menu === 'project' ? null : 'project')}
+            >
+              <span>{project.name}</span>
+              <ChevronDown size={14} />
+            </button>
+            {menu === 'project' && (
+              <div className="menu project-menu">
+                <button onClick={() => projectMenu('new')}>
+                  <FilePlus2 />
+                  New project
+                </button>
+                <button onClick={() => projectMenu('rename')}>
+                  <Pencil />
+                  Rename project
+                </button>
+                <button
+                  onClick={() => {
+                    file.current?.click()
+                    setMenu(null)
+                  }}
+                >
+                  <Upload />
+                  Open JSON file
+                </button>
+                <button onClick={saveJson}>
+                  <FileJson />
+                  Save JSON copy
+                </button>
+                <button onClick={() => projectMenu('demo')}>
+                  <Music2 />
+                  Load demo
+                </button>
+                <hr />
+                <button onClick={() => projectMenu('connect')}>
+                  <Terminal />
+                  Agent setup
+                </button>
+                <button onClick={() => projectMenu('keyboard')}>
+                  <Keyboard />
+                  Keyboard shortcuts
+                </button>
+              </div>
+            )}
+          </div>
+          <span
+            className="sync"
+            title={connected ? 'Auto-saved locally · revision ' + s.revision : 'Reconnecting…'}
+          >
+            {connected && !sessionBusy ? (
+              <CloudCheck size={16} />
+            ) : (
+              <LoaderCircle className="spin" size={15} />
+            )}
+          </span>
+        </div>
+        <div className="transport">
+          <div className="transport-buttons">
+            <button
+              className="icon"
+              aria-label="Back to start"
+              title="Back to start (Home)"
+              onClick={() => seek(0)}
+            >
+              <SkipBack fill="currentColor" size={15} />
+            </button>
+            <button
+              className="play"
+              aria-label={playing ? 'Pause' : 'Play'}
+              title="Play / pause (Space)"
+              onClick={toggle}
+            >
+              {playing ? <Pause fill="currentColor" size={17} /> : <Play fill="currentColor" size={17} />}
+            </button>
+            <button className="icon" aria-label="Stop" onClick={() => halt()} title="Stop">
+              <Square fill="currentColor" size={14} />
+            </button>
+            <button
+              className={'icon loop ' + (loop ? 'active' : '')}
+              aria-label="Loop"
+              aria-pressed={loop}
+              title="Loop"
+              onClick={() => setLoop(!loop)}
+            >
+              <Repeat2 size={18} />
+            </button>
+          </div>
+          <div className="readouts">
+            <div className="clock" ref={clock} title="Bar · Beat · Sixteenth">
+              01.01.01
+            </div>
+            <i />
+            <label>
+              <NumberField
+                label="Tempo"
+                min={60}
+                max={180}
+                value={project.bpm}
+                save={(bpm) => apply({ op: 'project', bpm })}
+              />
+              BPM
+            </label>
+            <i />
+            <div className="time-sig">
+              {barSize / stride}/{unit}
+            </div>
+          </div>
+        </div>
+        <div className="header-right">
+          <button className="icon mobile-agent" onClick={() => setShowAgent(true)} aria-label="Open agent">
+            <Sparkles />
+          </button>
+          <button
+            className="share-button"
+            aria-label="Share"
+            onClick={async () => {
+              setMenu(null)
+              setLink('')
+              setDialog('share')
+              try {
+                setLink(await makeLink(project))
+              } catch (e) {
+                setStatus(msg(e))
+              }
+            }}
+          >
+            <Share2 size={15} />
+            <span>Share</span>
+          </button>
+          <div className="popup-parent">
+            <button
+              className="primary export"
+              aria-label="Export"
+              disabled={rendering}
+              onClick={() => setMenu(menu === 'export' ? null : 'export')}
+            >
+              {rendering ? <LoaderCircle className="spin" size={15} /> : <Download size={15} />}
+              <span>{rendering ? 'Rendering' : 'Export'}</span>
+              <ChevronDown size={13} />
+            </button>
+            {menu === 'export' && (
+              <div className="menu export-menu">
+                <button onClick={saveWav}>
+                  <Headphones />
+                  Stereo WAV <small>48 kHz</small>
+                </button>
+                <button onClick={saveJson}>
+                  <FileJson />
+                  Project JSON
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+      <div className={'workspace' + (modular ? ' is-patch' : '') + (showAgent ? ' show-agent' : '')}>
+        {modular ? (
+          <PatchView
+            seek={seek}
+            region={region}
+            setRegion={(r) => {
+              setRegion(r)
+              if (r) setLoop(true)
+            }}
+            {...{ step, project, s, engine, preview, playing, notify, undo, redo }}
+            commit={(value, label, bpm, key) =>
+              void send(
+                {
+                  type: 'apply',
+                  edits: [
+                    { op: 'patch', value },
+                    ...(bpm == null && key == null ? [] : [{ op: 'project' as const, bpm, key }]),
+                  ],
+                  label,
+                },
+                s.revision,
+              )
+            }
+            agent={() => setShowAgent(true)}
+            restart={() => void play(project, engine.getStep())}
+            back={() => setModular(false)}
+          />
+        ) : (
+          <main>
+            <Arrangement
+              openPatch={() => {
+                setModular(true)
+                setShowAgent(false)
+              }}
+              {...{ project, selected, select, patch, apply, preview, bar, undo, redo }}
+              onPosition={seek}
+              onEdit={(trackId, i) => {
+                select(trackId)
+                setBar(i)
+                setPage('Notes')
+              }}
+              canUndo={s.canUndo}
+              canRedo={s.canRedo}
+            />
+            <Rack {...{ project, track, patch, apply, page, preview, bar, setBar }} setPage={choosePage} />
+          </main>
+        )}
+        {showAgent && (
+          <button aria-label="Close panel" className="scrim" onClick={() => setShowAgent(false)} />
+        )}
+        <Agent
+          {...{ s, send, notify, connected, preview, diff, omitted, setOmitted }}
+          valid={draftProject !== null}
+          staticMode={portable}
+          current={selected}
+          close={() => setShowAgent(false)}
+          listen={compare}
+          openSettings={() => setDialog('connect')}
+        />
+      </div>
+      <footer>
+        <div className="lineup">
+          <i className={'status-dot' + (connected ? ' ok' : '')} />
+          {connected ? (portable ? 'Local project' : 'Studio online') : 'Reconnecting…'}
+          <i className="divider" />
+          <span>{project.key}</span>
+          <i className="divider" />
+          {recordingInput ? (
+            <button style={{ color: '#ff8c79' }} onClick={stopInput}>
+              ● Mic on · turn off
+            </button>
+          ) : (
+            <span>1/16 grid</span>
+          )}
+          {!portable && (
+            <button
+              className={external ? 'mint' : ''}
+              title="Follow local clock bridge after pressing Play once"
+              aria-pressed={external}
+              onClick={() => {
+                setExtBpm(undefined)
+                setExternal(!external)
+                if (!external) notify('Following the local clock bridge. Press Play once to enable audio.')
+              }}
+            >
+              External sync {external ? 'on' : 'off'}
+            </button>
+          )}
+          {s.draft && <b className="mint">{preview ? 'B · Draft' : 'A · Original'}</b>}
+        </div>
+        <div className="lineup end">
+          <button title="Keyboard shortcuts" onClick={() => setDialog('keyboard')}>
+            <Keyboard size={15} />
+            <span>Shortcuts</span>
+          </button>
+          <i className="divider" />
+          <button
+            className="vol-toggle"
+            aria-label="Master mute"
+            onClick={() => setMaster(master ? 0 : lastMaster.current)}
+          >
+            {master ? <Volume2 size={15} /> : <VolumeX size={15} />}
+          </button>
+          <Slider min={0} max={1} value={master} label="Master level" set={(v) => setMaster(v)} />
+          <span>{Math.round(master * 100)}%</span>
+        </div>
+      </footer>
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+          <button aria-label="Dismiss" onClick={() => setToast('')}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+      <input
+        ref={file}
+        hidden
+        type="file"
+        accept=".json,application/json"
+        onChange={async (e) => {
+          const f = e.target.files?.[0]
+          e.target.value = ''
+          if (!f) return
+          try {
+            if (f.size > 1048576) throw Error('File too large')
+            setShared(validateProject(JSON.parse(await f.text())))
+            setDialog('fork')
+          } catch (err) {
+            notify('Invalid project. ' + msg(err))
+          }
+        }}
+      />
+      {dialog && (
+        <Modal
+          title={
+            {
+              new: 'New project',
+              demo: 'Load Night Signal',
+              rename: 'Rename project',
+              share: 'Share this version',
+              fork: 'Open project',
+              connect: 'Connect an agent',
+              keyboard: 'Keyboard shortcuts',
+            }[dialog]
+          }
+          onClose={closeDialog}
+        >
+          {dialog === 'connect' ? (
+            <>
+              <p>
+                {portable
+                  ? 'This portable copy supports manual changes and Quick edits. Run the Node studio to use agents.'
+                  : 'Use the agent picker to send prompts and project notes to your signed-in CLI. This uses your provider account. Changes come back as drafts.'}
+              </p>
+              <h4>Terminal / MCP</h4>
+              <p>
+                Open the WIRELUDE folder in Codex or Claude Code and enable its project MCP server. For other
+                clients, run this stdio command from the project folder.
+              </p>
+              <button className="command" onClick={() => copy('node --import tsx server/mcp.ts')}>
+                node --import tsx server/mcp.ts <Copy size={14} />
+              </button>
+              <h4>Command line</h4>
+              <button className="command" onClick={() => copy('npm run cli -- read')}>
+                npm run cli -- read <Copy size={14} />
+              </button>
+              <p>
+                Press Play once to allow remote playback. To enable the composer, install the Codex or Claude
+                Code CLI, sign in, then restart the studio.
+              </p>
+            </>
+          ) : dialog === 'keyboard' ? (
+            <div className="shortcuts">
+              {Object.entries({
+                'Play / pause': 'Space',
+                'Back to start': 'Home',
+                Undo: 'Ctrl / ⌘ Z',
+                Redo: 'Ctrl / ⌘ Shift Z',
+                'Save project file': 'Ctrl / ⌘ S',
+                'Open note editor': 'Double-click clip',
+                'Find patch module': '/',
+                'Fit patch': '0',
+                'Fine-tune knob': 'Shift + drag',
+                'Show shortcuts': '?',
+              }).map(([label, k]) => (
+                <div key={label}>
+                  {label}
+                  <kbd>{k}</kbd>
+                </div>
+              ))}
+            </div>
+          ) : dialog === 'share' ? (
+            <>
+              <h4>{s.draft ? 'Send both versions' : 'Send a playable project'}</h4>
+              <p>
+                {s.draft
+                  ? 'Save the original, every proposed change and your selection in one file. Recipients can preview and keep individual changes offline.'
+                  : 'Save your instruments, arrangement and a working copy of the studio in one file. Anyone can open and edit a copy offline.'}
+              </p>
+              <button className="primary" onClick={shareFile}>
+                <Download size={15} />
+                {s.draft ? 'Download review HTML' : 'Download playable HTML'}
+              </button>
+              <h4>Current sound only</h4>
+              <p>
+                Copy a link for this computer or move the project to another studio as JSON. Neither option
+                includes the other version.
+              </p>
+              {link && (
+                <input
+                  aria-label="Local link"
+                  className="text-input"
+                  value={link}
+                  readOnly
+                  onFocus={(e) => e.target.select()}
+                />
+              )}
+              <div className="row decisions">
+                <button className="subtle" onClick={saveJson}>
+                  Save JSON
+                </button>
+                <button className="primary" disabled={!link} onClick={() => copy(link)}>
+                  <Link size={15} />
+                  Copy local link
+                </button>
+              </div>
+            </>
+          ) : dialog === 'fork' && shared ? (
+            <>
+              <h3>{shared.name}</h3>
+              <p>
+                {shared.key} · {shared.bpm} BPM · {shared.patch?.bars ?? 8} bars. Open a copy in this studio.
+                Your last project remains available via Undo.
+              </p>
+              <div className="row decisions">
+                <button className="subtle" onClick={auditionCopy}>
+                  {audition ? 'Stop' : 'Preview'}
+                </button>
+                <button className="primary" onClick={() => load(shared)}>
+                  Open copy
+                </button>
+              </div>
+            </>
+          ) : dialog === 'demo' ? (
+            <>
+              <p>
+                Restore the original 8-bar arrangement and its instruments. Use Undo to bring back your
+                current project.
+              </p>
+              <button className="primary" onClick={() => load(demoProject())}>
+                Load demo
+              </button>
+            </>
+          ) : (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault()
+                if (!title.trim()) return
+                if (dialog === 'new') {
+                  const blank = demoProject()
+                  blank.name = title.trim()
+                  blank.tracks.forEach((t) => (t.notes = []))
+                  await load(blank)
+                } else if (await send({ type: 'apply', edits: [{ op: 'project', name: title.trim() }] }))
+                  closeDialog()
+              }}
+            >
+              <input
+                className="text-input"
+                maxLength={80}
+                value={title}
+                placeholder="Project name"
+                aria-label="Project name"
+                onChange={(e) => setTitle(e.target.value)}
+                autoFocus
+                onFocus={(e) => e.target.select()}
+              />
+              {dialog === 'new' && (
+                <p>
+                  Start with four synth tracks and an empty timeline. Your last project can be restored with
+                  Undo.
+                </p>
+              )}
+              <button className="primary" type="submit" disabled={!title.trim()}>
+                {dialog === 'new' ? 'Create project' : 'Save name'}
+              </button>
+            </form>
+          )}
+          {status && <small className="mint">{status}</small>}
+        </Modal>
+      )}
+    </div>
+  )
+}
+
+if (portable && location.hash === '#render') {
+  Object.assign(window, {
+    async renderWirelude(raw: unknown) {
+      const wav = await exportWav(validateProject(raw))
+      const bytes = new Uint8Array(await wav.arrayBuffer())
+      let data = ''
+      for (let i = 0; i < bytes.length; i += 8192) data += String.fromCharCode(...bytes.subarray(i, i + 8192))
+      return btoa(data)
+    },
+  })
+} else createRoot(document.getElementById('root')!).render(<App />)

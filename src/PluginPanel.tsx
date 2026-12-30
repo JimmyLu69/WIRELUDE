@@ -1,0 +1,68 @@
+import { useReducer, useState, useEffect } from 'react'
+import type { PatchNode } from './patchTypes.ts'
+import { watchPlugin, pluginStatus, connectPlugin, disconnectPlugin, isStudio } from './plugin.ts'
+
+export function PluginPanel({ node }: { node: PatchNode; restart: () => void }) {
+  const [code, input] = useState('')
+  const [error, setError] = useState('')
+  const [, refresh] = useReducer((v) => v + 1, 0)
+  useEffect(() => watchPlugin(refresh), [])
+  useEffect(() => {
+    input('')
+    setError('')
+  }, [node.id])
+  const status = pluginStatus(node.id)
+  if (!isStudio())
+    return (
+      <small>
+        Live VST3 needs the local studio. Use a recorded sample or bypass the module in this copy.
+      </small>
+    )
+  return (
+    <>
+      <small role="status" style={{ overflowWrap: 'anywhere' }}>
+        {error || status.message}
+      </small>
+      {!status.connected ? (
+        <>
+          <small>
+            Start scripts/plugin.py locally. Pair to send audio to an effect or note events to an instrument.
+            Playback stop or a graph change ends the connection.
+          </small>
+          <input
+            style={{ minWidth: 0, width: '100%', boxSizing: 'border-box' }}
+            aria-label="Plugin pairing code"
+            type="password"
+            autoComplete="off"
+            placeholder="Paste local pairing code"
+            value={code}
+            onChange={(e) => {
+              input(e.target.value)
+              setError('')
+            }}
+          />
+          <button
+            type="button"
+            className="pt-btn"
+            disabled={!status.available || !code.trim()}
+            onClick={() => {
+              try {
+                connectPlugin(node.id, code)
+                input('')
+                setError('')
+              } catch (e) {
+                setError((e as Error).message)
+              }
+            }}
+          >
+            Connect plugin
+          </button>
+        </>
+      ) : (
+        <button type="button" className="pt-btn" onClick={() => disconnectPlugin(node.id)}>
+          Disconnect plugin
+        </button>
+      )}
+    </>
+  )
+}

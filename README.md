@@ -1,0 +1,79 @@
+# WIRELUDE
+
+**An agent-native modular music workstation** · 本机浏览器音乐工作站
+
+[![CI](https://github.com/JimmyLu69/WIRELUDE/actions/workflows/ci.yml/badge.svg)](https://github.com/JimmyLu69/WIRELUDE/actions/workflows/ci.yml)
+[Releases](https://github.com/JimmyLu69/WIRELUDE/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [GPL-3.0-only](LICENSE)
+
+Build a patch in the browser, lock a track and ask Codex, Claude Code or another MCP client to propose a variation. Audition it against your original, then keep just the notes or settings you like. The editor, synthesis and project history run locally. A model is optional.
+
+![WIRELUDE playing the four-track Modular band patch in a browser](docs/studio.png)
+
+### Quick start
+
+Use Node.js 22.12+ and Chrome or Edge. From a terminal run
+
+```sh
+git clone https://github.com/JimmyLu69/WIRELUDE.git
+cd WIRELUDE
+npm ci
+npm run build
+npm start
+```
+
+Open [the patch canvas](http://127.0.0.1:4317/#modular) and press Play. In a second terminal, run `npm run cli -- read` from this folder to inspect the shared session. See [AGENTS.md](AGENTS.md) for the MCP editing protocol. To use the standalone editor without the local server, open `dist/Wirelude.html` after building.
+
+### 中文指南
+
+WIRELUDE 让你和自己的编码 Agent 编辑同一份音乐工程。你可以先调好贝斯，锁住主旋律，请 Agent 提议一版新结尾，再只留下其中一小节鼓或一个滤波器参数。合成器、鼓声、乐句和界面都在本地运行，不需要 Bespoke、外部音源或插件。
+
+## 进入模块化工作站
+
+[直接打开 Patch 画布](http://127.0.0.1:4317/#modular)。已有工程也可通过 Arrangement 旁的 **Patch** 进入。先在 **Patches** 选择 **Modular band · 4 tracks**，再按空格播放。这个预设会替换当前接线，可以撤销。顶栏 **Stems** 可录音和导出分轨。
+
+- [画布与创作指南](docs/modular.md) 包括模块、接线、自动化、采样、现场演奏、录音和脚本。
+- [与 Bespoke Synth 1.3.0 的逐项对照](docs/parity.md) 列出 251 个注册项的对应能力、差异和验证范围。这是独立实现，不含其引擎、音源、预设或工程解析器。
+- [60 项功能核验](docs/verification.md) 包含对照文件、行为测试、复现步骤与未覆盖范围。
+- [本地 Agent](docs/agents.md) 可通过 MCP 或 CLI 直接改图、试听并离线导出 WAV。
+- [本机脚本与 OSC](docs/native.md)、[MIDI Clock 与 Link](docs/sync.md)、[VST3 乐器和效果](docs/plugin.md) 是可选扩展，各自需要的运行条件见链接。
+
+## 运行
+
+使用 Node.js 22.12+ 和桌面 Chrome 或 Edge。Windows 可双击 [Start Wirelude.cmd](<Start Wirelude.cmd>)。脚本在首次运行时安装项目依赖和构建，之后启动本机工作站。已在运行时只打开浏览器。也可在项目目录执行以下命令。
+
+```sh
+npm ci
+npm run build
+npm start
+```
+
+打开 [本机工作站](http://127.0.0.1:4317)，点击绿色播放键。上述服务只监听本机回环地址。停止服务可在启动它的终端按 Ctrl+C。开发时用 `npm run dev`，默认使用同一端口，一次开一种服务即可。
+
+## 六十秒上手
+
+1. 先听 **Night Signal**。这是内置的 120 BPM 原创循环，共四轨八小节。用空格键播放或暂停，点上方标尺定位。点轨道左侧的锁保护它。
+2. 在右边点 **Rework the ending**。这是内置的快速试改，不消耗模型额度。点 **A · Original** 听原版，再点 **B · Selected** 听勾选后的组合。
+3. 点 **Clear all**，只勾 **Bar 8 · Drums**，再听 B。点 **Keep 1** 只提交这一小节。整个选择只占一次撤销。音符按起音小节划分，旋钮和音色以整轨为单位。
+4. 也可以先点 **Share → Download review HTML**。这份 HTML 内含原版、完整候选、勾选结果和播放器。合作者在浏览器里断网打开，能自己比较和另存一份。文件包含工程和候选名称，发送前自行检查内容。普通复制链接只适合同一台电脑。
+5. 双击任一片段进入 **Notes**。点格子添加或删除音符，Gate 和 Velocity 决定新音符的长度和力度。**Devices** 中上下拖动旋钮，按 Shift 细调。把 LFO 的橙色插口拖到 Filter 或 Envelope，或从下拉菜单选路由。**Mixer** 可改声像、音量与延迟。
+6. 用 **Export** 下载当前试听版本的 WAV 或 JSON。导出会使用当前静音、独听和总音量设置。用左上角工程菜单新建、重命名、打开 JSON 或恢复示例。
+
+## 让自己的 Agent 修改
+
+- **网页输入框**调用本机已安装、已登录且在 PATH 上的 Codex 或 Claude Code CLI。只在点击发送或按 Enter 时传递当前工程和请求给所选服务，使用该账号的模型额度。没有模型也能完成手动编辑、快速试改和导出。
+- **外部工具**可直接从本目录的 Codex、Claude Code 或其他 stdio MCP 客户端读取、试听、提交修改。浏览器里手调的结果会反映到下次读取。先读 [接入指南](docs/agents.md)。用 `npm run cli -- read` 可验证服务。
+- **试一句**「保持旋律不变。把第 7 小节的踩镲加密，第 8 小节收掉最后一拍的踩镲。铺底的截止频率调到 1200 Hz。先给我试听。」
+- 新的提案会替代上一个草案。手动提交或撤销会使待审版本失效。范围锁只保护经本工作站接口提交的轨道编辑，不能防止另一个本地程序直接重写文件。全局速度仍然影响所有声部。
+
+## 保存与备份
+
+服务器在 `.wirelude/session.json` 自动保存当前工作区和最近 40 步历史。使用 `WIRELUDE_PORT` 和 `WIRELUDE_DATA_DIR` 可以分离多个开发会话。重要版本请额外导出 JSON。单文件版 `dist/Wirelude.html` 从浏览器本地存储恢复最近状态，保留 10 步历史。浏览器清理数据或限制存储时需要手动保存 JSON。单文件不运行模型 CLI，也不连接外部 MCP。
+
+## 工程结构与验证
+
+- `src/audio.ts` 和 `src/demo.ts` 负责独立合成、混音、循环、实时控制及 WAV 编码。
+- `src/core.ts` 和 `src/cherry.ts` 负责工程校验和逐项比较。网页和 MCP 共用这些规则。
+- `server/` 提供本地会话、SSE、命令行和 MCP，`harness.ts` 处理模型提案。
+- `npm run test:studio` 运行构建、浏览器、控制器、录音、模块化与清单回归。需要本地桌面浏览器。用 `node scripts/parity.mjs` 更新清单。
+- `npm test` 运行编辑核心、交接、模型适配替身、MCP 和持久化测试。`npm run build` 后执行 `npm run test:ui` 走真实 Chrome，设置环境变量 `BROWSER=msedge` 可切换 Edge。测试服务使用独立数据目录和端口。
+- Arrangement 保留四轨、八小节、4/4 拍的快速编辑。Patch 支持 1–64 小节、自定义拍号、多文件采样时间线和可接线模块。工作站本机运行，不提供云端账户或在线多人同步。[产品定位与试用设计](docs/competition.md)说明要验证的假设。
