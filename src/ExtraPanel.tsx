@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Patch, PatchNode } from './patchTypes.ts'
 import type { Project } from './types.ts'
 import { Harmonics } from './RazorPanel.tsx'
+import { StemPosition } from './SongPanel.tsx'
 import { decodeSample } from './samples.ts'
 import { editPlan, extraSampleKinds, leaderFor, stemFile, progression, stemPlan } from './extra-events.ts'
 
@@ -26,7 +27,8 @@ async function waveform(id: string): Promise<Wave> {
   })
   return { id, duration: sample.duration, levels }
 }
-function Recording({ node, patch, project, set }: Props) {
+function Recording(props: Props) {
+  const { node, patch, project, set } = props
   const file = node.kind === 'producer' ? node.sample : stemFile(node, patch)
   const [wave, show] = useState<Wave>()
   const [error, fail] = useState('')
@@ -49,7 +51,9 @@ function Recording({ node, patch, project, set }: Props) {
   const producer = node.kind === 'producer'
   const edit = producer && duration ? editPlan(node, patch, duration, project.bpm) : undefined
   const leader = producer ? undefined : leaderFor(node, patch)
-  const region = leader ? stemPlan(node, patch, project.bpm, 0) : undefined
+  const region = leader
+    ? stemPlan({ ...node, params: { ...node.params, mute: 0 } }, patch, project.bpm, 0)
+    : undefined
   const start = edit?.start ?? region?.start ?? 0
   const length = edit?.span ?? region?.seconds ?? 0
   return (
@@ -95,6 +99,7 @@ function Recording({ node, patch, project, set }: Props) {
                 stroke="var(--blue)"
               />
             ))}
+            {leader && <StemPosition {...props} duration={duration} />}
             {edit &&
               Array.from(
                 { length: node.params.bars },

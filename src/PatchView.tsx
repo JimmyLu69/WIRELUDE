@@ -1,4 +1,5 @@
 import { HarmonyTools, LinkScale } from './HarmonyTools.tsx'
+import { songClock, selectSong } from './songClock.ts'
 import { followsHarmony, overridden, harmonicNode } from './harmony.ts'
 import {
   useEffect,
@@ -63,7 +64,9 @@ import { uiMetrics } from './provider.ts'
 import { Recorder } from './Recorder.tsx'
 import { AutomationControl, type WriteLane } from './AutomationControl.tsx'
 import { Scope, ModuleTools } from './PatchTools.tsx'
+import { EffectChainPanel } from './EffectChainPanel.tsx'
 import { clamp, msg, download } from './util.ts'
+import { getLanguage, moduleTitle, translate as tr } from './i18n'
 import type { Engine } from './audio.ts'
 import './patch.css'
 import './patch-theme.css'
@@ -89,6 +92,7 @@ interface Props {
 }
 type Pt = { x: number; y: number }
 type View = Pt & { z: number }
+import { SnapshotBlend } from './Presets.tsx'
 type Shelf = { name: string; patch: Patch }
 const color = {
   audio: 'var(--pt-audio)',
@@ -140,7 +144,7 @@ function LanePreview({ track }: { track: Project['tracks'][number] }) {
       viewBox="0 0 256 42"
       preserveAspectRatio="none"
       role="img"
-      aria-label={notes.length + ' notes'}
+      aria-label={notes.length + ' ' + tr('notes')}
     >
       {Array.from({ length: 8 }, (_, bar) => (
         <path key={bar} d={'M' + bar * 32 + ' 0v42'} stroke="currentColor" opacity=".24" />
@@ -160,8 +164,40 @@ function LanePreview({ track }: { track: Project['tracks'][number] }) {
     </svg>
   )
 }
-const label = (kind: string, k: string) =>
-  k.startsWith('@') ? (specs[kind].params[k.slice(1)]?.label ?? k) : k
+// Signal names and connection values stay in the graph's original vocabulary.
+function label(kind: string, port: string) {
+  if (!port.startsWith('@')) return tr(port)
+  const param = specs[kind].params[port.slice(1)]
+  return param ? tr(param.label) : port
+}
+function portName(kind: string, port: string) {
+  if (!port.startsWith('@')) return tr(port)
+  const param = specs[kind].params[port.slice(1)]
+  if (!param) return port
+  const translated = tr(param.label)
+  return translated !== param.label ? '@' + translated : port
+}
+function controlValue(param: ParamSpec, value: number) {
+  const option = param.options?.[value]
+  return option != null ? tr(option) : Number(value.toFixed(3))
+}
+function tapLabel(tap: string) {
+  if (/^Key \d+$/.test(tap)) return tr('Key') + tap.slice(3)
+  return /^[A-H]$|^\d+$/.test(tap) ? tap : tr(tap)
+}
+function nodeTitle(n: PatchNode) {
+  // Only the built-in direct-routing template seeds track names. Never feed
+  // user-entered text (including a name like "Filter") to the translator.
+  const track = n.params.track
+  if (
+    n.name &&
+    n.kind === 'trackIn' &&
+    n.id === 'track' + track &&
+    n.name === ['Drums', 'Bass', 'Lead', 'Pad'][track]
+  )
+    return tr(n.name)
+  return n.name ?? moduleTitle(specs[n.kind].name)
+}
 const accent = (c: string) => ({ '--port': c }) as CSSProperties
 function curve(a: Pt, b: Pt, between?: number) {
   if (between !== undefined) {
@@ -202,8 +238,9 @@ function Timer({ engine, project, session }: { engine: Engine; project: Project;
         <small>Session time</small>
       </div>
     )
-  const duration = (stepsFor(project.patch) * 15) / project.bpm
-  const elapsed = (position * 15) / project.bpm
+  const clock = songClock(project.patch)
+  const duration = clock?.duration ?? (stepsFor(project.patch) * 15) / project.bpm
+  const elapsed = clock?.at(position) ?? (position * 15) / project.bpm
   return (
     <div className="pt-timer">
       <b>{elapsed.toFixed(2)} s</b>
@@ -267,6 +304,46 @@ function PatchTimeline({ engine, project, seek, playing, step, region, setRegion
 }
 const fresh = (kind: string) => kind.slice(0, 18) + '_' + crypto.randomUUID().slice(0, 6)
 const groupNames = [...new Set(Object.values(specs).map((v) => v.group))].sort()
+// Fold Latin accents for typing convenience. Marks in Indic and Thai scripts
+// carry vowels and tones, so never remove combining marks indiscriminately.
+const searchText = (value: string) =>
+  value
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+function moduleIndex(language: string) {
+  const collator = new Intl.Collator(language || undefined, { numeric: true })
+  const groups = groupNames
+    .map((value) => ({ value, name: tr(value) }))
+    .sort((a, b) => collator.compare(a.name, b.name))
+  const modules = Object.entries(specs)
+    .map(([kind, spec]) => {
+      const name = moduleTitle(spec.name)
+      const titles = [spec.name, kind, name].map(searchText)
+      const text = searchText([spec.description, tr(spec.description), spec.group, tr(spec.group)].join(' '))
+      return { kind, name, group: spec.group, titles, text }
+    })
+    .sort((a, b) => collator.compare(a.name, b.name))
+  return { groups, modules }
+}
+function matchingModules(modules: ReturnType<typeof moduleIndex>['modules'], group: string, query: string) {
+  const needle = searchText(query)
+  const filtered = group ? modules.filter((m) => m.group === group) : modules
+  if (!needle) return filtered
+  const rank = (m: (typeof modules)[number]) => {
+    if (m.titles.includes(needle)) return 0
+    if (m.titles.some((t) => t.startsWith(needle))) return 1
+    if (m.titles.some((t) => t.includes(needle))) return 2
+    return m.text.includes(needle) ? 3 : 4
+  }
+  return filtered
+    .map((m) => ({ m, priority: rank(m) }))
+    .filter((x) => x.priority < 4)
+    .sort((a, b) => a.priority - b.priority)
+    .map(({ m }) => m)
+}
 function Control({
   param,
   p,
@@ -294,18 +371,19 @@ function Control({
     drag(null)
     if (x !== value) commit(x)
   }
-  const title = p.label + (p.unit ? ' · ' + p.unit : '')
+  const name = tr(p.label)
+  const title = name + (p.unit ? ' · ' + tr(p.unit) : '')
   return (
-    <div className="pt-control" title={param}>
+    <div className="pt-control" title={name === p.label ? param : name + ' · ' + param}>
       <div className="pt-row">
         <label>{title}</label>
         {automation && !p.options && (
           <button
             className={writing ? 'is-red' : ''}
             style={{ padding: '2px 5px', minHeight: 20, flexShrink: 0, fontSize: 10 }}
-            aria-label={'Record ' + p.label + ' automation'}
+            aria-label={tr('Record {label} automation').replace('{label}', () => name)}
             aria-pressed={writing}
-            title={automation.disabled ?? (writing ? 'Disarm automation' : 'Record slider movements')}
+            title={tr(automation.disabled ?? (writing ? 'Disarm automation' : 'Record slider movements'))}
             disabled={!!automation.disabled}
             onClick={() => arm(!armed)}
           >
@@ -313,17 +391,17 @@ function Control({
           </button>
         )}
         {p.options ? (
-          <select aria-label={p.label} value={value} onChange={(e) => finish(+e.target.value)}>
+          <select aria-label={name} value={value} onChange={(e) => finish(+e.target.value)}>
             {p.options.map((o, i) => (
               <option key={i} value={i}>
-                {o}
+                {tr(o)}
               </option>
             ))}
           </select>
         ) : (
           <input
             key={val}
-            aria-label={p.label + ' value'}
+            aria-label={tr('{label} value').replace('{label}', () => name)}
             disabled={writing}
             type="number"
             step={p.step}
@@ -341,7 +419,12 @@ function Control({
         )}
       </div>
       {writing && automation ? (
-        <AutomationControl key={automation.revision} lane={automation} {...{ p, value, update }} />
+        <AutomationControl
+          key={automation.revision}
+          lane={automation}
+          p={{ ...p, label: name }}
+          {...{ value, update }}
+        />
       ) : (
         !p.options && (
           <input
@@ -351,7 +434,7 @@ function Control({
                 '--pt-level': ((val - p.min) / Math.max(0.000001, p.max - p.min)) * 100 + '%',
               } as CSSProperties
             }
-            aria-label={p.label}
+            aria-label={name}
             min={p.min}
             max={p.max}
             step={p.step}
@@ -452,25 +535,9 @@ export function PatchView(props: Props) {
   const [hot, highlight] = useState('')
   const searchBox = useRef<HTMLInputElement>(null)
   const gesture = useRef<{ start: Pt; view: View; items?: PatchNode[]; id?: string } | undefined>(undefined)
-  const visible = useMemo(
-    () =>
-      Object.entries(specs)
-        .filter(
-          ([k, v]) =>
-            (!group || group === v.group) &&
-            (!query || [v.name, k, v.description].join(' ').toLowerCase().includes(query.toLowerCase())),
-        )
-        .sort((a, b) => {
-          const rank = (x: typeof a) =>
-            [x[0], x[1].name].some((t) => t.toLowerCase() === query.toLowerCase())
-              ? 0
-              : x[1].name.toLowerCase().startsWith(query.toLowerCase())
-                ? 1
-                : 2
-          return rank(a) - rank(b) || a[1].name.localeCompare(b[1].name)
-        }),
-    [query, group],
-  )
+  const language = getLanguage()
+  const index = useMemo(() => moduleIndex(language), [language])
+  const visible = useMemo(() => matchingModules(index.modules, group, query), [index, query, group])
   const nodes = new Map(p.nodes.map((n) => [n.id, { ...n, ...ghost[n.id] }]))
   const selectedCable = cable && nodes.get(cable.to)
   const channels = cable ? taps(nodes.get(cable.from)!.kind) : []
@@ -576,6 +643,8 @@ export function PatchView(props: Props) {
     requestAnimationFrame(() => fit(q.nodes, true))
   }
   function set(change: Partial<PatchNode>, reason = 'Edit module') {
+    if (node?.kind === 'controllingSong' && change.params && change.params.scene !== node.params.scene)
+      return save(selectSong(p, node.id, change.params.scene), reason)
     if (node) save({ ...p, nodes: p.nodes.map((n) => (n.id === node.id ? { ...n, ...change } : n)) }, reason)
   }
   function deselect() {
@@ -807,7 +876,7 @@ export function PatchView(props: Props) {
   }
   function snapshot(selection: boolean) {
     const name = window.prompt(
-      'Preset name',
+      tr('Preset name'),
       selection ? (node?.name ?? node?.kind) : 'Snapshot ' + (saved.length + 1),
     )
     if (name?.trim()) updateShelf([...saved, { name: name.trim(), patch: selection ? extract() : p }])
@@ -832,7 +901,7 @@ export function PatchView(props: Props) {
         <WireIcon size={16} />
         <strong>Patch</strong>
         <small>
-          {p.nodes.length} modules · {p.cables.length} cables
+          {p.nodes.length} {tr('modules')} · {p.cables.length} {tr('cables')}
         </small>
         {!active && (
           <button className="pt-activate" onClick={() => save(p, 'Enable modular routing')}>
@@ -942,6 +1011,7 @@ export function PatchView(props: Props) {
             </button>
           </div>
           <small>Saved locally · Load replaces the canvas. Add inserts a copy.</small>
+          {!!saved.length && <SnapshotBlend saved={saved} patch={p} save={save} />}
           {saved.map((item, i) => (
             <div className="pt-row" key={i}>
               <span>{item.name}</span>
@@ -972,7 +1042,7 @@ export function PatchView(props: Props) {
                 ref={searchBox}
                 value={query}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && visible[0]) add(visible[0][0])
+                  if (e.key === 'Enter' && visible[0] && !e.nativeEvent.isComposing) add(visible[0].kind)
                 }}
                 onChange={(e) => search(e.target.value)}
               />
@@ -984,17 +1054,21 @@ export function PatchView(props: Props) {
               {!query && <kbd>/</kbd>}
             </div>
             <select aria-label="Module category" value={group} onChange={(e) => filter(e.target.value)}>
-              <option value="">All modules · {Object.keys(specs).length}</option>
-              {groupNames.map((g) => (
-                <option key={g}>{g}</option>
+              <option value="">
+                {tr('All modules')} · {index.modules.length}
+              </option>
+              {index.groups.map(({ value, name }) => (
+                <option key={value} value={value}>
+                  {name}
+                </option>
               ))}
             </select>
             <div className="pt-list">
-              {visible.map(([k, m]) => (
+              {visible.map(({ kind: k, name }) => (
                 <button
                   draggable
                   key={k}
-                  aria-label={'Add ' + m.name}
+                  aria-label={tr('Add') + ' ' + name}
                   onDragStart={(e) => e.dataTransfer.setData('application/wirelude', k)}
                   onPointerEnter={() => highlight(k)}
                   onFocus={() => highlight(k)}
@@ -1002,7 +1076,7 @@ export function PatchView(props: Props) {
                   style={accent(color[outlet(k) ?? 'none'])}
                 >
                   <Glyph kind={k} />
-                  <span>{m.name}</span>
+                  <span>{name}</span>
                   <Plus className="pt-add" size={13} />
                 </button>
               ))}
@@ -1012,9 +1086,9 @@ export function PatchView(props: Props) {
               {hotSpec ? (
                 <>
                   <b>
-                    {hotSpec.group} / {hotSpec.name}
+                    {tr(hotSpec.group)} / {moduleTitle(hotSpec.name)}
                   </b>
-                  <p>{hotSpec.description}</p>
+                  <p>{tr(hotSpec.description)}</p>
                 </>
               ) : (
                 <>
@@ -1104,7 +1178,7 @@ export function PatchView(props: Props) {
                         className="pt-tap"
                         textAnchor="middle"
                       >
-                        {c.tap}
+                        {tapLabel(c.tap)}
                       </text>
                     )}
                     <path
@@ -1135,6 +1209,7 @@ export function PatchView(props: Props) {
             </svg>
             {[...nodes.values()].map((n) => {
               const m = specs[n.kind],
+                title = nodeTitle(n),
                 out = outlet(n.kind),
                 ports = inputs(n.kind),
                 selected = focus.includes(n.id)
@@ -1160,10 +1235,10 @@ export function PatchView(props: Props) {
                 >
                   <div className="pt-node-title">
                     <Glyph kind={n.kind} track={n.params.track} />
-                    <b title={n.name ?? m.name}>{n.name ?? m.name}</b>
+                    <b title={title}>{title}</b>
                     <button
                       title={n.bypass ? 'Enable' : 'Bypass'}
-                      aria-label={'Bypass ' + n.id}
+                      aria-label={tr('Bypass') + ' ' + n.id}
                       aria-pressed={!!n.bypass}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={() =>
@@ -1195,12 +1270,14 @@ export function PatchView(props: Props) {
                             .slice(0, ports.length > 1 ? 1 : 2)
                             .map(([k, v]) => (
                               <span key={k}>
-                                {m.params[k].label}
-                                <b>{m.params[k].options?.[v] ?? Number(v.toFixed(3))}</b>
+                                {tr(m.params[k].label)}
+                                <b>{controlValue(m.params[k], v)}</b>
                               </span>
                             ))}
                           {!Object.keys(n.params).length && (
-                            <small>{n.pattern?.length ? n.pattern.length + ' notes' : m.group}</small>
+                            <small>
+                              {n.pattern?.length ? n.pattern.length + ' ' + tr('notes') : tr(m.group)}
+                            </small>
                           )}
                         </>
                       )}
@@ -1217,8 +1294,8 @@ export function PatchView(props: Props) {
                           ? ' compatible'
                           : '')
                       }
-                      title={n.id + ' · ' + port}
-                      aria-label={n.id + ' input ' + port}
+                      title={n.id + ' · ' + portName(n.kind, port)}
+                      aria-label={n.id + ' ' + tr('input') + ' ' + portName(n.kind, port)}
                       data-target={n.id}
                       data-inlet={port}
                       onPointerDown={(e) => e.stopPropagation()}
@@ -1233,7 +1310,7 @@ export function PatchView(props: Props) {
                   {out && (
                     <button
                       className={'pt-port out' + (connect === n.id ? ' compatible' : '')}
-                      aria-label={n.id + ' output'}
+                      aria-label={n.id + ' ' + tr('output')}
                       title="Drag or click to connect"
                       style={{ top: OUT - 1 }}
                       onPointerDown={(e) => {
@@ -1246,7 +1323,7 @@ export function PatchView(props: Props) {
                         if (e.detail === 0) from(n.id)
                       }}
                     >
-                      {out}
+                      {tr(out)}
                       <i />
                     </button>
                   )}
@@ -1340,23 +1417,23 @@ export function PatchView(props: Props) {
                     menu(undefined)
                     from(undefined)
                   }
-                  if (e.key === 'Enter') {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                     const first = visible.find(
-                      ([k]) =>
+                      ({ kind: k }) =>
                         !lead || inputs(k).some((port) => accepts(k, port, cableSignal(lead.kind, k, port))),
                     )
-                    if (first) add(first[0], at(spawn.x, spawn.y))
+                    if (first) add(first.kind, at(spawn.x, spawn.y))
                   }
                 }}
               />
               {visible
                 .filter(
-                  ([k]) =>
+                  ({ kind: k }) =>
                     !lead || inputs(k).some((port) => accepts(k, port, cableSignal(lead.kind, k, port))),
                 )
-                .map(([k, m]) => (
+                .map(({ kind: k, name }) => (
                   <button key={k} onClick={() => add(k, at(spawn.x, spawn.y))}>
-                    {m.name}
+                    {name}
                   </button>
                 ))}
             </div>
@@ -1370,7 +1447,7 @@ export function PatchView(props: Props) {
                 .map(([k, v]) => (
                   <span key={k} style={accent(v)}>
                     <i />
-                    {k}
+                    {tr(k)}
                   </span>
                 ))
             )}
@@ -1388,7 +1465,7 @@ export function PatchView(props: Props) {
               <>
                 <h3>Cable</h3>
                 <p>
-                  {cable.from} → {cable.to} / {cable.port}
+                  {cable.from} → {cable.to} / {portName(selectedCable.kind, cable.port)}
                 </p>
                 {channels.length > 0 && (
                   <label>
@@ -1407,7 +1484,7 @@ export function PatchView(props: Props) {
                       <option value="">Follow module</option>
                       {channels.map((tap) => (
                         <option key={tap} value={tap}>
-                          {tap}
+                          {tapLabel(tap)}
                         </option>
                       ))}
                     </select>
@@ -1448,18 +1525,19 @@ export function PatchView(props: Props) {
               <div key={node.id} className="pt-settings">
                 <div className="pt-row pt-name" style={accent(color[outlet(node.kind) ?? 'none'])}>
                   <Glyph kind={node.kind} track={node.params.track} />
-                  <h3>{specs[node.kind].name}</h3>
+                  <h3>{moduleTitle(specs[node.kind].name)}</h3>
                   <button title="Duplicate" onClick={() => paste(extract())}>
                     <Copy />
                   </button>
-                  <button title="Delete module" onClick={remove}>
+                  <button className="remove-module" title="Delete module" onClick={remove}>
                     <Trash2 />
                   </button>
                 </div>
                 <small>
-                  {node.id} · {focus.length > 1 ? focus.length + ' selected' : specs[node.kind].group}
+                  {node.id} ·{' '}
+                  {focus.length > 1 ? focus.length + ' ' + tr('selected') : tr(specs[node.kind].group)}
                 </small>
-                <p>{specs[node.kind].description}</p>
+                <p>{tr(specs[node.kind].description)}</p>
                 <input
                   aria-label="Module name"
                   maxLength={64}
@@ -1497,6 +1575,13 @@ export function PatchView(props: Props) {
                     }
                     if (node.kind === 'waveShaper' && node.params.shape !== 5 && /^[a-e]$/.test(k))
                       return false
+                    if (
+                      node.kind === 'controllingSong' &&
+                      node.params.clock &&
+                      node.songs?.[node.params.scene] &&
+                      k === 'sourceBpm'
+                    )
+                      return false
                     if (node.kind === 'expression' && node.params.fn !== 7 && /^[a-e]$/.test(k)) return false
                     return true
                   })
@@ -1512,6 +1597,7 @@ export function PatchView(props: Props) {
                     />
                   ))}
                 {node.kind === 'plugin' && <PluginPanel {...{ node, restart }} />}
+                <EffectChainPanel {...{ node, save, notify, pick, preview }} patch={p} />
                 <ModuleTools {...{ node, project, engine, playing, notify, set, save, restart }} patch={p} />
                 <div className="pt-box">
                   <b>Connections</b>
@@ -1526,7 +1612,8 @@ export function PatchView(props: Props) {
                         }}
                       >
                         {c.from}
-                        {c.tap ? ' · ' + c.tap : ''} → {c.to} / {c.port}
+                        {c.tap ? ' · ' + tapLabel(c.tap) : ''} → {c.to} /{' '}
+                        {portName(nodes.get(c.to)!.kind, c.port)}
                       </button>
                     ) : null,
                   )}
@@ -1552,7 +1639,7 @@ export function PatchView(props: Props) {
                             .filter((k) => accepts(b.kind, k, cableSignal(node.kind, b.kind, k)))
                             .map((k) => (
                               <option key={b.id + k} value={b.id + ':' + k}>
-                                {b.name ?? b.id} · {k}
+                                {b.name != null ? nodeTitle(b) : b.id} · {portName(b.kind, k)}
                               </option>
                             )),
                         )}
@@ -1633,7 +1720,8 @@ export function PatchView(props: Props) {
                   </select>
                 </label>
                 <small>
-                  {stepsFor(p)} sixteenths · {((stepsFor(p) * 15) / project.bpm).toFixed(2)} seconds
+                  {stepsFor(p)} sixteenths ·{' '}
+                  {(songClock(p)?.duration ?? (stepsFor(p) * 15) / project.bpm).toFixed(2)} seconds
                 </small>
                 <p>
                   Shift-drag on the top ruler to loop a section. Double-click to clear it. Export renders the

@@ -73,12 +73,14 @@ function padPattern(ctx: Run) {
 
 // Each token occupies a step unless explicitly repeated. Decimal values are accepted for microtones.
 function parseToken(token: string) {
-  const [body, strength] = token.split('@')
+  const [main, duration] = token.split('/')
+  const [body, strength] = main.split('@')
   const [chord, count] = body.split('*')
   return {
     chord: pitches(chord),
     count: count && Number.isFinite(+count) ? clamp(Math.round(+count), 1, 32) : 1,
     strength: strength && Number.isFinite(+strength) ? clamp(+strength, 0, 1) : 1,
+    duration: duration && Number.isFinite(+duration) ? clamp(+duration, 0.001, 64) : undefined,
   }
 }
 export const sequenceModules = {
@@ -299,7 +301,12 @@ export const sequenceModules = {
         const cell = cells[orderIndex(index[i], cells.length, p.direction, rand)]
         for (const pitch of cell.chord)
           out.push(
-            note(trigger.step, pitch, p.interval * p.gate, cell.strength * trigger.velocity * p.velocity),
+            note(
+              trigger.step,
+              pitch,
+              p.interval * (cell.duration ?? p.gate),
+              cell.strength * trigger.velocity * p.velocity,
+            ),
           )
       }
       return out

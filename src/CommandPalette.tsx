@@ -1,3 +1,4 @@
+import { translate as tr } from './i18n'
 import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ArrowDown, ArrowUp, CircleX, Command, CornerDownLeft, Search, type LucideIcon } from 'lucide-react'
 import './command-palette.css'
@@ -98,7 +99,7 @@ export function CommandPalette({
   commands,
   onClose,
   initialQuery = '',
-  placeholder = 'Search commands…',
+  placeholder = tr('Search commands…'),
 }: Props) {
   const [query, change] = useState(initialQuery)
   const [selection, select] = useState<string>()
@@ -118,8 +119,8 @@ export function CommandPalette({
   const results = unique + '-results'
   const option = (i: number) => unique + '-command-' + i
   const searching = !!query.trim()
-  const count = rows.length + ' ' + (rows.length === 1 ? 'command' : 'commands')
-  const status = rows.length && !enabled.length ? 'No available commands' : count
+  const count = rows.length + ' ' + tr(rows.length === 1 ? 'command' : 'commands')
+  const status = rows.length && !enabled.length ? tr('No available commands') : count
 
   useLayoutEffect(() => {
     const d = dialog.current!

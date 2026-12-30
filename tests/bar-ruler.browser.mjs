@@ -41,7 +41,11 @@ const result = await build({
 })
 const browser = await chromium.launch({ headless: true, channel: process.env.BROWSER || 'chrome' })
 try {
-  const page = await browser.newPage({ viewport: { width: 900, height: 550 }, hasTouch: true })
+  const page = await browser.newPage({
+    locale: 'en-US',
+    viewport: { width: 900, height: 550 },
+    hasTouch: true,
+  })
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   page.setDefaultTimeout(3500)

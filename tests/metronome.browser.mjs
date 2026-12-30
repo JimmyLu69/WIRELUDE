@@ -32,7 +32,7 @@ const browser = await chromium.launch({
   args: ['--autoplay-policy=no-user-gesture-required'],
 })
 try {
-  const page = await browser.newPage({ offline: true })
+  const page = await browser.newPage({ locale: 'en-US', offline: true })
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   await page.goto(new URL('./effects-host.html', import.meta.url).href)

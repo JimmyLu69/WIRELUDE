@@ -39,7 +39,7 @@ export function playerWheel(initial: number) {
 }
 export function cues(node: PatchNode): Cue[] {
   const p = node.params,
-    count = clamp(Math.round(p.cues ?? 1), 1, 32)
+    count = clamp(Math.round(p.cues ?? 1), 1, 128)
   let overrides: Partial<Cue>[] = []
   try {
     const rows = JSON.parse(node.text ?? '[]')
@@ -63,8 +63,12 @@ export function cues(node: PatchNode): Cue[] {
     }
   })
 }
+export function cueRoot(node: PatchNode) {
+  return node.params.keyMode ? 0 : Math.min(node.params.first ?? 60, 128 - (node.params.cues ?? 1))
+}
 export function cueIndex(node: PatchNode, pitch: number) {
-  return mod(Math.round(pitch) - (node.params.first ?? 60), node.params.cues ?? 1)
+  const offset = Math.round(pitch) - cueRoot(node)
+  return node.params.keyMode ? offset : mod(offset, node.params.cues ?? 1)
 }
 export function detectRoot(buffer: AudioBuffer) {
   const pitches = detectEvents(

@@ -50,6 +50,7 @@ export function HarmonyTools({ patch, save }: { patch: Patch; save: (p: Patch, l
                   key={name}
                   type="button"
                   onClick={() => change({ ...h, root: i })}
+                  data-tonic={name}
                   aria-label={'Set tonic ' + name}
                   aria-pressed={h.root === i}
                   title={name}

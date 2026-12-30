@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## [0.4.0] - 2026-12-30
+
+Open **Wirelude.html** in Chrome or Edge. Change languages from the project menu or press **Ctrl+K / ⌘K** and search for your language. Try **Patch → Audio router · outputs** and **F8** to silence the studio.
+
+### Added
+
+- [19 interface languages](docs/languages.md) in both local and standalone editions, including Cantonese, traditional and simplified Chinese. Arabic and Hebrew mirror the interface while timelines and signal flow keep their direction. Search modules in English or the selected language.
+- An eight-slot browser project shelf, parameter blending between snapshots, an emergency stop for audio and MIDI, a 99-destination audio router and effect chain editing.
+- Five expanded workflows from the [Bespoke 1.3.0 comparison](docs/verification.md). Note expressions support bounded loops and local variables. Sample Player can browse folders and authorized catalogs, with up to 128 MIDI cues. Python can receive live pad and MIDI callbacks. DVS reads stereo timecode. Stem groups can follow MIDI tempo maps when playing and rendering.
+
+### Verification and limits
+
+- The [inventory](docs/parity.md) describes the entry points and remaining differences. The 60 focused checks cover specific workflows. Exact sound, file compatibility, native extensions and hardware equivalence are outside these results.
+- Advanced translations include machine-assisted text and need native review. Project content, type IDs, code, agent messages and technical diagnostics may stay in their original language.
+- Use the local studio to execute Python or access local bridges. Standalone HTML can replay saved script events. Samples in local project slots need their original browser library. Test signals and simulated MIDI were used for the hardware paths.
+
 ## [0.3.0] - 2026-12-30
 
 **Try the new workspace** · Open **Wirelude.html** in Chrome or Edge. Drag over bars 5–6 in Arrangement and press Play. Open **Notes** to loop one bar, or press **⌘K / Ctrl+K** and search for **Patch**. In Patch, the same search inserts modules.
@@ -53,6 +69,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[0.4.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.4.0
 [0.3.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.3.0
 [0.2.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.2.0
 [0.1.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.1.0

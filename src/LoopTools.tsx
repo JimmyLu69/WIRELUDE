@@ -1,3 +1,4 @@
+import { translate as tr } from './i18n'
 import { useState } from 'react'
 import type { Project } from './types.ts'
 import type { Patch, PatchNode } from './patchTypes.ts'
@@ -188,7 +189,7 @@ function Controls({ node, patch, project, playing, set, save, notify }: Props) {
         disabled={!playing || busy || (needsTarget && !target)}
         onClick={() => void run(name)}
       >
-        {label}
+        {tr(label)}
       </button>
     )
   }

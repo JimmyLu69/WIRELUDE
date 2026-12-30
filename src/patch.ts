@@ -347,7 +347,7 @@ export const expressions = {
   vibratoRate: z.number().min(0).max(100).optional(),
   voice: z.number().int().min(0).max(15).optional(),
 }
-const noteSchema = z
+export const noteSchema = z
   .object({
     ...expressions,
     step: finite.min(0).max(6144),
@@ -369,12 +369,44 @@ const clipSchema = z
     lane: finite.int().min(0).max(7),
   })
   .strict()
-const commandSchema = z
+export const commandSchema = z
   .object({
     target: nodeId,
     key: z.union([nodeId, z.literal('$enabled')]),
     step: finite.min(0).max(6144),
     value: finite,
+  })
+  .strict()
+const songSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(96)
+      .regex(/^[^\x00-\x1f\x7f]+$/),
+    tempo: z
+      .array(z.tuple([finite.min(0).max(65536), finite.min(30).max(300)]))
+      .min(1)
+      .max(4096)
+      .refine(
+        (points) => points.every(([beat], i) => (i === 0 ? beat === 0 : beat > points[i - 1][0])),
+        'Tempo positions must increase from beat zero',
+      ),
+    beatOffset: finite.min(-10).max(10),
+    beats: finite.int().min(1).max(12).optional(),
+    beatUnit: finite
+      .int()
+      .refine((unit) => [2, 4, 8, 16].includes(unit), 'Unsupported meter')
+      .optional(),
+    bars: finite.int().min(1).max(64).optional(),
+    harmony: z
+      .object({
+        root: finite.int().min(0).max(11),
+        mode: z.string().refine((mode) => modes.some((m) => m === mode), 'Unknown scale'),
+      })
+      .strict()
+      .optional(),
   })
   .strict()
 const nodeSchema = z
@@ -433,11 +465,12 @@ const nodeSchema = z
       .array(z.object({ x: finite.min(0).max(1), y: finite.min(-1).max(1) }).strict())
       .max(512)
       .optional(),
-    text: z.string().max(8192).optional(),
+    text: z.string().max(24576).optional(),
     bypass: z.boolean().optional(),
     localScale: z.boolean().optional(),
     name: z.string().min(1).max(64).optional(),
     sample: sampleId.optional(),
+    songs: z.record(z.string().regex(/^[0-8]$/), songSchema).optional(),
     pads: z.record(z.string().regex(/^(?:[0-9]|[1-5][0-9]|6[0-3])$/), sampleId).optional(),
     clips: z.array(clipSchema).max(64).optional(),
     cc14: z.record(nodeId, finite.int().min(0).max(31)).optional(),
@@ -475,9 +508,14 @@ export const patchSchema = z
     const fail = (message: string) => ctx.addIssue({ code: 'custom', message })
     const nodes = new Map<string, PatchNode>()
     for (const n of patch.nodes) {
+      if (n.kind !== 'samplePlayer' && (n.text?.length ?? 0) > 8192)
+        return fail('Module text exceeds 8192 characters')
       if (nodes.has(n.id)) return fail('Duplicate module ' + n.id)
       const spec = specs[n.kind]
       if (!spec) return fail('Unknown module ' + n.kind)
+      if (n.songs && n.kind !== 'controllingSong') return fail('A playlist requires a Stem leader')
+      if (n.kind === 'controllingSong' && n.params.speed > 0 && n.params.speed < 0.01)
+        return fail('Use zero to pause or a speed of at least 0.01×')
       if (
         n.pads &&
         !['drumPlayer', 'samplerGrid', 'loopStorer', 'controllingSong', 'followingSong'].includes(n.kind)
@@ -571,7 +609,7 @@ export const patchSchema = z
 export function noteStream(
   project: Project,
   cycle = 0,
-  live?: { id: string; note: Note },
+  live?: { id: string; note: Note; scriptOutput?: number },
   pass?: Map<string, Note[]>,
 ): Map<string, Note[]> {
   const patch = project.patch!
@@ -610,7 +648,7 @@ export function noteStream(
     }
     const side = collect('side')
     if (live && n.id !== live.id && !input.length && !side.length) continue
-    if (live && n.kind === 'script' && live.id !== n.id) {
+    if (live && !n.bypass && n.kind === 'script' && live.id !== n.id) {
       streams.set(n.id + ':notes', input)
       streams.set(n.id + ':pulses', side)
       continue
@@ -640,6 +678,10 @@ export function noteStream(
         : undefined
     for (const cable of patch.cables) {
       if (cable.from !== n.id || !cable.tap || streams.has(streamId(cable))) continue
+      if (live?.id === n.id && n.kind === 'script') {
+        streams.set(streamId(cable), !n.bypass && Number(cable.tap) === live.scriptOutput ? [live.note] : [])
+        continue
+      }
       const part = n.bypass
         ? input
         : bounds
@@ -678,6 +720,7 @@ export function noteStream(
                   pitch: x.pitch + n.params.transpose,
                 }))
               : processEvents(n, input, context)
+    if (live?.id === n.id && n.kind === 'script' && live.scriptOutput) events = []
     const lane = commands?.get(n.id)
     if (lane?.length) {
       const state = { ...n, params: { ...n.params } }

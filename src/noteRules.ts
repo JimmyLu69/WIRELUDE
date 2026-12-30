@@ -1,9 +1,20 @@
 import type { Note } from './types.ts'
 type Test = (n: Note, i: number) => number
-// Fixed numeric vocabulary. No lookups on the note object outside the variable
-// table below, and no user-defined calls, assignments, or looping constructs.
+// Scalar math only. The parser cannot resolve JavaScript objects or call user functions.
 const unary: Record<string, (x: number) => number> = {
   abs: Math.abs,
+  asinh: Math.asinh,
+  acosh: Math.acosh,
+  atanh: Math.atanh,
+  sign: Math.sign,
+  sinc: (x) => (x === 0 ? 1 : Math.sin(x) / x),
+  sec: (x) => 1 / Math.cos(x),
+  csc: (x) => 1 / Math.sin(x),
+  cot: (x) => 1 / Math.tan(x),
+  rad2deg: (x) => (x * 180) / Math.PI,
+  deg2rad: (x) => (x * Math.PI) / 180,
+  deg2grad: (x) => (x * 10) / 9,
+  grad2deg: (x) => (x * 9) / 10,
   sqrt: Math.sqrt,
   sin: Math.sin,
   cos: Math.cos,
@@ -29,6 +40,10 @@ const unary: Record<string, (x: number) => number> = {
 }
 const binary: Record<string, (x: number, y: number) => number> = {
   atan2: Math.atan2,
+  root: (x, y) => (x < 0 && y % 2 !== 0 ? -Math.pow(-x, 1 / y) : Math.pow(x, 1 / y)),
+  roundn: (x, n) => (Math.sign(x) * Math.round(Math.abs(x) * 10 ** Math.trunc(n))) / 10 ** Math.trunc(n),
+  equal: (x, y) => +(Math.abs(x - y) <= 1e-6 * Math.max(1, Math.abs(x), Math.abs(y))),
+  not_equal: (x, y) => +(Math.abs(x - y) > 1e-6 * Math.max(1, Math.abs(x), Math.abs(y))),
   hypot: Math.hypot,
   pow: Math.pow,
   mod: (x, y) => x % y,
@@ -155,18 +170,24 @@ function combine(op: string, x: number, y: number) {
       return +(x === y)
   }
 }
+export const ruleLimit = 1024
+// Compile once per output. Local scalars belong to the current note only.
+// Loops share a fuel counter, including nested branches. No generated JS.
 export function noteRule(source: string, raw = false) {
-  if (source.length > 256) throw Error('Use at most 256 characters per output.')
+  if (source.length > ruleLimit) throw Error('Use at most ' + ruleLimit + ' characters per output.')
   const tokens =
     source
       .toLowerCase()
       .replace(/\band\b/g, '&')
       .replace(/\bor\b/g, '|')
-      .match(/(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|[a-z][a-z0-9_]*|&&|\|\||==|!=|<>|<=|>=|\S/g) ?? []
-  if (tokens.length > 96) throw Error('Rule is too long.')
-  let cursor = 0
+      .match(/(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|[a-z][a-z0-9_]*|&&|\|\||==|!=|<>|<=|>=|[:+*/%^-]=|\S/g) ?? []
+  if (tokens.length > 384) throw Error('Rule is too long.')
+  let cursor = 0,
+    depth = 0,
+    budget = 0
   const vars: Record<string, Test> = {
     pi: () => Math.PI,
+    e: () => Math.E,
     true: () => 1,
     false: () => 0,
     p: (n) => n.pitch,
@@ -179,34 +200,147 @@ export function noteRule(source: string, raw = false) {
     w: (n) => n.wheel ?? 0,
     a: (n) => n.pressure ?? 0,
   }
+  const locals = new Map<string, number>()
+  const slots: number[] = []
+  const next = () => tokens[cursor]
+  const accept = (op: string) => next() === op && !!++cursor
+  function expect(op: string) {
+    if (!accept(op)) throw Error('Expected “' + op + '” at token ' + (cursor + 1) + '.')
+  }
+  function assignment(): Test {
+    const declare = accept('var')
+    const name = next(),
+      op = tokens[cursor + 1]
+    if (!declare && ![':=', '+=', '-=', '*=', '/=', '%=', '^='].includes(op)) return expression(0)
+    if (
+      !/^[a-z][a-z0-9_]*$/.test(name ?? '') ||
+      Object.hasOwn(vars, name) ||
+      ['if', 'for', 'repeat', 'until', 'else', 'while', 'not', 'var'].includes(name)
+    )
+      throw Error('Assign only to local variables.')
+    if (declare && (locals.has(name) || op !== ':=')) throw Error('Declare a fresh name with var and :=.')
+    const index = declare ? slots.length : locals.get(name)
+    if (index === undefined) throw Error('Declare ' + name + ' before assigning it.')
+    cursor += 2
+    const rhs = expression(0)
+    if (declare) {
+      locals.set(name, index)
+      slots.push(0)
+    }
+    return (n, i) => {
+      const value = rhs(n, i)
+      return (slots[index] = op === ':=' ? value : combine(op[0], slots[index], value))
+    }
+  }
+  function program(block = false): Test {
+    if (block) expect('{')
+    const names = new Set(locals.keys())
+    const statements: Test[] = []
+    while (cursor < tokens.length && next() !== '}') {
+      const control = ['for', 'while', 'repeat'].includes(next())
+      const statement = control ? loop() : assignment()
+      statements.push(statement)
+      if (
+        next() === ';' &&
+        statements.length === 1 &&
+        !locals.size &&
+        !control &&
+        tokens[cursor - 1] !== '}' &&
+        cursor + 1 < tokens.length
+      )
+        throw Error('Start a sequence with a variable or a control statement.')
+      if (!accept(';') && tokens[cursor - 1] !== '}') break
+    }
+    if (block) expect('}')
+    if (!statements.length) throw Error('Expected an expression.')
+    for (const key of locals.keys()) if (!names.has(key)) locals.delete(key)
+    if (statements.length === 1) return statements[0]
+    return (n, i) => {
+      let result = 0
+      for (const s of statements) {
+        result = s(n, i)
+        if (!Number.isFinite(result)) return NaN
+      }
+      return result
+    }
+  }
+  function loop(): Test {
+    const kind = tokens[cursor++]
+    const names = new Set(locals.keys())
+    let init: Test | undefined, advance: Test | undefined, body: Test, condition: Test
+    if (kind === 'repeat') {
+      body = program(true)
+      expect('until')
+      condition = expression(0)
+    } else {
+      expect('(')
+      if (kind === 'for') {
+        init = assignment()
+        expect(';')
+      }
+      condition = expression(0)
+      if (kind === 'for') {
+        expect(';')
+        advance = assignment()
+      }
+      expect(')')
+      body = program(true)
+    }
+    for (const key of locals.keys()) if (!names.has(key)) locals.delete(key)
+    return (n, i) => {
+      if (init && !Number.isFinite(init(n, i))) return NaN
+      let result = 0
+      while (--budget >= 0) {
+        if (kind !== 'repeat') {
+          const check = condition(n, i)
+          if (!Number.isFinite(check)) return NaN
+          if (!check) return result
+        }
+        result = body(n, i)
+        if (!Number.isFinite(result) || (advance && !Number.isFinite(advance(n, i)))) return NaN
+        if (kind === 'repeat') {
+          const done = condition(n, i)
+          if (!Number.isFinite(done)) return NaN
+          if (done) return result
+        }
+      }
+      return NaN
+    }
+  }
   function expression(min: number): Test {
+    if (++depth > 48) throw Error('Expression nesting is too deep.')
     const t = tokens[cursor++]
     let left: Test
-    if (t === '(') {
+    if (t === '(' || t === '[') {
       left = expression(0)
-      if (tokens[cursor++] !== ')') throw Error('Missing closing parenthesis.')
+      expect(t === '(' ? ')' : ']')
     } else if (t === '-' || t === '+' || t === '!' || t === 'not') {
       const arg = expression(6)
       left = (n, i) => {
         const value = arg(n, i)
-        if (!Number.isFinite(value)) return NaN
-        return t === '-' ? -value : t === '+' ? value : +!value
+        return !Number.isFinite(value) ? NaN : t === '-' ? -value : t === '+' ? value : +!value
       }
-    } else if (tokens[cursor] === '(' && /^[a-z]/.test(t)) {
-      cursor++
+    } else if (/^[a-z]/.test(t) && !locals.has(t) && !Object.hasOwn(vars, t) && accept('(')) {
       const args = [expression(0)]
-      while (tokens[cursor] === ',') {
-        cursor++
-        args.push(expression(0))
+      while (accept(',')) args.push(expression(0))
+      expect(')')
+      if (t === 'if' && args.length === 1 && next() === '{') {
+        args.push(program(true), accept('else') ? program(true) : () => 0)
       }
-      if (tokens[cursor++] !== ')') throw Error('Missing closing parenthesis.')
       left = call(t, args)
     } else if (Object.hasOwn(vars, t)) left = vars[t]
-    else if (Number.isFinite(Number(t))) left = () => Number(t)
-    else throw Error('Expected a number or a note variable.')
-    while (Object.hasOwn(levels, tokens[cursor]) && levels[tokens[cursor]] >= min) {
-      const op = tokens[cursor++],
-        a = left,
+    else if (locals.has(t)) {
+      const index = locals.get(t)!
+      left = () => slots[index]
+    } else if (Number.isFinite(Number(t)) && t.length <= 48) left = () => Number(t)
+    else throw Error('Expected a number or variable at token ' + cursor + '.')
+    while (true) {
+      const implicit =
+        next() === '(' || (/^[a-z]/.test(next()) && (locals.has(next()) || Object.hasOwn(vars, next())))
+      const op = implicit ? '*' : next()
+      if (!Object.hasOwn(levels, op) || levels[op] < min) break
+      if (!implicit) cursor++
+      const a = left,
         b = expression(levels[op] + (op === '^' ? 0 : 1))
       left = (n, i) => {
         const x = a(n, i)
@@ -215,12 +349,20 @@ export function noteRule(source: string, raw = false) {
         return combine(op, x, b(n, i))
       }
     }
+    if (min === 0 && accept('?')) {
+      const yes = expression(0)
+      expect(':')
+      left = call('if', [left, yes, expression(0)])
+    }
+    --depth
     return left
   }
-  const run = expression(0)
-  if (cursor !== tokens.length) throw Error('Unexpected operator.')
+  const run = program()
+  if (cursor !== tokens.length) throw Error('Unexpected operator at token ' + (cursor + 1) + '.')
   return (n: Note, i: number) => {
+    slots.fill(0)
+    budget = 256
     const result = run(n, i)
-    return Number.isFinite(result) && result !== 0
+    return budget >= 0 && Number.isFinite(result) && result !== 0
   }
 }

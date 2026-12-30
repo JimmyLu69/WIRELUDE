@@ -123,7 +123,7 @@ const browser = await chromium.launch({
   args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'],
 })
 try {
-  const page = await browser.newPage()
+  const page = await browser.newPage({ locale: 'en-US' })
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   page.setDefaultTimeout(5000)

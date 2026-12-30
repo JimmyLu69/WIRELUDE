@@ -1,3 +1,4 @@
+import { translate as tr, trackTitle } from './i18n'
 import { useEffect, useState, useRef, type CSSProperties, type ReactNode } from 'react'
 import {
   Cable,
@@ -250,7 +251,7 @@ function Devices({ track: t, patch, disabled }: { track: Track; patch: Patch; di
     >
       <div className="device-name">
         <i />
-        {title}
+        {tr(title)}
         <span>{mono(idx + 1)}</span>
       </div>
       <div className="device-content">
@@ -299,7 +300,7 @@ function Devices({ track: t, patch, disabled }: { track: Track; patch: Patch; di
         0,
         tone ? 'Drum synth' : 'Oscillator',
         <label className="mod-select">
-          {waveNames[t.wave]}
+          {tr(waveNames[t.wave])}
           <ChevronDown size={13} />
           <select
             disabled={disabled}
@@ -309,7 +310,7 @@ function Devices({ track: t, patch, disabled }: { track: Track; patch: Patch; di
           >
             {WAVES.map((w) => (
               <option value={w} key={w}>
-                {waveNames[w]}
+                {tr(waveNames[w])}
               </option>
             ))}
           </select>
@@ -331,7 +332,7 @@ function Devices({ track: t, patch, disabled }: { track: Track; patch: Patch; di
             max={1}
             value={t.pan}
             set={turn('pan')}
-            format={(v) => (v ? (v < 0 ? 'L ' : 'R ') + Math.round(Math.abs(v) * 100) : 'Center')}
+            format={(v) => (v ? (v < 0 ? 'L ' : 'R ') + Math.round(Math.abs(v) * 100) : tr('Center'))}
           />
         </>,
       )}
@@ -473,7 +474,7 @@ function PianoRoll({
   }
   const draw = (p: number) =>
     drum
-      ? ({ 46: 'Open hat', 42: 'Hi-hat', 38: 'Snare', 36: 'Kick' } as Record<number, string>)[p]
+      ? tr(({ 46: 'Open hat', 42: 'Hi-hat', 38: 'Snare', 36: 'Kick' } as Record<number, string>)[p])
       : noteName(p)
   return (
     <div className="roll">
@@ -586,13 +587,13 @@ function Mixer({ project, patch, preview }: { project: Project; patch: Patch; pr
               <span className="mix-icon">
                 <Instrument size={17} />
               </span>
-              <strong>{t.name}</strong>
+              <strong>{trackTitle(t)}</strong>
               {t.locked && <Lock size={14} />}
             </div>
             {(['volume', 'pan', 'delay'] as const).map((k) => (
               <div className="mix-slide" key={k}>
                 <div>
-                  {k}
+                  {tr(k)}
                   <small>
                     {k === 'volume'
                       ? db(t[k]) + ' dB'
@@ -605,7 +606,7 @@ function Mixer({ project, patch, preview }: { project: Project; patch: Patch; pr
                 </div>
                 <Slider
                   disabled={t.locked || preview}
-                  label={t.name + ' ' + k}
+                  label={trackTitle(t) + ' ' + tr(k)}
                   min={k === 'pan' ? -1 : 0}
                   max={1}
                   value={t[k]}
@@ -652,7 +653,7 @@ export function Rack({
         <div className="lineup">
           <div className="rack-label">
             <Icon size={17} />
-            <strong>{page === 'Mixer' ? 'All tracks' : track.name}</strong>
+            <strong>{page === 'Mixer' ? 'All tracks' : trackTitle(track)}</strong>
             {track.locked && page !== 'Mixer' && <Lock size={12} />}
           </div>
           <i className="divider" />
@@ -667,7 +668,7 @@ export function Rack({
                   onClick={() => setPage(p)}
                 >
                   <TabIcon size={15} />
-                  {p}
+                  {tr(p)}
                 </button>
               )
             })}

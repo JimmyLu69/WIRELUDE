@@ -25,6 +25,7 @@ let browser
 const issues = []
 async function fresh(offline = false) {
   const ctx = await browser.newContext({
+    locale: 'en-US',
     offline,
     acceptDownloads: true,
     viewport: { width: 1366, height: 768 },

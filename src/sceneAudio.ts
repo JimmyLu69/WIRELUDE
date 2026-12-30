@@ -1,4 +1,5 @@
 import type { Command, PatchNode, Patch, Unit } from './patchTypes.ts'
+import type { SongClock } from './songClock.ts'
 
 // A saved scene is inert until its arrangement is armed. A scalar cue
 // alone must never un-bypass a disabled instrument or request its samples.
@@ -28,6 +29,7 @@ export function sceneUnit(
   dt: number,
   create: (node: PatchNode) => Unit,
   mirrors: Map<string, Unit[]>,
+  clock?: SongClock,
 ) {
   if (!base.output || base.taps || !commands.length) return base
   const discrete = commands.filter(
@@ -95,7 +97,7 @@ export function sceneUnit(
       gates.forEach((g, i) => g.gain.setValueAtTime(+(state === i), start))
       for (const c of changes)
         if (c.step > offset && c.state !== state) {
-          const time = start + (c.step - offset) * dt
+          const time = start + (clock ? clock.at(c.step) - clock.at(offset) : (c.step - offset) * dt)
           gates[state].gain.setValueAtTime(0, time)
           gates[c.state].gain.setValueAtTime(1, time)
           state = c.state

@@ -1,5 +1,6 @@
 import { processEvents } from './events.ts'
 import { stereoTaps } from './sections.ts'
+import { routerTaps } from './audioRouter.ts'
 import type { PatchNode, Cable } from './patchTypes.ts'
 import type { Note } from './types.ts'
 import type { Context } from './events-kit.ts'
@@ -8,10 +9,12 @@ const letters = [...'ABCDEFGH']
 const numbers = Array.from({ length: 16 }, (_, i) => String(i + 1))
 const keys = Array.from({ length: 128 }, (_, i) => 'Key ' + i)
 const choices: Record<string, string[]> = {
+  audioRouter: routerTaps,
   splitter: stereoTaps,
   feedback: ['Through', 'Return'],
   boundsToPulse: ['Min', 'Max'],
   gridSliders: ['1', '2', '3', '4', '5', '6', '7', '8'],
+  script: ['1', '2', '3', '4'],
   noteHocket: ['A', 'B'],
   pulseHocket: ['A', 'B'],
   radioSequencer: letters,
@@ -36,6 +39,8 @@ export function eventsAtTap(n: PatchNode, tap: string, input: Note[], ctx: Conte
   const run = (overrides: Record<string, number>) =>
     processEvents({ ...n, params: { ...n.params, ...overrides } }, input, ctx)
   switch (n.kind) {
+    case 'script':
+      return (n.slots?.[index] ?? []).filter((e) => e.step < ctx.steps)
     case 'noteHocket':
     case 'pulseHocket':
     case 'radioSequencer':

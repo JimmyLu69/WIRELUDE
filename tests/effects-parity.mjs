@@ -64,7 +64,7 @@ const browser = await chromium.launch({
   args: ['--autoplay-policy=no-user-gesture-required'],
 })
 try {
-  const page = await browser.newPage({ offline: true })
+  const page = await browser.newPage({ locale: 'en-US', offline: true })
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   const load = async () => {
@@ -664,7 +664,7 @@ try {
     if (ids.length !== bundle.length) throw Error('Missing loop samples')
     return bundle
   }, project)
-  const fresh = await browser.newPage({ offline: true })
+  const fresh = await browser.newPage({ locale: 'en-US', offline: true })
   await fresh.goto(new URL('./effects-host.html', import.meta.url).href)
   await fresh.addScriptTag({ content: script.outputFiles[0].text })
   const restored = await fresh.evaluate(

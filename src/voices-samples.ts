@@ -127,7 +127,8 @@ export const sampleSources: Record<string, ModuleSpec> = {
       loop: { ...loop, initial: 1 },
       mode: choice('Launch', ['Transport', 'Cue keys']),
       first: control('First cue key', 60, 0, 96, 1),
-      cues: control('Cues', 1, 1, 32, 1),
+      cues: control('Cues', 1, 1, 128, 1),
+      keyMode: choice('Cue mapping', ['Relative · wrap', 'Absolute MIDI 0–127']),
       thru: choice('Monitor input', ['Off', 'Pass through']),
     },
     modulatable: ['level', 'speed'],
@@ -379,9 +380,18 @@ export function sampleUnit(
     }
     if (!p.mode) launch(startTime, p.start, Math.min(p.length, 1 - p.start), 1, 1, Infinity, true)
     const player = captureInput(
-      unit((t, d, pitch, velocity) => {
-        const cue = cuts[cueIndex(node, pitch)]
-        launch(t, cue.start, cue.length, cue.speed, velocity, cue.gate ? d : Infinity)
+      unit((t, d, pitch, velocity, note) => {
+        const cue = cuts[cueIndex(node, pitch)] ?? { start: 0, length: 1, speed: 1, gate: false }
+        const offset = cue.start + (note?.wheel ?? 0) / (buffer?.duration || 1)
+        if (offset >= 1) return
+        launch(
+          t,
+          Math.max(0, offset),
+          cue.length,
+          cue.speed * 2 ** ((note?.bend ?? 0) / 12),
+          velocity,
+          cue.gate ? d : Infinity,
+        )
       }),
     )
     if (!('startRendering' in ctx)) livePlayers.set(node.id, command)

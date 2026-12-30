@@ -1,10 +1,11 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
 import type { AudioClip, PatchNode, Patch } from './patchTypes.ts'
 import type { Note, Project } from './types.ts'
+import { SampleLibrary } from './SampleLibrary.tsx'
 import { decodeSample, storeSample, listSamples, type Sample } from './samples.ts'
 import {
-  conductor,
   cues,
+  cueRoot,
   cutAudio,
   detectRoot,
   takeAudio,
@@ -14,6 +15,7 @@ import {
 } from './media-kit.ts'
 import { clamp, words } from './events-kit.ts'
 import { editPlan, leaderFor, quarterNotes, retainedAudio } from './extra-events.ts'
+import { SongPanel } from './SongPanel.tsx'
 import { makeNode } from './patch.ts'
 import { detectorLevels } from './liveDetection.ts'
 import { recordTaps } from './Recorder.tsx'
@@ -25,7 +27,7 @@ type Props = {
   project: Project
   patch: Patch
   playing: boolean
-  engine: { trigger(id: string, note: Note): unknown }
+  engine: { trigger(id: string, note: Note): unknown; getStep?: () => number }
   set: (change: Partial<PatchNode>, label?: string) => void
   save: (p: Patch, label: string) => void
   notify: (s: string) => void
@@ -309,7 +311,7 @@ function SourceTools(props: Props) {
   }
   const cueStart = cue.start * source.duration,
     cueLength = cue.length * source.duration
-  const first = p.first ?? 60
+  const first = cueRoot(node)
   return (
     <div className="pt-box">
       {sampler ? (
@@ -370,7 +372,15 @@ function SourceTools(props: Props) {
               </button>
             ))}
           </div>
-          <div style={row}>
+          <button
+            onClick={() => {
+              set({ params: { ...p, cues: 128, keyMode: 1, mode: 1, first: 0 } }, 'Map all MIDI cues')
+              select(0)
+            }}
+          >
+            Map all 128 keys
+          </button>
+          <div style={{ ...row, maxHeight: 210, overflowY: 'auto' }}>
             {points.map((_, i) => (
               <button
                 key={i}
@@ -523,7 +533,7 @@ function WaveScrub({
                 select(hovered)
                 if (playing)
                   engine.trigger(node.id, {
-                    pitch: (node.params.first ?? 60) + hovered,
+                    pitch: cueRoot(node) + hovered,
                     length: 4,
                     velocity: 1,
                     step: 0,
@@ -555,7 +565,6 @@ function Slots(props: Props) {
   const [tab, choose] = useState(0)
   const [track, source] = useState('')
   const deck = node.kind === 'audioClipLauncher'
-  const leader = node.kind === 'controllingSong'
   const [busy, working] = useState(false)
   const active = deck ? node.params.slot : (leaderFor(node, patch)?.params.scene ?? 0)
   useEffect(() => {
@@ -599,16 +608,6 @@ function Slots(props: Props) {
   )
   const available = titles.map((_, i) => i + 1).filter((s) => patchRows.some((n) => n.pads?.[s - 1]))
   const filled = (i: number) => (deck ? node.clips?.some((c) => c.lane === i) : node.pads?.[i])
-  async function midi(file: File) {
-    try {
-      if (file.size > 2e6) throw Error('Choose a MIDI file under 2 MB.')
-      const { sourceBpm, changes } = conductor(new Uint8Array(await file.arrayBuffer()))
-      change(props, { sourceBpm }, 'Read MIDI source tempo')
-      notify(sourceBpm + ' BPM · ' + changes + ' tempo events. Using the first tempo.')
-    } catch (e) {
-      notify(msg(e))
-    }
-  }
   return (
     <div className="pt-box">
       <b>{deck ? 'Audio slots' : 'Stem library'}</b>
@@ -680,57 +679,9 @@ function Slots(props: Props) {
           </button>
           <button onClick={() => change(props, { slot: 0 }, 'Stop audio clip')}>Stop clip</button>
         </div>
-      ) : leader ? (
-        <>
-          <div className="pt-row">
-            <button
-              disabled={!available.includes(tab + 1)}
-              onClick={() => change(props, { scene: tab + 1 }, 'Switch stem set')}
-            >
-              Use {titles[tab]}
-            </button>
-            <button
-              disabled={!available.length}
-              onClick={() =>
-                change(
-                  props,
-                  { scene: available[(available.indexOf(active) + 1) % available.length] },
-                  'Next stem set',
-                )
-              }
-            >
-              Next
-            </button>
-            <button
-              disabled={available.length < 2}
-              onClick={() => {
-                const choices = available.filter((v) => v !== active)
-                change(
-                  props,
-                  { scene: choices[Math.floor(Math.random() * choices.length)] },
-                  'Shuffle stem set',
-                )
-              }}
-            >
-              Shuffle
-            </button>
-          </div>
-          <label className="pt-btn">
-            Read MIDI tempo
-            <input
-              hidden
-              type="file"
-              accept=".mid,.midi"
-              aria-label="Read stem tempo"
-              onChange={(e) => {
-                const f = e.target.files?.[0]
-                e.target.value = ''
-                if (f) void midi(f)
-              }}
-            />
-          </label>
-        </>
-      ) : null}
+      ) : (
+        <SongPanel {...props} {...{ tab, choose, available }} refresh={() => void listSamples().then(load)} />
+      )}
       <label className="pt-btn">
         {busy ? 'Importing…' : 'Import to slot ' + titles[tab]}
         <input
@@ -863,6 +814,17 @@ export function MediaTools(props: Props) {
     case 'samplePlayer':
       return (
         <>
+          {node.kind === 'samplePlayer' && (
+            <SampleLibrary
+              key={'library' + node.id}
+              use={(sample) =>
+                props.set(
+                  { sample, text: '', params: { ...node.params, start: 0, length: 1, cues: 1 } },
+                  'Import library sample',
+                )
+              }
+            />
+          )}
           <RecordInput key={node.id} {...props} />
           <SourceTools key={node.sample} {...props} />
         </>

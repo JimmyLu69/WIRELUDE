@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CircleDot, Download, X } from 'lucide-react'
 import { channel, instrument, type Engine } from './audio'
+import { songClock } from './songClock'
 import { directPatch, outlet, specs, stepsFor } from './patch'
 import { buildGraph, performanceIO, prepareGraph } from './patchAudio'
 import { storeSample } from './samples'
@@ -239,7 +240,8 @@ export async function recordTaps(taps: Tap[], tick: (seconds: number) => void) {
 export async function renderTaps(project: Project, taps: Tap[]) {
   const p = { ...project, patch: project.patch ?? directPatch() }
   const rate = 48000
-  const length = (stepsFor(p.patch) * 15) / p.bpm
+  const clock = songClock(p.patch)
+  const length = clock?.duration ?? (stepsFor(p.patch) * 15) / p.bpm
   if (!taps.length || taps.length > maxTaps) throw Error('Choose 1–8 outputs.')
   if (length > secondsLimit(rate, taps.length))
     throw Error('This render exceeds the memory budget. Choose fewer taps or a shorter loop.')
@@ -248,11 +250,13 @@ export async function renderTaps(project: Project, taps: Tap[]) {
   const ctx = new OfflineAudioContext(count, frames, rate)
   const samples = await prepareGraph(ctx, p)
   const active = p.patch.nodes.some((node) => node.kind === 'trackIn')
-  const buffers = active ? await Promise.all(p.tracks.map((t) => instrument(t, p.bpm, rate))) : []
+  const buffers = active ? await Promise.all(p.tracks.map((t) => instrument(t, p.bpm, rate, clock))) : []
   const graph = buildGraph(ctx, p, ctx.createGain(), samples, 0, 0, true)
   try {
     const anySolo = p.tracks.some((t) => t.solo)
-    buffers.forEach((buf, i) => channel(ctx, graph.tracks[i], buf, 0, 0).set(p.tracks[i], anySolo))
+    buffers.forEach((buf, i) =>
+      channel(ctx, graph.tracks[i], buf, 0, 0, undefined, clock).set(p.tracks[i], anySolo),
+    )
     const merger = ctx.createChannelMerger(count)
     lookup(taps, graph.outputs).forEach((output, i) => {
       const pair = ctx.createGain()

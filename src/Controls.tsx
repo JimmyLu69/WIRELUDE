@@ -1,3 +1,4 @@
+import { translate as tr } from './i18n'
 import {
   useState,
   useEffect,
@@ -49,12 +50,12 @@ export function Knob({ label, value, min, max, step = 0.01, format, log, set, di
       <div
         role="slider"
         tabIndex={disabled ? -1 : 0}
-        aria-label={label}
+        aria-label={tr(label)}
         aria-valuenow={value}
         aria-valuemin={min}
         aria-valuemax={max}
         aria-disabled={disabled}
-        title={label + ' · drag vertically or use arrow keys'}
+        title={tr(label) + ' · drag vertically or use arrow keys'}
         className="knob"
         onPointerDown={(e) => {
           if (disabled) return
@@ -106,7 +107,7 @@ export function Knob({ label, value, min, max, step = 0.01, format, log, set, di
           <span style={{ transform: 'rotate(' + (-135 + progress * 270) + 'deg)' }} />
         </div>
       </div>
-      <b>{label}</b>
+      <b>{tr(label)}</b>
       <span>{format ? format(value) : value}</span>
     </div>
   )
@@ -126,8 +127,8 @@ export function Slider({ label, value, min, max, step = 0.01, set, disabled, col
     <input
       type="range"
       className="slider"
-      aria-label={label}
-      title={label}
+      aria-label={tr(label)}
+      title={tr(label)}
       min={min}
       max={max}
       step={step}
@@ -183,7 +184,7 @@ export function Modal({
     >
       <div className="modal-body">
         <div className="modal-title">
-          <h2>{title}</h2>
+          <h2>{tr(title)}</h2>
           <button className="icon" aria-label="Close" onClick={onClose}>
             <X size={18} />
           </button>
@@ -211,7 +212,7 @@ export function NumberField({
   useLayoutEffect(() => setVal(String(value)), [value])
   return (
     <input
-      aria-label={label}
+      aria-label={tr(label)}
       type="number"
       min={min}
       max={max}

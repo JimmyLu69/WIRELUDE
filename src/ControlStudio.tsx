@@ -1,3 +1,4 @@
+import { translate as tr } from './i18n'
 import { useState, useEffect, useRef, type PointerEvent as Pointer } from 'react'
 import { captureScene, recall, switches } from './commands.ts'
 import { specs, stepsFor } from './patch.ts'
@@ -5,7 +6,7 @@ import { performanceIO } from './patchAudio.ts'
 import type { ToolProps } from './PatchTools.tsx'
 import type { Command } from './patchTypes.ts'
 import { sliderIndex } from './provider.ts'
-import { decks } from './vinyl.ts'
+import { VinylPanel } from './VinylPanel.tsx'
 
 export function ControlStudio(props: ToolProps) {
   const { node: n, patch } = props
@@ -56,7 +57,7 @@ export function ControlStudio(props: ToolProps) {
     case 'gridSliders':
       return <GridFaders {...props} />
     case 'vinylControl':
-      return <Deck {...props} />
+      return <VinylPanel key={n.id} {...props} />
     case 'selector':
     case 'groupControl':
     case 'noteToggle':
@@ -129,7 +130,7 @@ function Groups({ node, patch, set, save, notify }: ToolProps) {
                 .filter(([, s]) => s.min === 0 && s.max === 1)
                 .map(([k, s]) => (
                   <option disabled={targets.includes(n.id + '/' + k)} key={k} value={n.id + '/' + k}>
-                    {s.label}
+                    {tr(s.label)}
                   </option>
                 ))}
           </optgroup>
@@ -249,7 +250,17 @@ function ControlEvents({ node, patch, set, engine, playing }: ToolProps) {
     .filter((n) => n.id !== node.id)
     .flatMap((n) => [
       ...(!bounds
-        ? [{ target: n.id, key: '$enabled', label: n.id + ' · on', min: 0, max: 1, step: 1, initial: 1 }]
+        ? [
+            {
+              target: n.id,
+              key: '$enabled',
+              label: n.id + ' · ' + tr('on'),
+              min: 0,
+              max: 1,
+              step: 1,
+              initial: 1,
+            },
+          ]
         : []),
       ...Object.entries(specs[n.kind].params)
         .filter(
@@ -261,7 +272,7 @@ function ControlEvents({ node, patch, set, engine, playing }: ToolProps) {
           ...p,
           target: n.id,
           key,
-          label: n.id + ' · ' + p.label,
+          label: n.id + ' · ' + tr(p.label),
           initial: n.params[key],
         })),
     ])
@@ -447,38 +458,6 @@ function GridFaders({ node, set }: ToolProps) {
           </option>
         ))}
       </select>
-    </div>
-  )
-}
-function Deck({ node, set }: ToolProps) {
-  const [, tick] = useState(0)
-  useEffect(() => {
-    const t = setInterval(() => tick((v) => v + 1), 200)
-    return () => clearInterval(t)
-  }, [])
-  const deck = decks.get(node.id)
-  return (
-    <div className="pt-box">
-      <b>
-        {deck
-          ? (deck.speed / deck.reference).toFixed(3) + ' × · ' + Math.round(deck.speed) + ' Hz'
-          : 'Select Learn reference and play stereo timecode.'}
-      </b>
-      <button
-        disabled={!deck || Math.abs(deck.speed) < 200 || Math.abs(deck.speed) > 3000}
-        onClick={() => {
-          if (deck)
-            set(
-              { params: { ...node.params, reference: Math.round(Math.abs(deck.speed)), deck: 2 } },
-              'Lock deck reference',
-            )
-        }}
-      >
-        Lock measured speed
-      </button>
-      <small>
-        Needs stereo quadrature input. Adjust the amount on the destination cable to set its scale.
-      </small>
     </div>
   )
 }

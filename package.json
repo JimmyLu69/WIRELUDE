@@ -1,6 +1,6 @@
 {
   "name": "wirelude",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -16,14 +16,15 @@
     "mcp": "tsx server/mcp.ts",
     "format": "prettier --write src server scripts tests harness.ts",
     "test": "node --import tsx --test tests/*.test.ts",
-    "test:ui": "node tests/browser.mjs && node tests/command-palette.browser.mjs && node tests/bar-ruler.browser.mjs && node tests/tapTempo.browser.mjs && node tests/studio-layout.browser.mjs",
+    "test:ui": "node tests/browser.mjs && node tests/command-palette.browser.mjs && node tests/bar-ruler.browser.mjs && node tests/tapTempo.browser.mjs && node tests/studio-layout.browser.mjs && node tests/languages.browser.mjs",
     "test:patch": "node tests/patch-browser.mjs",
     "test:audio": "node tests/metronome.browser.mjs && node tests/effects-browser.mjs && node tests/voices.browser.mjs && node tests/recorder.browser.mjs && node tests/controllers.browser.mjs && node tests/extra-browser.mjs",
     "test:modules": "node tests/taps-browser.mjs && node tests/formula-browser.mjs && node tests/fm-browser.mjs && node tests/thresholdCapture.browser.mjs && node tests/sequencer-browser.mjs && node tests/clip-timeline-browser.mjs && node tests/clips-browser.mjs && node tests/samplePads.browser.mjs && node tests/automationControl.browser.mjs && node tests/strummer-browser.mjs",
-    "test:parity": "node tests/studio-routing.mjs && node tests/performance-browser.mjs && node tests/media-browser.mjs && node tests/beat-analysis.browser.mjs && node tests/effects-parity.mjs",
+    "test:parity": "node tests/studio-routing.mjs && node tests/performance-browser.mjs && node tests/media-browser.mjs && node tests/beat-analysis.browser.mjs && node tests/effects-parity.mjs && node tests/presets.browser.mjs && node tests/sample-catalog.browser.mjs && node tests/vinyl.browser.mjs && node tests/songClock.browser.mjs && node tests/audioRouter.browser.mjs && node tests/python-script.browser.mjs",
     "test:reference": "node scripts/verify-source.mjs && node tests/media-reference.mjs && node tests/control-reference.mjs",
-    "test:studio": "npm test && npm run build && npm run test:ui && npm run test:patch && npm run test:audio && npm run test:modules && npm run test:parity && node scripts/parity.mjs --check",
-    "release:check": "node scripts/release.mjs"
+    "test:studio": "npm test && npm run build && npm run test:ui && npm run test:patch && npm run test:audio && npm run test:modules && npm run test:parity && node scripts/parity.mjs --check && npm run test:locales",
+    "release:check": "node scripts/release.mjs",
+    "test:locales": "node --import tsx scripts/check-locales.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.2.6",

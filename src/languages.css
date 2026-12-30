@@ -1,0 +1,181 @@
+/* Text follows the reading direction. Time, pitch, signal flow and native
+   value controls retain the same pointer coordinates in every language. */
+.language-picker {
+  display: flex;
+  padding: 7px 10px 11px;
+  gap: 9px;
+  align-items: center;
+  font-size: 12.5px;
+  font-weight: 520;
+}
+.language-picker select {
+  margin-inline-start: auto;
+  color: var(--ink);
+  background: var(--fill);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px;
+  min-width: 0;
+  max-width: 62%;
+  font: inherit;
+}
+.language-picker option {
+  background: var(--surface);
+  color: var(--ink);
+}
+.app .project-menu {
+  width: max-content;
+  max-width: min(308px, calc(100vw - 32px));
+}
+.app .menu .appearance button {
+  width: auto;
+  min-width: 68px;
+  flex: 1 1 auto;
+}
+[dir='rtl'] .project-menu {
+  left: auto;
+  right: -10px;
+}
+[dir='rtl'] .export-menu {
+  left: 0;
+  right: auto;
+}
+[dir='rtl']
+  :is(
+    .lanes,
+    .roll,
+    .modules,
+    .readouts,
+    .transport,
+    .wordmark,
+    .pt-stage,
+    .pt-timeline,
+    .pt-map,
+    .slider,
+    .meter,
+    .vol-toggle,
+    .shortcuts kbd,
+    .command,
+    .scope,
+    .bar-ruler,
+    .keyrow,
+    code,
+    pre,
+    input[type='range'],
+    input[type='number']
+  ) {
+  direction: ltr;
+}
+[dir='rtl'] :is(.track-name, .detail, .device-name, .roll-tools, .pt-node strong) {
+  direction: rtl;
+}
+[dir='rtl'] .track-name {
+  text-align: start;
+}
+[dir='rtl'] :is(.pt-library, .pt-inspector) {
+  border-inline: 1px solid var(--edge);
+}
+[dir='rtl'] .pt-search input {
+  text-align: start;
+}
+[dir='rtl'] .menu small {
+  margin: 0;
+  margin-inline-start: auto;
+}
+[dir='rtl'] :is(.agent-head, .rack-top, .header-left, .header-right, .pt-row, .menu, .pt-inspector) {
+  text-align: start;
+}
+:root:not(:lang(en))
+  :is(.device-name, .dial b, .mod-select, .tabs button, .pt-node, .track-name, .menu, .agent-head) {
+  letter-spacing: normal;
+  text-transform: none;
+}
+:root:not(:lang(en)) .dial b {
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+:root:not(:lang(en)) .track-name strong {
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+:root:not(:lang(en)) .pt-inspector {
+  overflow-wrap: anywhere;
+}
+:root:not(:lang(en)) .view-mode h2 {
+  white-space: nowrap;
+}
+@media (max-width: 768px) {
+  :root:not(:lang(en)) .modules .module,
+  :root:not(:lang(en)) .mix-grid .channel {
+    min-width: clamp(178px, 44vw, 208px);
+  }
+}
+@media (max-width: 820px) {
+  [dir='rtl'] .pt .pt-library {
+    left: auto;
+    right: 0;
+  }
+  [dir='rtl'] .pt .pt-inspector {
+    left: 0;
+    right: auto;
+  }
+}
+:root:not(:lang(en)) .rack-top .segment button {
+  padding-inline: 9px;
+}
+:root:not(:lang(en)) .menu button {
+  white-space: normal;
+  text-align: start;
+}
+:root:is(:lang(bn), :lang(hi), :lang(th), :lang(ar))
+  :is(button, select, input, textarea, .pt-row, .pt-inspector, .track-name strong) {
+  line-height: 1.5;
+  letter-spacing: normal;
+}
+@media (max-width: 1160px) {
+  :root:not(:lang(en)) :is(.edit-notes, .share-button, .export) span {
+    display: none;
+  }
+}
+@media (max-width: 730px) {
+  :root:not(:lang(en)) .rack-top .tabs button {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  :root:not(:lang(en)) .view-mode :is(button, h2) {
+    padding-inline: 8px;
+    gap: 5px;
+  }
+  :root:not(:lang(en)) .rack-top .tabs button svg {
+    display: none;
+  }
+  :root:not(:lang(en)) .tag {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  :root:not(:lang(en)) .view-mode :is(h2, button) {
+    font-size: 11.5px;
+    padding-inline: 5px;
+  }
+  :root:not(:lang(en)) .view-mode svg {
+    display: none;
+  }
+  :root:not(:lang(en)) .rack-top .tabs button {
+    font-size: 11.5px;
+  }
+  :root:not(:lang(en)) .rack-top {
+    min-width: 0;
+  }
+  :root:not(:lang(en)) .rack-top .tabs {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  :root:not(:lang(en)) .app .project-menu {
+    max-width: calc(100vw - 68px);
+  }
+}

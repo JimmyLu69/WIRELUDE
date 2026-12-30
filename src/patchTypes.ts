@@ -31,6 +31,16 @@ export type Stage = { pitch: number; count: number; gate: 'once' | 'repeat' | 'h
 export type Ring = { pitch: number; phase: number; values: number[] }
 export type Command = { target: string; key: string; value: number; step: number }
 export type Scene = { name: string; values: Command[]; duration?: number }
+export type StemSong = {
+  name: string
+  // Musical position in quarter notes, followed by the tempo in BPM.
+  tempo: [number, number][]
+  beatOffset: number
+  beats?: number
+  beatUnit?: number
+  bars?: number
+  harmony?: Harmony
+}
 export type PatchNode = {
   localScale?: boolean
   id: string
@@ -53,6 +63,7 @@ export type PatchNode = {
   sample?: string
   clips?: AudioClip[]
   pads?: Record<string, string>
+  songs?: Record<string, StemSong>
   name?: string
   cc?: Record<string, number>
   cc14?: Record<string, number>

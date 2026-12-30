@@ -18,7 +18,14 @@ export const sectionEvents = {
   script: tool(
     'Python script',
     'Compile Python and grid edits, or explicitly enable live callbacks. Saved notes play without Python.',
-    { interval: value('Pulse steps', 1, 64, 4) },
+    {
+      interval: value('Pulse steps', 1, 64, 4),
+      a: amount('A', 0),
+      b: amount('B', 0),
+      c: amount('C', 0),
+      d: amount('D', 0),
+      midi: option('MIDI callbacks', ['Off', 'Connected inputs']),
+    },
     ({ node }) => node.pattern ?? [],
     ['events', 'side'],
   ),
@@ -162,6 +169,15 @@ export const misc: Record<string, ModuleSpec> = {
     inputs: ['audio'],
     params: { level: amount('Level', 0.35), pan: value('Pan', -1, 1, 0, 0.01) },
     modulatable: ['level', 'pan'],
+  },
+  audioRouter: {
+    name: 'Audio router · outputs',
+    description:
+      'Send a stereo input to one of 99 paths. Unlabelled cables use route 1. Disable to mute all routes.',
+    group: 'Routing',
+    inputs: ['audio'],
+    params: { route: value('Route', 1, 99, 1), fade: value('Crossfade', 0, 1000, 100, 1, 'ms') },
+    modulatable: ['route', 'fade'],
   },
   splitter: {
     name: 'Stereo split',

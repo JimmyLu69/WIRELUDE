@@ -105,7 +105,7 @@ try {
     headless: true,
     args: ['--autoplay-policy=no-user-gesture-required'],
   })
-  const page = await browser.newPage()
+  const page = await browser.newPage({ locale: 'en-US' })
   const errors = []
   let sockets = 0
   page.on('pageerror', (err) => errors.push(err.message))

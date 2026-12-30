@@ -2,9 +2,11 @@ import { createPlugin, preparePlugin } from './plugin.ts'
 import { liveDetector } from './liveDetection.ts'
 import { harmonicNode, overridden } from './harmony.ts'
 import { createExtraAudio } from './extra-events.ts'
+import { songClock, stemFile } from './songClock.ts'
 import { controllerSpecs, createController } from './controllers.ts'
 import { sliceUnit } from './slices.ts'
 import { miscUnit } from './sections.ts'
+import { audioRouterUnit } from './audioRouter.ts'
 import { createHardware, hardwareSpecs } from './hardware.ts'
 import { prepareEffects, createEffect } from './effects.ts'
 import { connectRewriteSends } from './effects-loop-control.ts'
@@ -18,7 +20,7 @@ import { providerUnit } from './provider.ts'
 import { prepareVinyl, vinylUnit } from './vinyl.ts'
 import { modUnit } from './voices-cv.ts'
 import { streamId } from './taps.ts'
-import { callScript, scriptRunning } from './scriptHost.ts'
+import { callScript, scriptRunning, scriptDelivery, scriptSession } from './scriptHost.ts'
 import { commandTimeline, switches, recordStrokes } from './commands.ts'
 import { scheduledGates, sceneUnit } from './sceneAudio.ts'
 import type { Command } from './patchTypes.ts'
@@ -49,7 +51,15 @@ export async function prepareGraph(ctx: BaseAudioContext, p: Project) {
   if (p.patch.nodes.some((n) => n.kind === 'plugin' && !n.bypass)) await preparePlugin(ctx)
   if (!prepared.has(ctx)) prepared.set(ctx, prepareEffects(ctx))
   const active = p.patch.nodes.filter((n) => !n.bypass || gates.has(n.id))
-  const ids = [...new Set(active.flatMap(sampleIds))]
+  const ids = [
+    ...new Set(
+      active.flatMap((n) => {
+        if (n.kind !== 'controllingSong' && n.kind !== 'followingSong') return sampleIds(n)
+        const id = stemFile(n, p.patch!)
+        return id ? [id] : []
+      }),
+    ),
+  ]
   const byId = new Map<string, AudioBuffer>()
   await Promise.all([
     prepared.get(ctx),
@@ -60,6 +70,22 @@ export async function prepareGraph(ctx: BaseAudioContext, p: Project) {
   for (const n of active) if (n.sample) samples.set(n.id, byId.get(n.sample)!)
   samples.byId = byId
   return samples
+}
+export function panicMidi(port = performanceIO.destination) {
+  if (!port) return
+  try {
+    ;(port as MIDIOutput & { clear?: () => void }).clear?.()
+  } catch {
+    /* Disconnected ports may reject queue clearing. */
+  }
+  for (let channel = 0; channel < 16; channel++)
+    for (const control of [64, 120, 123]) {
+      try {
+        port.send([176 + channel, control, 0])
+      } catch {
+        /* Allow remaining channels to stop. */
+      }
+    }
 }
 function muteNotes() {
   const port = performanceIO.destination
@@ -100,6 +126,13 @@ export function buildGraph(
   const patch = project.patch!
   const dt = 15 / project.bpm
   const count = stepsFor(patch)
+  const clock = songClock(patch)
+  const at = clock?.at ?? ((step: number) => step * dt)
+  const stepAt = clock?.step ?? ((time: number) => time / dt)
+  const origin = at(offset)
+  const timeOf = (step: number) => start + (at(step) - origin)
+  const positionAt = (time: number) => stepAt(origin + Math.max(0, time - start))
+  const liveStep = () => positionAt(ctx.currentTime) % count
   const controlled = scheduledGates(patch)
   if (!offline) configureSpeakers(ctx, patch, controlled)
   const byId = samples.byId ?? new Map<string, AudioBuffer>()
@@ -125,6 +158,7 @@ export function buildGraph(
   const permissions = new Map<string, AudioParam>()
   const spawn = (n: PatchNode): Unit => {
     const kind = n.kind
+    if (kind === 'audioRouter') return audioRouterUnit(ctx, n, patch.cables)
     if (kind === 'feedback' && patch.cables.some((c) => c.from === n.id && c.tap)) return returnUnit(ctx, n)
     if (n.bypass) {
       const bypass = makeGain()
@@ -162,7 +196,8 @@ export function buildGraph(
       )
     if (kind === 'vocoderCarrier' && patch.cables.some((c) => c.to === n.id && c.port === 'audio'))
       return externalCarrier(ctx, n)
-    if (n.clips?.length && ['beats', 'sampleCanvas'].includes(kind)) return clipUnit(ctx, n, byId, dt, count)
+    if (n.clips?.length && ['beats', 'sampleCanvas'].includes(kind))
+      return clipUnit(ctx, n, byId, dt, count, clock)
     if (['trackIn', 'input', 'bus', 'output'].includes(kind)) {
       const g = makeGain(n.params.gain)
       if (kind === 'output') {
@@ -280,6 +315,15 @@ export function buildGraph(
   const shift = (s: number) =>
     s + (patch.swing ?? 0) * Math.min(s % (swingInterval * 2), swingInterval * 2 - (s % (swingInterval * 2)))
   const kinds = new Map(patch.nodes.map((n) => [n.id, n.kind]))
+  // Route changes have their own fade. A smoothed index would briefly send
+  // audio to every intervening destination, including unrelated outputs.
+  const isRoute = (id: string, key: string) => key === 'route' && kinds.get(id) === 'audioRouter'
+  function adjust(id: string, key: string, value: number, smoothing: number) {
+    for (const param of paramsFor(id, key)) {
+      if (isRoute(id, key)) param.setValueAtTime(value, ctx.currentTime)
+      else param.setTargetAtTime(value, ctx.currentTime, smoothing)
+    }
+  }
   function change(c: Command, time: number) {
     if (c.key === '$enabled') permissions.get(c.target)?.setValueAtTime(c.value, time)
     else for (const param of paramsFor(c.target, c.key)) param.setValueAtTime(c.value, time)
@@ -302,12 +346,15 @@ export function buildGraph(
           Math.max(0, e.pitch + (patch.transpose ?? 0) + 12 * Math.log2((patch.tuning ?? 440) / 440)),
         )
       : e.pitch
-  function trigger(id: string, e: Note, time: number) {
+  function trigger(id: string, e: Note, time: number, step = positionAt(time)) {
     units
       .get(id)
       ?.trigger?.(
         time,
-        Math.max(0.005, Math.min(count, e.length) * dt),
+        Math.max(
+          0.005,
+          clock ? at(step + Math.min(count, e.length)) - at(step) : Math.min(count, e.length) * dt,
+        ),
         pitched(id, e),
         Math.min(1, e.velocity),
         e,
@@ -316,27 +363,30 @@ export function buildGraph(
   function keys(id: string, note: Note) {
     if (stopped) return
     const origin = midiOrigin()
-    const notes = noteStream(project, 0, { id, note: origin ? { ...note, [liveSource]: origin } : note })
-    const manual = ['liveKeys', 'gridKeyboard', 'noteSinger', 'playSequencer', 'noteLooper'].includes(
-      kinds.get(id)!,
-    )
+    const delivery = scriptDelivery.get(note)
+    const notes = noteStream(project, 0, {
+      id,
+      note: origin ? { ...note, [liveSource]: origin } : note,
+      scriptOutput: delivery?.output,
+    })
+    const manual =
+      delivery?.held ||
+      ['liveKeys', 'gridKeyboard', 'noteSinger', 'playSequencer', 'noteLooper'].includes(kinds.get(id)!)
     const release: (() => void)[] = []
-    const pos = ((ctx.currentTime - start) / dt + offset + count) % count
-    release.push(recordStrokes(notes, pos, () => ctx.currentTime, dt, manual))
+    const pos = liveStep()
+    release.push(recordStrokes(notes, pos, () => positionAt(ctx.currentTime), 1, manual))
     for (const n of patch.nodes)
       if (n.kind === 'script' && !n.bypass && scriptRunning(n.id)) {
+        const session = scriptSession(n.id)
         for (const hit of notes.get(n.id + ':pulses') ?? []) callScript(n.id, 'on_pulse', [], pos + hit.step)
         for (const hit of notes.get(n.id + ':notes') ?? []) {
           callScript(n.id, 'on_note', [hit.pitch, Math.round(hit.velocity * 127)], pos + hit.step)
-          const end = () =>
-            callScript(
-              n.id,
-              'on_note',
-              [hit.pitch, 0],
-              ((ctx.currentTime - start) / dt + offset + count) % count,
-            )
+          const end = () => {
+            if (!stopped && session === scriptSession(n.id))
+              callScript(n.id, 'on_note', [hit.pitch, 0], liveStep())
+          }
           if (manual) release.push(end)
-          else window.setTimeout(end, dt * hit.length * 1000)
+          else window.setTimeout(end, (at(pos + hit.step + hit.length) - at(pos)) * 1000)
         }
       }
     for (const n of patch.nodes) {
@@ -353,7 +403,7 @@ export function buildGraph(
           if (!left) for (const c of switches(n, 0)) change(c, ctx.currentTime)
         }
         if (manual) release.push(end)
-        else window.setTimeout(end, hits[0].length * dt * 1000)
+        else window.setTimeout(end, (at(pos + hits[0].length) - at(pos)) * 1000)
       }
     }
     let sustained = false
@@ -398,7 +448,12 @@ export function buildGraph(
           sustained = true
           const off = u.perform({ ...e, pitch: pitched(key, e) })
           release.push(performanceBus?.gate(e, off) ?? off)
-        } else trigger(key, e, ctx.currentTime + e.step * dt)
+        } else
+          trigger(
+            key,
+            e,
+            clock ? timeOf(positionAt(ctx.currentTime) + e.step) : ctx.currentTime + e.step * dt,
+          )
       }
     return Object.assign(() => release.forEach((fn) => fn()), { sustained })
   }
@@ -408,9 +463,9 @@ export function buildGraph(
     streams: ReturnType<typeof noteStream>
   function schedule() {
     if (stopped) return
-    const now = offline ? offset : Math.max(offset, (ctx.currentTime - start) / dt + offset)
-    scheduled = Math.max(scheduled, now - 0.045 / dt)
-    const horizon = offline ? count : now + 0.21 / dt
+    const now = offline ? offset : positionAt(ctx.currentTime)
+    scheduled = Math.max(scheduled, stepAt(at(now) - 0.045))
+    const horizon = offline ? count : stepAt(at(now) + 0.21)
     while (scheduled < horizon) {
       const cycle = Math.floor(scheduled / count)
       const base = cycle * count
@@ -418,19 +473,21 @@ export function buildGraph(
       if (cycle !== currentCycle) {
         streams = noteStream(project, cycle)
         currentCycle = cycle
-        for (const u of units.values()) u.scheduleCycle?.(start + (scheduled - offset) * dt, scheduled - base)
+        for (const u of units.values()) u.scheduleCycle?.(timeOf(scheduled), scheduled - base)
         for (const n of patch.nodes)
           for (const [key, points] of Object.entries(n.automation ?? {})) {
             const params = paramsFor(n.id, key)
             if (!params.length || !points.length) continue
             const sorted = points.toSorted((a, b) => a.step - b.step).filter((p) => p.step < count)
             const first = sorted.findLast((p) => base + p.step <= scheduled)
-            const origin = start + (scheduled - offset) * dt
+            const origin = timeOf(scheduled)
             for (const param of params) {
               param.setValueAtTime(first?.value ?? n.params[key], origin)
               for (const p of sorted)
-                if (base + p.step > scheduled)
-                  param.linearRampToValueAtTime(p.value, start + (base + p.step - offset) * dt)
+                if (base + p.step > scheduled) {
+                  if (isRoute(n.id, key)) param.setValueAtTime(p.value, timeOf(base + p.step))
+                  else param.linearRampToValueAtTime(p.value, timeOf(base + p.step))
+                }
             }
           }
       }
@@ -439,19 +496,18 @@ export function buildGraph(
         for (const [id, commands] of commandTimeline(patch, count, streams)) {
           const target = patch.nodes.find((n) => n.id === id)
           if (!target) continue
-          const begin = start + (scheduled - offset) * dt
+          const begin = timeOf(scheduled)
           for (const key of new Set(commands.map((c) => c.key))) {
             const value = key === '$enabled' ? Number(!target.bypass) : target.params[key]
             if (value != null) change({ target: id, key, value, step: 0 }, begin)
           }
-          for (const c of commands)
-            if (c.step < count) change(c, Math.max(begin, start + (base + c.step - offset) * dt))
+          for (const c of commands) if (c.step < count) change(c, Math.max(begin, timeOf(base + c.step)))
         }
       }
       for (const [id] of sinks())
         for (const e of streams.get(id) ?? []) {
           const step = base + Math.min(count - 0.0001, shift(e.step))
-          if (step >= scheduled && step < end) trigger(id, e, start + (step - offset) * dt)
+          if (step >= scheduled && step < end) trigger(id, e, timeOf(step), step)
         }
       scheduled = end
     }
@@ -493,8 +549,15 @@ export function buildGraph(
           dt,
           spawn,
           mirrors,
+          clock,
         )
-      if (active && u.output && n.kind !== 'output') {
+      if (active && n.kind === 'audioRouter' && u.input) {
+        const gate = makeGain(n.bypass ? 0 : 1)
+        gate.connect(u.input)
+        u.input = gate
+        permissions.set(n.id, gate.gain)
+        dispose.push(() => gate.disconnect())
+      } else if (active && u.output && n.kind !== 'output') {
         const gate = makeGain(n.bypass ? 0 : 1)
         const src = u.output
         u.output = src.connect(gate)
@@ -575,7 +638,7 @@ export function buildGraph(
       for (const [i, n] of next.nodes.entries())
         for (const [key, v] of Object.entries(n.params)) {
           if (previous.nodes[i]?.params[key] !== v && !n.automation?.[key]?.length)
-            for (const param of paramsFor(n.id, key)) param.setTargetAtTime(v, ctx.currentTime, 0.012)
+            adjust(n.id, key, v, 0.012)
         }
       previous = next
     },
@@ -596,7 +659,7 @@ export function buildGraph(
             keys(n.id, { pitch: high ? 61 : 60, length: n.params.width, step: 0, velocity: 1 })
           watched.set(n.id, next)
         }
-      for (const param of paramsFor(id, key)) param.setTargetAtTime(value, ctx.currentTime, 0.01)
+      adjust(id, key, value, 0.01)
     },
     stop(time: number) {
       if (stopped) return

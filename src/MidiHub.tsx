@@ -1,6 +1,8 @@
+import { translate as tr } from './i18n'
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import type { Engine } from './audio'
 import { isGridPort } from './controllers.ts'
+import { notifyScriptMidi } from './scriptHost.ts'
 import { midiOrigin, withOrigin, type Origin } from './performanceRuntime.ts'
 import { directPatch, specs } from './patch'
 import { performanceIO as io } from './patchAudio'
@@ -222,6 +224,8 @@ export class MidiRouter {
     if (!ctx || data.length < 2) return
     const [status, a, b] = data
     const type = status >> 4
+    if (type >= 8 && type <= 14 && a <= 127 && (type === 12 || type === 13 || b <= 127))
+      notifyScriptMidi(type, a, b ?? 0, (status & 15) + 1)
     if (type < 8 || type > 14 || type === 12 || a > 127 || (type !== 13 && (data.length < 3 || b > 127)))
       return
     const address = 'midi:' + device + ':' + (status & 15) + ':'
@@ -619,7 +623,7 @@ export function MidiControls({ router, node, notify, playing, restart }: Panel) 
                         : ''
                   return (
                     <option value={key} key={key}>
-                      {p.label}
+                      {tr(p.label)}
                       {binding}
                     </option>
                   )

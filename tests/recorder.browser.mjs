@@ -68,7 +68,7 @@ const bundles = await build({
 const code = [bundles].flat()[0].output.find((c) => c.type === 'chunk').code
 const browser = await chromium.launch({ channel: process.env.BROWSER || 'chrome', headless: true })
 try {
-  const page = await browser.newPage({ acceptDownloads: true })
+  const page = await browser.newPage({ locale: 'en-US', acceptDownloads: true })
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   page.setDefaultTimeout(6000)

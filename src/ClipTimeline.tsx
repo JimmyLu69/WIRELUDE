@@ -1,3 +1,4 @@
+import { translate as tr } from './i18n'
 import { useEffect, useRef, useState, type PointerEvent as Pointer } from 'react'
 import { createPortal } from 'react-dom'
 import type { AudioClip as Clip, PatchNode } from './patchTypes.ts'
@@ -115,10 +116,10 @@ type NumberFieldProps = {
 function Field({ label, min, max, step, value, onFinish }: NumberFieldProps) {
   return (
     <label>
-      {label}
+      {tr(label)}
       <input
         key={value}
-        aria-label={label}
+        aria-label={tr(label)}
         type="number"
         min={min}
         max={max}

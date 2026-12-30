@@ -1,4 +1,5 @@
 import type { PatchNode, Unit } from './patchTypes.ts'
+import type { SongClock } from './songClock.ts'
 
 // Reverse once per decoded recording, never mutate the shared source.
 const reversed = new WeakMap<AudioBuffer, AudioBuffer>()
@@ -24,7 +25,9 @@ export function clipUnit(
   buffers: Map<string, AudioBuffer>,
   dt: number,
   count: number,
+  clock?: SongClock,
 ): Unit {
+  const at = clock?.at ?? ((step: number) => step * dt)
   const output = ctx.createGain()
   output.gain.value = n.params.level
   const params: Record<string, AudioParam> = { level: output.gain }
@@ -55,7 +58,7 @@ export function clipUnit(
       clip,
       source,
       sourceTime: start * file.duration,
-      rate: (length * file.duration) / (clip.length * dt),
+      rate: (length * file.duration) / (at(clip.step + clip.length) - at(clip.step)),
     }
   })
   return {
@@ -66,8 +69,8 @@ export function clipUnit(
         const begin = Math.max(clip.step, offset)
         const end = Math.min(count, clip.step + clip.length)
         if (end <= begin || !clip.level) continue
-        const on = time + (begin - offset) * dt
-        const off = time + (end - offset) * dt
+        const on = time + (at(begin) - at(offset))
+        const off = time + (at(end) - at(offset))
         const fade = Math.min((off - on) / 3, 0.0025)
         const env = ctx.createGain()
         env.gain.setValueAtTime(0, on)
@@ -83,7 +86,7 @@ export function clipUnit(
           src.disconnect()
           env.disconnect()
         }
-        src.start(on, sourceTime + (begin - clip.step) * dt * rate)
+        src.start(on, sourceTime + (at(begin) - at(clip.step)) * rate)
         src.stop(off)
         active.add(src)
       }

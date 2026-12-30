@@ -1,4 +1,5 @@
 import type { PatchNode, Patch, Unit } from './patchTypes.ts'
+import { songClock } from './songClock.ts'
 import type { Project } from './types.ts'
 export const metrics = [
   'BPM / 240',
@@ -214,8 +215,9 @@ export function providerUnit(
   )
   stats.push(ports)
   const dt = 15 / project.bpm
+  const clock = songClock(patch)
   const read = (at: number) =>
-    readMetric(p.metric, patch, project.bpm, ctx.sampleRate, at, p.period, stats, [
+    readMetric(p.metric, patch, clock?.bpm(at) ?? project.bpm, ctx.sampleRate, at, p.period, stats, [
       inputs,
       ctx.destination.channelCount,
     ])
@@ -225,8 +227,12 @@ export function providerUnit(
   dc.offset.value = read(offset)
   dc.connect(output)
   dc.start()
-  const tick = (t: number) => dc.offset.setValueAtTime(read(offset + (t - start) / dt), t)
-  const moving = [3, 4, 5, 6].includes(p.metric)
+  const tick = (t: number) =>
+    dc.offset.setValueAtTime(
+      read(clock ? clock.step(clock.at(offset) + t - start) : offset + (t - start) / dt),
+      t,
+    )
+  const moving = [3, 4, 5, 6].includes(p.metric) || (clock && [0, 1, 7, 10, 13].includes(p.metric))
   const timer =
     !offline && !p.sample && !moving && p.metric >= 23 && p.metric <= 43
       ? window.setInterval(() => tick(ctx.currentTime), 40)
@@ -241,9 +247,12 @@ export function providerUnit(
       if (p.sample || !moving) return
       const total = ((patch.bars ?? 8) * (patch.beats ?? 4) * 16) / (patch.beatUnit ?? 4)
       const size = Math.min(32768, Math.ceil(total * 64))
-      const data = Float32Array.from({ length: size + 1 }, (_, i) => read(at + (i * (total - at)) / size))
+      const duration = clock ? clock.at(total) - clock.at(at) : (total - at) * dt
+      const data = Float32Array.from({ length: size + 1 }, (_, i) =>
+        read(clock ? clock.step(clock.at(at) + (i * duration) / size) : at + (i * (total - at)) / size),
+      )
       if (total > at)
-        dc.offset.setValueCurveAtTime(data, t, Math.max(1 / ctx.sampleRate, (total - at) * dt) * 0.999999)
+        dc.offset.setValueCurveAtTime(data, t, Math.max(1 / ctx.sampleRate, duration) * 0.999999)
     },
     dispose() {
       if (timer !== undefined) window.clearInterval(timer)

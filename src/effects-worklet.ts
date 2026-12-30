@@ -7,6 +7,7 @@ import { pitchWorklet } from './effects-pitch.ts'
 import { spectralWorklet } from './effects-spectral.ts'
 import { timeWorklet } from './effects-memory.ts'
 import { formulaWorklet } from './formula-worklet.ts'
+import { routerWorklet } from './audioRouter.ts'
 
 // Only algorithms that require per-sample history run on the worklet thread.
 // The source is embedded so both a portable HTML copy and a Vite build work
@@ -577,6 +578,7 @@ class Processor extends AudioWorkletProcessor {
   }
 }
 
+${routerWorklet}
 for (const [name, descriptors] of Object.entries(descriptions)) {
   const Kernel = {
     autoTalent: PitchKernel,

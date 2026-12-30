@@ -75,7 +75,7 @@ const bundles = await build({
 })
 const script = [bundles].flat()[0].output.find((c) => c.type === 'chunk').code
 const browser = await chromium.launch({ channel: process.env.BROWSER || 'chrome', headless: true })
-const page = await browser.newPage({ offline: true })
+const page = await browser.newPage({ locale: 'en-US', offline: true })
 page.setDefaultTimeout(6500)
 const errors = []
 page.on('pageerror', (e) => {

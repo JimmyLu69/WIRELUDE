@@ -210,11 +210,12 @@ export const modSpecs: Record<string, ModuleSpec> = {
   ),
   vinylControl: mod(
     'Vinyl Control',
-    'Estimate signed speed from a stereo quadrature tone. A full-scale reference tone gives ±0.5.',
+    'Measure a stereo control tone. DVS learns a signed reference and follows platter speed, reversal and stop. Legacy CV preserves the original ±0.5 response.',
     {
-      reference: control('Reference', 1000, 200, 3000, 1, 'Hz'),
-      deck: choice('Deck mode', ['Legacy CV', 'Learn reference', 'Speed ratio']),
-      time: control('Smooth', 0.03, 0.001, 1, 0.001, 's'),
+      reference: control('Reference', 1000, 1, 8000, 0.01, 'Hz'),
+      deck: choice('Deck mode', ['Legacy CV', 'Learn reference', 'Speed ratio', 'DVS learn', 'DVS control']),
+      polarity: choice('DVS reference', ['Forward', 'Reverse']),
+      time: control('Legacy smooth', 0.03, 0.001, 1, 0.001, 's'),
     },
     ['audio'],
   ),

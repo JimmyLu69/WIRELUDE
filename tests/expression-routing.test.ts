@@ -84,3 +84,50 @@ test('all five named taps route original notes, with an independent reject tap',
   )
   assert.equal(streams.get('outB')?.[0].velocity, 0.9)
 })
+test('local variables, bounded statements and math per note use independent storage', () => {
+  const r = noteRule('var x:=p; while(x>=12){x-=12;};x=0')
+  assert.deepEqual(
+    [60, 61, 72, 0, 125].map((v) => r(note(v), 0)),
+    [true, false, true, true, false],
+  )
+  assert.ok(match('var total:=0; for(var k:=0;k<5;k+=1){total+=k;}; total=10'))
+  assert.ok(match('var x:=0; repeat {x+=1;} until(x=4);x=4'))
+  assert.ok(match('var x:=1; if(p=60){x*=3;}else{x:=0;}; x=3'))
+  assert.ok(match('p>24 ? equal(2p,120) : 1/0'))
+  assert.ok(match('roundn(1.234,2)=1.23 and sinc(0)=1 and root(-8,3)=-2 and rad2deg(pi)=180'))
+  assert.equal(match('var x:=1;while(x>0){x+=1;};x'), false)
+  assert.equal(match('var x:=1;while(x){while(x){x:=1;}};x'), false)
+  for (const s of ['p:=1', 'var p:=1;p', 'var k:=0;k.__proto__', 'var k:=p;while(k>2){var z:=1;k-=1;};z'])
+    assert.throws(() => noteRule(s))
+})
+test('control flow routes five separate streams without mutating the input or note expression', () => {
+  const input = {
+    ...makeNode('liveKeys', 'in', 0, 0),
+    pattern: [
+      { ...note(60, 1), pressure: 0.9 },
+      { ...note(62, 0.5, 3), pressure: 0.1 },
+    ],
+  }
+  const router = makeNode('noteExpression', 'rules', 0, 0, { raw: 1 })
+  router.text = [
+    'var x:=p;while(x>=12){x-=12;};x=0',
+    'var k:=0;for(var j:=0;j<2;j+=1){k+=p;};k=124',
+    'v>100',
+    'if(a>.5){1}else{0}',
+    'v<80?1:0',
+  ].join('\n')
+  const out = [...'ABCDE'].map((key) => makeNode('oscillator', 'to' + key, 0, 0))
+  const patch = patchSchema.parse({
+    nodes: [input, router, ...out],
+    cables: [
+      { from: 'in', to: 'rules', port: 'events' },
+      ...out.map((n, i) => ({ from: 'rules', tap: 'ABCDE'[i], to: n.id, port: 'events' })),
+    ],
+  })
+  const streams = noteStream({ ...demoProject(), patch })
+  assert.deepEqual(
+    out.map((n) => streams.get(n.id)?.map((v) => v.pitch)),
+    [[60], [62], [60], [60], [62]],
+  )
+  assert.equal(streams.get('toD')![0].pressure, 0.9)
+})

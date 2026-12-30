@@ -1,3 +1,4 @@
+import { trackTitle } from './i18n'
 import { memo, type CSSProperties } from 'react'
 import {
   Cable,
@@ -159,7 +160,8 @@ export function Arrangement({
           <BarRuler {...{ loop, region, setRegion, onPosition }} />
         </div>
         {project.tracks.map((t) => {
-          const { name, id, solo, muted, locked } = t,
+          const { id, solo, muted, locked } = t,
+            name = trackTitle(t),
             Icon = instruments[id],
             quiet = muted || (isolated && !solo)
           return (

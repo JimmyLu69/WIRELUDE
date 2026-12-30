@@ -1,3 +1,4 @@
+import { translate as tr } from './i18n'
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { performanceIO as io, stopInput } from './patchAudio.ts'
 import { specs, noteStream, stepsFor, outlet } from './patch.ts'
@@ -389,7 +390,12 @@ export function ModuleTools(props: ToolProps) {
               if (io.input?.active) stopInput()
               else {
                 io.input = await navigator.mediaDevices.getUserMedia({
-                  audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+                  audio: {
+                    channelCount: { ideal: 2 },
+                    echoCancellation: false,
+                    noiseSuppression: false,
+                    autoGainControl: false,
+                  },
                 })
                 io.input.getAudioTracks()[0]?.addEventListener('ended', stopInput, { once: true })
                 window.dispatchEvent(new Event('inputchange'))
@@ -587,7 +593,7 @@ export function ModuleTools(props: ToolProps) {
             <option value="">Choose parameter</option>
             {spec.modulatable.map((k) => (
               <option value={k} key={k}>
-                {spec.params[k].label} · {node.automation?.[k]?.length ?? 0}
+                {tr(spec.params[k].label)} · {node.automation?.[k]?.length ?? 0}
               </option>
             ))}
           </select>

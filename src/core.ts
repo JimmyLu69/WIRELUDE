@@ -1,5 +1,6 @@
 import { expressions, patchSchema, paramMap, nodeId, harmonySchema } from './patch.ts'
 import { harmonyLabel } from './harmony.ts'
+import { selectSong } from './songClock.ts'
 import { z } from 'zod'
 import { IDS, WAVES, type Edit, type Note, type Project, type TrackId } from './types.ts'
 
@@ -183,6 +184,10 @@ export function applyEdits(
       const node = next.patch?.nodes.find((n) => n.id === edit.id)
       if (!node) throw Error('Unknown module ' + edit.id)
       Object.assign(node.params, edit.set)
+      if (node.kind === 'controllingSong' && node.songs?.[edit.set.scene] && next.patch) {
+        next.patch = selectSong(next.patch, node.id, edit.set.scene)
+        Object.assign(next.patch.nodes.find((n) => n.id === node.id)!.params, edit.set)
+      }
       next.patch = read(patchSchema, next.patch, 'patch')
       continue
     }

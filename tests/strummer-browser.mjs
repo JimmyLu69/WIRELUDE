@@ -34,7 +34,7 @@ const result = await build({
 })
 const browser = await chromium.launch({ channel: process.env.BROWSER || 'chrome', headless: true })
 try {
-  const page = await browser.newPage({ offline: true })
+  const page = await browser.newPage({ locale: 'en-US', offline: true })
   const errors = []
   page.on('pageerror', (err) => errors.push(err.message))
   await page.setContent('<div id="root" style="width:280px"></div>')

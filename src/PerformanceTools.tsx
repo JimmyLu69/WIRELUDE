@@ -16,7 +16,7 @@ import {
   setPedal,
   type MotionMemory,
 } from './performanceRuntime.ts'
-import { noteRule } from './noteRules.ts'
+import { noteRule, ruleLimit } from './noteRules.ts'
 import { noteName } from './util.ts'
 
 type Props = {
@@ -106,15 +106,16 @@ function Pedal({ node }: Props) {
 
 function Rules({ node, events, set }: Props) {
   const [lines, edit] = useState((node.text ?? '').split('\n'))
-  const ok = (s: string) => {
+  const errors = lines.map((s) => {
+    if (!s?.trim()) return ''
     try {
       noteRule(s)
-      return true
-    } catch {
-      return false
+      return ''
+    } catch (e) {
+      return String((e as Error).message)
     }
-  }
-  const valid = lines.every((s) => !s || ok(s))
+  })
+  const valid = !errors.some(Boolean)
   return (
     <div className="pt-box">
       <b>Parallel outputs</b>
@@ -125,8 +126,9 @@ function Rules({ node, events, set }: Props) {
             aria-label={'Rule ' + key}
             type="text"
             value={lines[i] ?? ''}
-            maxLength={256}
-            aria-invalid={!!lines[i] && !ok(lines[i])}
+            maxLength={ruleLimit}
+            aria-invalid={!!errors[i]}
+            title={errors[i] || undefined}
             onChange={(e) => {
               const next = lines.slice()
               next[i] = e.target.value
@@ -137,7 +139,14 @@ function Rules({ node, events, set }: Props) {
           />
         </label>
       ))}
-      {!valid && <small role="alert">Check operators, parentheses and variable names.</small>}
+      {!valid && (
+        <small role="alert">
+          {errors
+            .map((error, i) => error && 'ABCDE'[i] + ' · ' + error)
+            .filter(Boolean)
+            .join(' ')}
+        </small>
+      )}
       <button
         disabled={!valid}
         onClick={() =>
@@ -149,6 +158,26 @@ function Rules({ node, events, set }: Props) {
       >
         Apply rules
       </button>
+      <button
+        onClick={() =>
+          set(
+            { params: { ...node.params, raw: 1, reject: 0 }, text: '1\n1\n1\n1\n1' },
+            'Reset five MIDI routes',
+          )
+        }
+      >
+        Reset all five · MIDI
+      </button>
+      <details>
+        <summary>Local variables and loops</summary>
+        <small>
+          Each output starts fresh on every note. Up to 256 loop checks per note. Try this rule to route the
+          root, third and fifth.
+        </small>
+        <code dir="ltr" style={{ display: 'block', whiteSpace: 'normal', userSelect: 'all' }}>
+          var pc := p % 12; pc = 0 or pc = 4 or pc = 7
+        </code>
+      </details>
       <small>
         Choose taps A–E on outgoing cables. A also feeds Match and Reject. First outlet · {events.length}{' '}
         notes.

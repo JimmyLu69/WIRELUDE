@@ -50,7 +50,11 @@ const script = await build({
 })
 const browser = await chromium.launch({ channel: process.env.WIRELUDE_BROWSER || 'chrome' })
 try {
-  const page = await browser.newPage({ offline: true, viewport: { width: 360, height: 640 } })
+  const page = await browser.newPage({
+    locale: 'en-US',
+    offline: true,
+    viewport: { width: 360, height: 640 },
+  })
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(new URL('./effects-host.html', import.meta.url).href)

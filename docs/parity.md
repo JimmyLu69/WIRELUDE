@@ -1,21 +1,21 @@
 # WIRELUDE 与 Bespoke Synth v1.3.0 模块对照
 
-[查看原 60 项专项核验与复现步骤](verification.md)。
+[查看 60 项专项核验与复现步骤](verification.md)。其中 60 项已覆盖所列核心流程，各项仍有范围限制。
 
 逐项核对 [ModuleFactory](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/ModuleFactory.cpp) 与 [EffectFactory](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/EffectFactory.cpp) 的注册标识，参考[官方手册](https://www.bespokesynth.com/docs/)和[上游功能说明](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/autodoc/module_documentation.json)。[库存快照](inventory.json)包含 204 个常规模块、17 个效果和 30 个隐藏项。隐藏项单列，可能含内部工具和实验功能。
 
-WIRELUDE 目前注册 250 种[图节点](../src/patch.ts)。在 Find module 中搜索表内的代码名，或按给出的菜单路径操作。界面名称与代码名差异较大时两者并列。多项可共享入口，同一任务也可能需要多个节点。表中数量按上游条目统计，不能换算成功能或音质还原率。
+WIRELUDE 目前注册 251 种[图节点](../src/patch.ts)。在 Find module 中搜索表内的代码名，或按给出的菜单路径操作。界面名称与代码名差异较大时两者并列。多项可共享入口，同一任务也可能需要多个节点。表中数量按上游条目统计，不能换算成功能或音质还原率。
 
 ## 对接方式
 
 | 上游范围 | 条目 | 节点 | 部分 | 整合 | 外接 | 缺项 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 常规 | 204 | 175 | 4 | 14 | 11 | 0 |
+| 常规 | 204 | 180 | 0 | 13 | 11 | 0 |
 | Effect | 17 | 17 | 0 | 0 | 0 | 0 |
-| 隐藏 | 30 | 15 | 1 | 9 | 5 | 0 |
-| 合计 | 251 | 207 | 5 | 23 | 16 | 0 |
+| 隐藏 | 30 | 16 | 0 | 9 | 5 | 0 |
+| 合计 | 251 | 213 | 0 | 22 | 16 | 0 |
 
-- **节点**有可用的核心行为。**部分**有明确的输入、输出、算法或操作差别。两类均未做原版逐参数对照和等响盲听。
+- **节点**提供所列核心操作。**部分**表示还缺少该操作的关键步骤。即使核心流程已覆盖，算法、调节范围、设备支持和交互方式仍可有差异。未做逐参数对照或等响盲听。
 - **整合**通过其他节点、接线或菜单完成部分任务。**外接**依赖浏览器授权、外部设备或单独启动的本机脚本。**缺项**表示没有找到直接实现。
 - 音符表情字段只在支持它们的下游生效。采样检测可以使用接入的现场输入或导入的文件。采样素材在浏览器本地保存，普通工程 JSON 仅引用采样。
 - 本机版的 [MIDI 入口](../src/MidiHub.tsx)可学习 7 位 CC 和成对的 14 位 CC。参数自动化仅适用于[已声明的调制目标](../src/PatchTools.tsx)。便携 HTML 可回放已保存的脚本事件，不能接通本机 Python、OSC、同步或 VST3 服务。
@@ -37,11 +37,11 @@ WIRELUDE 目前注册 250 种[图节点](../src/patch.ts)。在 Find module 中�
 | --- | --- | --- | --- | --- |
 | `looperrecorder` | Loop overdub<br>`looperRecorder` | 节点 | 按工程拍号保留八小节历史，通过按钮或自动化脉冲在拍点或小节边界提交。支持自由录音、推算 BPM、半速与倍速。可按输入速度重采样本机和选中目标，或按十二平均律吸附并同步项目调名。 每段上限为 96 秒或 470 万帧中较短者。变速通过保存确认，整数 BPM 取整误差由短交叉淡化校正。调名只更新项目标签，不改动其他轨道的音符。未实现硬件灯光。 | [专项 1](verification.md#looperrecorder) |
 | `waveformviewer` | Oscilloscope<br>`waveformViewer` | 节点 | 显示实时波形并透传音频，限当前信号窗口。 | [源码](../src/PatchTools.tsx) |
-| `effectchain` | 串联效果 · `gain` · `delay` | 整合 | 把效果节点依次接线。改变顺序要改线，没有内嵌效果列表。 | [源码](../src/PatchView.tsx) |
+| `effectchain` | Inspector → Effect chain · `gain` · `delay` | 整合 | 在检查器选定音频路径，可插入、重排、旁通、编辑和移除效果器。保留辅助发送、侧链与调制。效果链直接修改接线图，分支需选择路径，反馈和循环录音模块不能作为普通插入效果。 | [重接与保留](../tests/effectChain.test.ts) · [面板与波形](../tests/audioRouter.browser.mjs) |
 | `ringmodulator` | `ringModulator` | 节点 | 双极振荡器乘输入，可用音符改变载波频率。 | [效果](../tests/effects-browser.mjs) |
 | `looper` | Loop capture<br>`looper` | 节点 | 支持下一轮捕获、正负速率、独立音高、左右拍位、折返切片、加倍长度、烘焙增益、载入和导出 WAV。保存会将录音存入样本库，打包时携带音频。 保存需主动触发。撤销仅保留上次缓存替换，未复刻原生波形拖拽与 Push 触控。 | [专项 2](verification.md#looper) |
 | `looperrewriter` | Loop rewrite<br>`looperRewriter` | 节点 | 支持从 Side 或主输入回溯写回，按目标长度、最近小节或自由时长录音。成功写回才开启目标下游的直连 Send。可逐路选择仅写回前、仅写回后、保持原电平并试听。手动切换时全部录音与电平一次提交，自动化脉冲也能在实时和离线渲染中切换。 电平带自动化曲线或 CV 的 Send 不参与切换。跨节点切换可能延迟一个渲染块，电平用 5 毫秒淡变。自动化脉冲只影响运行时。 | [专项 3](verification.md#looperrewriter) |
-| `audiorouter` | 交叉混合或分支 · `crossfade` · `gain` | 整合 | 可在两个输入间交叉淡化，或分接到多个增益节点切换目的地。单个节点没有多目标选择器。 | [源码](../src/patchAudio.ts) |
+| `audiorouter` | Audio router · outputs<br>`audioRouter` | 节点 | 立体声输入可切换到 1–99 号输出，支持 0–1000 毫秒交叉淡化、离散自动化和控制信号。未标注的连线使用第 1 路，选中空路或禁用后静音。输出指向图内目标。 | [分路渲染](../tests/audioRouter.browser.mjs) · [端口边界](../tests/effectChain.test.ts) |
 | `fftvocoder` | `fftVocoder` | 节点 | 重叠 FFT 窗口传递频谱包络，载波接 Side。未比对频谱分辨率和延迟。 | [效果](../tests/effects-browser.mjs) |
 | `freqdelay` | Tuned delay<br>`freqDelay` | 节点 | 按频率或音符设梳状延迟，适合短时共鸣。 | [效果](../tests/effects-browser.mjs) |
 | `gain` | `gain` | 节点 | 线性增益，可作为效果前后的电平调整。 | [效果](../tests/effects-browser.mjs) |
@@ -81,7 +81,7 @@ WIRELUDE 目前注册 250 种[图节点](../src/patch.ts)。在 Find module 中�
 | `sampler` | `sampler` | 节点 | Sampler 可录制选定的上游输出，去除录音开头未达到阈值的部分，检测根音，独立开关输入监听。支持选区、反向、循环、移调及 ADSR。 一次录一条上游主输出，命名支路需先接 Gain。结束后裁去阈值前的静默，录制期间须保持面板打开。 | [专项 7](verification.md#sampler) |
 | `signalgenerator` | `signalGenerator` | 节点 | 连续波发生器，音符可重设频率，支持音频速率的频率调制。 | [音源与调制](../tests/voices.browser.mjs) |
 | `drumsynth` | `drumSynth` | 节点 | 按鼓键位生成底鼓、军鼓、镲片及其他打击声。音色独立合成。 | [音源与调制](../tests/voices.browser.mjs) |
-| `sampleplayer` | `samplePlayer` | 部分 | Sample Player 可按 4、8、16、32 等分，逐点编辑起止、速度及门长，按键试听、追加录音，拖动波形试听，悬停后可播放、保存本地切片或导出原速 WAV。播放时运行 python scripts/native.py osc-listen 12345 --sample-player 节点ID 可接收 /wheel/z、/wheel/x、/Fader/x 及即时嵌套包。 仅处理本地文件和录音。起始键可配置，超出范围的键循环映射。抓取保存到本地样本库。OSC 需显式开启本机桥，控制当前播放头，重建节点后复位，不随离线导出重演。未接入在线检索或验证实体轮盘。 | [专项 8](verification.md#sampleplayer) |
+| `sampleplayer` | `samplePlayer` | 节点 | Sample Player 可搜索本机文件夹或用户指定的授权采样目录，试听后导入。支持 4、8、16、32 等分，也可用 Map all 128 keys 按 MIDI 键号直接触发独立提示点。保留相对循环映射、追加录音、拖动波形试听、切片抓取、WAV 导出及本机 OSC 轮盘控制。 远程目录须由用户提供，使用 HTTPS 或本机回环地址，音频与目录同源并允许浏览器读取。没有通用视频网站搜索或下载。OSC 须显式启动本机桥，实时轮盘操作不随离线导出重演。未接实体轮盘。 | [专项 8](verification.md#sampleplayer) |
 | `seaofgrain` | `seaOfGrain` | 节点 | 将采样拆为重叠颗粒，可调扫描、密度、散布和音高。 | [音源与调制](../tests/voices.browser.mjs) |
 | `samplecanvas` | `sampleCanvas` | 节点 | 多文件时间线支持八行和 64 片段，可拖放、叠加、裁切、倒放、调电平和变速拉伸。 | [多文件渲染](../tests/clips-browser.mjs) · [编辑](../tests/clip-timeline-browser.mjs) |
 
@@ -150,7 +150,7 @@ WIRELUDE 目前注册 250 种[图节点](../src/patch.ts)。在 Find module 中�
 | `mpesmoother` | Expression smoothing<br>`mpeSmoother` | 节点 | 每个声部在起音时建立独立状态，各轴可调整响应、单独关闭平滑。 采用指数平滑，响应曲线与上游不同。 | [专项 20](verification.md#mpesmoother) |
 | `midicc` | `midiCC` | 外接 | 每次触发向指定通道发一个控制值。直接使用 Web MIDI 输出，测试只用模拟端口。 | [模拟](../tests/events-io.test.ts) |
 | `mpetweaker` | Expression shaper<br>`mpeTweaker` | 节点 | 持续处理三轴输入，支持负缩放反相并限制压力及调制轮范围。 弯音偏置的可调范围扩展到 ±24 半音。压力和调制轮在输出前限制为 0 至 1。 | [专项 21](verification.md#mpetweaker) |
-| `noteexpression` | `noteExpression` | 部分 | A–E 五路支持音高、力度、序号、起始位置和长度，提供条件表达式、聚合、三角、指数、取整、范围和逻辑函数。 采用只读表达式子集，未实现整个 ExprTk。每条规则最多 256 字符和 96 个词元，不支持循环或变量赋值。 | [专项 22](verification.md#noteexpression) |
+| `noteexpression` | `noteExpression` | 节点 | A–E 五路独立判断音高、力度、时值、位置、序号、弯音、调制轮和压力。支持局部变量、分支、循环和数学函数。Reset all five · MIDI 将五路重置为全通，使用 0–127 力度。Match 和 Reject 取第一路判断及其反选。 使用独立表达式解释器，支持 ExprTk 的部分语法。每路最多 1024 字符、384 个词元和 48 层表达式，每次求值最多 256 次循环检查。原有归一化力度模式可保留。 | [专项 22](verification.md#noteexpression) |
 | `notetable` | Pitch table<br>`noteTable` | 节点 | 以连续键号查表，每轮升一个八度。 | [事件用例](../tests/events.test.ts) |
 | `velocitytochance` | `velocityToChance` | 节点 | 按力度决定通过概率，可将留下的音恢复为满力度。 | [事件范围](../tests/events.test.ts) |
 | `noteecho` | `noteEcho` | 节点 | 生成多次延时音符，可逐次移调和衰减。 | [事件用例](../tests/events.test.ts) |
@@ -187,7 +187,7 @@ WIRELUDE 目前注册 250 种[图节点](../src/patch.ts)。在 Find module 中�
 
 | Bespoke 标识 | WIRELUDE 入口 | 方式 | 实际能力与已知差异 | 证据 |
 | --- | --- | --- | --- | --- |
-| `snapshots` | Patches → Save snapshot | 整合 | 保存和恢复整张图或选中子图。浏览器本地保存，不能在若干参数快照间插值。 | [源码](../src/PatchView.tsx) |
+| `snapshots` | Patches → Blend snapshots | 整合 | 在浏览器中保存和加载接线图，也可混合两个快照或当前图与快照。仅修改编号与类型一致的模块，离散选项在中点切换。保留接线、采样、已自动化或接线控制的参数。 | [快照插值](../tests/presets.test.ts) · [混合操作](../tests/presets.browser.mjs) |
 | `timerdisplay` | `timerDisplay` | 节点 | 显示循环内时间、剩余时长和位置，或切换到页面打开后持续计时的会话时钟。 | [源码](../src/PatchView.tsx) |
 | `comment` | `comment` | 节点 | 给图中区域添加可编辑说明。 | [源码](../src/PatchView.tsx) |
 | `label` | `label` | 节点 | 在画布上放置文本标记。 | [源码](../src/PatchView.tsx) |
@@ -198,13 +198,13 @@ WIRELUDE 目前注册 250 种[图节点](../src/patch.ts)。在 Find module 中�
 | `radiosequencer` | `radioSequencer` | 节点 | 用 A–H 字母安排最多八路脉冲，每条线独立指定通路。 | [事件路由](../tests/taps.test.ts) |
 | `oscoutput` | native.py osc-watch | 外接 | 本机 Python 脚本发送或镜像数值。仅回环 UDP 单消息，不支持图内任意事件或时间戳包。 | [回环](../tests/native_test.py) |
 | `push2control` | Push 2 pads<br>`push2Control` | 外接 | Push 2 User Port 的 8×8 音垫输入与灯色反馈，只在面板打开时工作。无设备屏幕控制，未接真机。 | [模拟](../tests/events-pads.test.ts) |
-| `script` | Python script<br>`script` | 部分 | 运行脚本后可接收音符、脉冲和网格事件，安排延时音符与参数。脚本结果作为整次修改保存。 提供受支持的 API 子集。单文件版只播放已保存的结果。 | [专项 32](verification.md#script) |
+| `script` | Python script<br>`script` | 节点 | 本机工作室在独立 Pyodide Worker 中执行整段代码或选区。Run + listen 接收音符、脉冲、网格、滑杆和 MIDI 回调。脚本可查询拍号、音阶和调音，分发至主输出及四路附加端口，安排延迟调用，编辑网格、音符画布和音序器。实时编辑可选择保留，已存结果可离线回放。 提供所列 Python 接口子集，无法保证任意上游脚本可直接运行。每次编译最多 4096 个音符事件和 512 个控制事件。实时回调受浏览器调度影响，单文件版仅回放已保存的结果。 | [专项 32](verification.md#script) |
 | `scriptstatus` | Script monitor<br>`scriptStatus` | 节点 | 监视选定脚本的变量，支持手动脉冲与重置运行环境。 最多显示 128 个名字，单个值展示最多 240 字符。 | [专项 33](verification.md#scriptstatus) |
 | `grid` | `grid` | 节点 | 支持 grid(id) 读写、清除、力度和网格按键回调，可与音符事件一并写回。 持久化网格修改需要执行脚本，未验证外置网格灯。 | [专项 34](verification.md#grid) |
 | `globalcontrols` | 画布与全局工具栏 | 整合 | 画布平移、缩放、小地图、九个位置书签与播放控制。没有专用 MIDI 导航映射。 | [源码](../src/PatchView.tsx) |
 | `valuestream` | `valueStream` | 节点 | 显示控制输出的动态轨迹，控制信号可继续下传。 | [源码](../src/PatchTools.tsx) |
 | `loopergranulator` | 颗粒化循环 · `looper` · `granulator` | 整合 | 将 Looper 音频送入实时颗粒效果。只能读颗粒效果自己的近期音频缓存。 | [源码](../src/effects.ts) |
-| `samplebrowser` | Sample library | 整合 | 从文件导入并在浏览器采样库内选择素材，没有全磁盘文件管理器。 | [源码](../src/PatchTools.tsx) |
+| `samplebrowser` | Sample Player → Sample library · `samplePlayer` | 整合 | 在 Sample Player 打开本机目录或连接获授权的采样目录，按名称、文件夹和标签筛选，先试听再导入本地采样库。每份目录最多 4096 条，单个采样不超过 64 MiB。浏览器只读取用户选择的目录或地址。 | [目录与试听](../tests/sample-catalog.browser.mjs) · [搜索与来源](../tests/sample-catalog.test.ts) |
 | `multitrackrecorder` | Multitrack recorder | 整合 | 最多选八路模块输出，主限幅前同步录音或离线分轨，导出 PCM 16 WAV 或 ZIP。离线不含实时输入。 | [录音](../tests/recorder.browser.mjs) |
 | `notetoggle` | `noteToggle` | 节点 | 合并重叠门控，实时演奏统计当前按键数，另保留原有切换模式。 实时开关作用于当前工作站图。 | [专项 35](verification.md#notetoggle) |
 | `abletonlink` | sync.py link | 外接 | Python 与可选 aalink 跟随拍位、速度及可选启停。测试限本机引擎，未验证 Live 对端或局域网漂移。 | [时钟](../tests/sync_test.py) |
@@ -212,13 +212,13 @@ WIRELUDE 目前注册 250 种[图节点](../src/patch.ts)。在 Find module 中�
 | `clockout` | sync.py master | 外接 | 脚本主时钟每四分音符发 24 个脉冲。网页播放键不能反向指挥设备，仅模拟输出。 | [时钟](../tests/sync_test.py) |
 | `songbuilder` | `songBuilder` | 节点 | A–Z 场景支持捕捉、覆盖、复制、命名和删除，按段长重复或停止。离散音源状态按音频时钟切换。 每节点最多 32 种额外离散状态。实时输入、外接插件和录音缓存不做并行场景复制。 | [专项 36](verification.md#songbuilder) |
 | `timelinecontrol` | Patch timeline | 整合 | 单击标尺跳转，Shift 拖选循环区，双击清除。循环选区仅用于试听。 | [源码](../src/PatchView.tsx) |
-| `savestateloader` | Open JSON file | 整合 | 从菜单切换本项目 JSON 工程。不能载入 Bespoke 工程或用按钮列切换存档。 | [源码](../src/main.tsx) |
+| `savestateloader` | Project menu → Project slots | 整合 | 工程菜单提供八个浏览器本地槽位，支持保存、加载、二次确认覆盖或删除。加载可撤销，采样单独保存在本地库。仅支持 WIRELUDE 工程。 | [存档操作](../tests/presets.browser.mjs) |
 
 ## Modulator · 31
 
 | Bespoke 标识 | WIRELUDE 入口 | 方式 | 实际能力与已知差异 | 证据 |
 | --- | --- | --- | --- | --- |
-| `vinylcontrol` | `vinylControl` | 部分 | Learn 学习参考、Lock 锁定频率，音频线程输出带方向的速度比。 基于相位差，无 xwax 依赖。未用实体唱盘或 Serato 控制胶片实测。 | [专项 37](verification.md#vinylcontrol) |
+| `vinylcontrol` | `vinylControl` | 节点 | DVS 模式在音频线程跟踪双声道的过零顺序，稳定后锁定参考转速及方向，输出带正负号的速度比。面板提供输入电平、校准和正转、反转、停转测试，也保留旧相位模式。 只输出相对速度，不解码唱片绝对位置。测试使用合成信号，未接入实体唱盘或控制唱片。可选 xwax 对照略过启动前 3 毫秒及近零速度块，不能推断所有时间码或硬件均兼容。 | [专项 37](verification.md#vinylcontrol) |
 | `controlsequencer` | `controlSequencer` | 节点 | 八个步进值随速度同步，可设细分。 | [音源与调制](../tests/voices.browser.mjs) |
 | `notetofreq` | Note to Frequency<br>`noteToFreq` | 节点 | 将音高换算成频率后归一化，需配合连线深度还原 Hz。 | [音源与调制](../tests/voices.browser.mjs) |
 | `macroslider` | `macroSlider` | 节点 | 双极控制值分接多个目标，每条参数线可设深度。 | [音源与调制](../tests/voices.browser.mjs) |
@@ -306,8 +306,8 @@ WIRELUDE 目前注册 250 种[图节点](../src/patch.ts)。在 Find module 中�
 | `producer` | Bar editor<br>`producer` | 节点 | Bar editor 从所选时段及标记的小节数推算 BPM，按键触发保留的小节或连续播放，可跳过指定小节、适配工程速度并保存或导出拼接结果。 按等长小节切分，未实现独立缩放编辑器、逐段滤波或原版文件写回。导出保留原速。 | [专项 49](verification.md#producer) |
 | `chaosengine` | Chord progression<br>`chaosEngine` | 节点 | Chord progression 可编辑四个段落，插入、替换或删除和弦，选择三和弦或七和弦、转位、停留时长、固定位置及种子变异。 仅在当前节点内使用四种调式。没有原版歌曲数据库、全局调性切换或吉他指板。 | [专项 50](verification.md#chaosengine) |
 | `multiband` | Multiband compressor<br>`multiband` | 节点 | 一至十段立体声联动压缩。四阶分频、相位对齐、对数频点、峰值记忆和上限可控，低中高三组阈值与补偿。 使用每频带独立峰值与压缩比。中间多个频带共用阈值和补偿设置。 | [专项 51](verification.md#multiband) |
-| `controllingsong` | Stem leader<br>`controllingSong` | 部分 | Stem leader 管理八组本地分轨，支持下一组、随机切换、起始小节、拍点偏移、循环、组增益与启停。可从 MIDI 文件读取第一个速度事件。 工程时钟保持主导，只读取首个速度。没有逐拍跟随变速图、全局调性更新或上游歌曲清单格式导入。 | [专项 52](verification.md#controllingsong) |
-| `panicbutton` | 停止播放 | 整合 | 停止带 MIDI 输出的图会尝试清队列并向各通道发 All Notes Off。未做独立紧急按钮和真机验证。 | [源码](../src/patchAudio.ts) |
+| `controllingsong` | Stem leader<br>`controllingSong` | 节点 | Stem leader 同时导入本地歌单 JSON、MIDI 和音频，按顺序分配或新建同组从轨。Song 时钟按速度图驱动游标、音符、节拍器及渲染，支持选歌、顺序或随机切换、逐拍移动起点、偏移、循环、组增益和独立静音。切歌联动接线图音阶，X 保留原调性。旧工程可继续使用 Project 定速模式。 每组 8 首，每首最多 64 小节。MIDI 限格式 0 或 1、按拍计时、30–300 BPM 和 4096 个速度点，仅采用首个拍号与调号。首个有效主控取得时钟。上游该版本的 MidiReader.cpp 注释了读取和定位实现，速度固定返回 120。这里实现了实际变速，没有复刻上游调用处的 200 BPM 上限。 | [专项 52](verification.md#controllingsong) |
+| `panicbutton` | Panic · F8 | 整合 | 使用紧急按钮、命令面板或 F8 停播并关闭外部同步，尝试清空当前 MIDI 输出队列，向全部 16 个通道发送 CC 64、120、123 归零。MIDI 测试使用模拟端口，未验证实体设备。 | [模拟 MIDI](../tests/presets.test.ts) · [紧急停止](../tests/presets.browser.mjs) |
 | `debugaudiosource` | Test signal<br>`debugAudioSource` | 节点 | Test signal 选择 DC · left only 后输出左声道常量，右声道为零，电平可调。另有正弦、扫频、脉冲和左右交替模式。 默认使用低电平正弦。常量模式需要手动选择，建议只接测量节点。 | [专项 53](verification.md#debugaudiosource) |
 | `followingsong` | Stem follower<br>`followingSong` | 节点 | Stem follower 跟随同组第一台启用的 Stem leader，按相同槽位选取录音，可独立调电平、静音和文件起始偏移。 要求录音具有共同的时间起点。文件不足一个指定区间时播完即静音，不单独循环或拉伸补齐。 | [专项 54](verification.md#followingsong) |
 | `beatbloks` | Beat blocks<br>`beatBloks` | 节点 | Beat blocks 在本机生成五层分析图，可放大、跨区选择、试听、固定区域和存入采样库。拖入重混后按区域原长播放，支持反向、复制、休止、拖动重排、播放指针和分块触发。旧版数字分片仍按等长格同步。 依据用户指定的小节数和拍号对齐本地起音，用能量变化和四小节间隔估计曲段。未使用上游外部分析服务。最多固定 128 个区域并编排 128 格，超过两分钟与选区原长两者较大值时等比例压缩。 | [专项 55](verification.md#beatbloks) |
@@ -331,6 +331,6 @@ WIRELUDE 目前注册 250 种[图节点](../src/patch.ts)。在 Find module 中�
 
 另有以下注册名没有作为对照表的主入口或接线组成项单列。它们不计入上游条目，也不代表独有功能。
 
-`additive`、`bus`、`chordFollow`、`chorus`、`diatonicChord`、`flanger`、`noise`、`noteScript`、`noteSwing`、`phaser`、`pitchMirror`、`pulseDivider`、`pulseLogic`、`pulseMultiply`、`randomWalk`、`retrograde`、`sampleHold`、`scale`、`sidechain`、`stereoWidth`、`trackIn`、`trackNotes`
+`additive`、`bus`、`chordFollow`、`chorus`、`crossfade`、`diatonicChord`、`flanger`、`noise`、`noteScript`、`noteSwing`、`phaser`、`pitchMirror`、`pulseDivider`、`pulseLogic`、`pulseMultiply`、`randomWalk`、`retrograde`、`sampleHold`、`scale`、`sidechain`、`stereoWidth`、`trackIn`、`trackNotes`
 
-在项目根目录执行 `node scripts/parity.mjs`，从本地库存和注册表重建此文件。执行 `node scripts/parity.mjs --check` 只核对内容。若升级上游版本，先审阅[库存提取脚本](../scripts/inventory.mjs)和注册变化，再修改[逐项说明](../scripts/parity.mjs)。生成器检查重复、遗漏、入口、引用和已注册名称，行为描述仍需人工复核。
+在项目根目录执行 `node scripts/parity.mjs`，从本地库存和注册表重建此文件。执行 `node scripts/parity.mjs --check` 只核对内容。若升级上游版本，先审阅[库存提取脚本](../scripts/inventory.mjs)和注册变化，再修改[逐项说明](../scripts/parity.mjs)。生成器检查重复、遗漏、入口、引用和已注册名称。对本轮 11 项还会检查对应源码和测试中的关键语句。行为描述仍需人工复核。

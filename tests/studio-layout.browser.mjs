@@ -9,7 +9,12 @@ const studio = pathToFileURL(resolve(process.env.WIRELUDE_LAYOUT_HTML || 'dist/W
 const browser = await chromium.launch({ channel, headless: true, args: ['--mute-audio'] })
 try {
   const desktop = { width: 1440, height: 960 }
-  const page = await browser.newPage({ offline: true, viewport: desktop, colorScheme: 'light' })
+  const page = await browser.newPage({
+    locale: 'en-US',
+    offline: true,
+    viewport: desktop,
+    colorScheme: 'light',
+  })
   const issues = []
   page.setDefaultTimeout(5500)
   page.on('pageerror', (e) => issues.push(e.message))

@@ -1,3 +1,5 @@
+import { Hand } from 'lucide-react'
+import { translate as tr } from './i18n'
 import { forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { addTap, TAP_SETTLE_MS, type TapSeries } from './tapTempo.ts'
 
@@ -84,10 +86,10 @@ export const TapTempo = forwardRef<TapTempoHandle, Props>(function TapTempo(prop
 
   useImperativeHandle(ref, () => ({ tap, cancel }), [tap, cancel])
   const status = display?.bpm
-    ? display.bpm + ' BPM · pause to apply'
+    ? display.bpm + tr(' BPM · pause to apply')
     : display
-      ? 'Tap again to estimate BPM'
-      : 'Tap quarter notes to set tempo'
+      ? tr('Tap again to estimate BPM')
+      : tr('Tap quarter notes to set tempo')
   return (
     <button
       type="button"
@@ -122,7 +124,7 @@ export const TapTempo = forwardRef<TapTempoHandle, Props>(function TapTempo(prop
           : 'color-mix(in srgb, var(--ink, currentColor) 6%, transparent)',
       }}
     >
-      Tap
+      {tr('Tap').length > 3 ? <Hand size={14} aria-hidden="true" /> : tr('Tap')}
     </button>
   )
 })

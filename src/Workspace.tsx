@@ -1,3 +1,4 @@
+import { translate as tr } from './i18n'
 import { useLayoutEffect, useState, useRef, type PointerEvent } from 'react'
 import { Monitor, Sun, Moon } from 'lucide-react'
 import { clamp } from './util.ts'
@@ -57,13 +58,13 @@ export function AppearancePicker({
       {appearances.map(({ icon: Icon, value, label }) => (
         <button
           key={value}
-          title={label + ' appearance'}
-          aria-label={label + ' appearance'}
+          title={tr(label + ' appearance')}
+          aria-label={tr(label + ' appearance')}
           aria-pressed={appearance === value}
           onClick={() => set(value)}
         >
           <Icon />
-          {label}
+          {tr(label)}
         </button>
       ))}
     </div>

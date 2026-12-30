@@ -1,5 +1,6 @@
 import { buildGraph, prepareGraph, type Graph } from './patchAudio.ts'
 import { specs, stepsFor } from './patch.ts'
+import { songClock, type SongClock } from './songClock.ts'
 import { MonitorClick, clickMeter, type ClickMeter, type ClickSettings } from './metronome.ts'
 import type { Note, Project, Track, Wave } from './types.ts'
 
@@ -106,9 +107,11 @@ function pitched(ctx: BaseAudioContext, track: Track, note: Note, dt: number, ou
 
 // Bake the dry instrument into one loop. Native looping keeps the beat when
 // the page's timers are throttled. Knobs and modulation stay downstream.
-export async function instrument(track: Track, bpm: number, rate: number) {
+export async function instrument(track: Track, bpm: number, rate: number, clock?: SongClock) {
   const dt = stepTime(bpm)
-  const frames = Math.round(dt * STEPS * rate)
+  const frames = Math.round((clock?.duration ?? dt * STEPS) * rate)
+  if (clock && frames > rate * 300)
+    throw Error('Track input exceeds five minutes. Shorten the song region or increase playback speed.')
   const ctx = new OfflineAudioContext(2, frames, rate)
   const out = gain(ctx)
   const hits = new Map<number, AudioBuffer>()
@@ -116,7 +119,19 @@ export async function instrument(track: Track, bpm: number, rate: number) {
   out.gain.setValueAtTime(1, frames / rate - 0.012)
   out.gain.linearRampToValueAtTime(0, frames / rate)
 
-  for (const note of track.notes) {
+  // Render the attacks and releases at their musical positions. Resampling a
+  // fixed-tempo backing track on each change would also shift its pitch.
+  const notes = clock
+    ? track.notes.flatMap((note) => {
+        const events: Note[] = []
+        for (let step = note.step; step < clock.span; step += STEPS) {
+          const start = clock.at(step)
+          events.push({ ...note, step: start / dt, length: (clock.at(step + note.length) - start) / dt })
+        }
+        return events
+      })
+    : track.notes
+  for (const note of notes) {
     if (track.id !== 'drums') {
       pitched(ctx, track, note, dt, out)
       continue
@@ -156,6 +171,7 @@ export function channel(
   start: number,
   step: number,
   range?: [number, number],
+  clock?: SongClock,
 ) {
   const source = ctx.createBufferSource()
   source.buffer = buffer
@@ -185,7 +201,7 @@ export function channel(
   tremolo.connect(damp)
   for (let tap = 1; tap <= 3; tap++) {
     const time = ctx.createDelay(3)
-    time.delayTime.value = (tap * 3 * buffer.duration) / STEPS
+    time.delayTime.value = Math.min(3, (tap * 3 * buffer.duration) / (clock?.span ?? STEPS))
     const balance = ctx.createStereoPanner()
     balance.pan.value = tap % 2 ? -0.64 : 0.64
     damp
@@ -195,7 +211,8 @@ export function channel(
       .connect(send)
   }
   send.connect(volume)
-  const offset = (step / STEPS) * buffer.duration
+  const offset = clock ? clock.at(step) : (step / STEPS) * buffer.duration
+  if (clock) source.playbackRate.value = buffer.duration / clock.duration
   source.start(start, offset)
   lfo.start(start)
   fade.gain.setValueAtTime(0, start)
@@ -247,10 +264,15 @@ type Run = {
   span: number
   range?: [number, number]
   meter?: ClickMeter
+  clock?: SongClock
+  pausedSong?: { selection: string; step: number }
 }
 
 function position(run: Run, time: number) {
-  const pos = run.step + (Math.max(0, time - run.start) * run.span) / run.duration
+  const elapsed = Math.max(0, time - run.start)
+  const pos = run.clock
+    ? run.clock.step(run.clock.at(run.step) + elapsed)
+    : run.step + (elapsed * run.span) / run.duration
   if (!run.range) return wrap(pos, run.span)
   const [from, to] = run.range
   return from + wrap(pos - from, to - from)
@@ -305,6 +327,8 @@ export class Engine {
         const p = run.project
         const { tracks, bpm, patch } = p
         const span = stepsFor(patch)
+        const clock = songClock(patch)
+        const duration = clock?.duration ?? span * stepTime(bpm)
         const topology = patch
           ? JSON.stringify([
               bpm,
@@ -325,11 +349,11 @@ export class Engine {
         const rebuild = run.topology !== topology
         const samples = await prepareGraph(ctx, p)
         const buffers = await Promise.all(
-          tracks.map((track, i) => {
+          (clock && !patch?.nodes.some((n) => n.kind === 'trackIn') ? [] : tracks).map((track, i) => {
             const { id, wave, attack, release, notes } = track
-            const key = JSON.stringify([bpm, id, wave, attack, release, notes])
+            const key = JSON.stringify([bpm, id, wave, attack, release, notes, clock?.signature])
             if (this.cache[i]?.key !== key) {
-              this.cache[i] = { key, buffer: instrument(track, bpm, ctx.sampleRate) }
+              this.cache[i] = { key, buffer: instrument(track, bpm, ctx.sampleRate, clock) }
             }
             return this.cache[i].buffer
           }),
@@ -342,6 +366,19 @@ export class Engine {
         const range = patch ? undefined : this.arrangementLoop
         const changed = run.range !== range
         let step = wrap(position(run, start), span)
+        const newSong = clock && Number.isFinite(run.start) && clock.selection !== run.clock?.selection
+        if (
+          !clock &&
+          run.clock &&
+          patch?.nodes.some(
+            (n) =>
+              n.id === run.clock?.id && !n.bypass && n.params.clock && (!n.params.play || !n.params.speed),
+          )
+        )
+          run.pausedSong = { selection: run.clock.selection, step: position(run, start) }
+        if (newSong)
+          step = run.pausedSong?.selection === clock.selection ? wrap(run.pausedSong.step, span) : 0
+        if (clock || !patch) run.pausedSong = undefined
         if (range && (step < range[0] || step >= range[1])) step = range[0]
         if (rebuild) {
           const next = patch ? buildGraph(ctx, p, this.mix!.input, samples, start, step) : undefined
@@ -350,10 +387,22 @@ export class Engine {
           run.topology = topology
         } else if (patch) run.graph?.refresh(patch)
         const anySolo = tracks.some((t) => t.solo)
+        if (!buffers.length) {
+          run.channels.forEach((row) => row.stop(start))
+          run.channels = []
+        }
         buffers.forEach((buffer, i) => {
           if (!rebuild && !changed && run.channels[i]?.buffer === buffer) return
           run.channels[i]?.stop(start)
-          const row = channel(ctx, run.graph?.tracks[i] ?? this.mix!.input, buffer, start, wrap(step), range)
+          const row = channel(
+            ctx,
+            run.graph?.tracks[i] ?? this.mix!.input,
+            buffer,
+            start,
+            clock ? step : wrap(step),
+            range,
+            clock,
+          )
           row.set(tracks[i], anySolo)
           run.channels[i] = row
         })
@@ -365,12 +414,16 @@ export class Engine {
           changed ||
           !Number.isFinite(run.start) ||
           run.span !== span ||
-          run.duration !== span * stepTime(bpm)
+          run.duration !== duration ||
+          run.clock?.signature !== clock?.signature ||
+          newSong
         ) {
           run.span = span
           run.start = start
           run.step = step
-          run.duration = span * stepTime(bpm)
+          run.duration = duration
+          run.clock = clock
+          if (newSong) this.click?.stop()
         }
         run.meter = clickMeter(bpm, patch)
         this.syncClick(start)
@@ -394,7 +447,7 @@ export class Engine {
   }
 
   getBpm() {
-    return this.run?.project.bpm
+    return this.run?.clock?.bpm(this.getStep()) ?? this.run?.project.bpm
   }
   getMetronome(): ClickSettings {
     return { ...this.clickSettings }
@@ -489,19 +542,21 @@ export class Engine {
 
 export async function exportWav(project: Project, master = 0.8): Promise<Blob> {
   const rate = 48000
-  const frames = Math.round(rate * stepsFor(project.patch) * stepTime(project.bpm))
+  const clock = songClock(project.patch)
+  const frames = Math.round(rate * (clock?.duration ?? stepsFor(project.patch) * stepTime(project.bpm)))
   if (frames > rate * 300)
     throw Error('WAV export limit is five minutes. Shorten the patch or increase the tempo.')
   const ctx = new OfflineAudioContext(2, frames, rate)
   const mix = masterBus(ctx, ctx.destination, master)
   const solo = project.tracks.some((t) => t.solo)
-  const buffers = await Promise.all(project.tracks.map((track) => instrument(track, project.bpm, rate)))
+  const tracks = clock && !project.patch?.nodes.some((n) => n.kind === 'trackIn') ? [] : project.tracks
+  const buffers = await Promise.all(tracks.map((track) => instrument(track, project.bpm, rate, clock)))
   const graph = project.patch
     ? buildGraph(ctx, project, mix.input, await prepareGraph(ctx, project), 0, 0, true)
     : undefined
   // Sum in stable track order, regardless of which voice rendered first.
-  project.tracks.forEach((track, i) =>
-    channel(ctx, graph?.tracks[i] ?? mix.input, buffers[i], 0, 0).set(track, solo),
+  tracks.forEach((track, i) =>
+    channel(ctx, graph?.tracks[i] ?? mix.input, buffers[i], 0, 0, undefined, clock).set(track, solo),
   )
   mix.master.gain.setValueAtTime(clamp(master), frames / rate - 0.008)
   mix.master.gain.linearRampToValueAtTime(0, frames / rate)

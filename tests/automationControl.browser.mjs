@@ -51,7 +51,7 @@ const bundles = await build({
 const output = [bundles].flat()[0].output
 const browser = await chromium.launch({ channel: process.env.BROWSER || 'chrome', headless: true })
 try {
-  const page = await browser.newPage({ viewport: { width: 1420, height: 950 } })
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1420, height: 950 } })
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   page.setDefaultTimeout(4800)

@@ -1,3 +1,4 @@
+import { getLanguage, translate as tr, trackTitle } from './i18n'
 import { useState, useEffect, useRef, type CSSProperties } from 'react'
 import {
   ArrowUp,
@@ -24,10 +25,171 @@ import { request, msg, colors, steps, findTrack, type Send } from './util.ts'
 
 import { changes, type Change } from './cherry.ts'
 import { applyEdits } from './core.ts'
+import { specs } from './patch.ts'
+import { harmonyLabel } from './harmony.ts'
 
 type Provider = 'codex' | 'claude'
 type Providers = Record<Provider, boolean>
 const providerNames = { codex: 'Codex', claude: 'Claude Code' }
+
+// Only pass known interface strings to the dictionary. Interpolate afterwards
+// so that track names and free-form text can never turn into lookup keys.
+function phrase(key: string, fields: Record<string, string | number>) {
+  return tr(key).replace(/\{(\w+)\}/g, (part, field) =>
+    Object.hasOwn(fields, field) ? String(fields[field]) : part,
+  )
+}
+function quickTitle(label: string, project: Project) {
+  if (getLanguage() === 'en') return label
+  if (label === 'Rework the ending' || label === 'Add a drum fill in bar 8') return tr(label)
+  const match = /^(Soften|Brighten) the (.+)$/.exec(label)
+  if (!match) return label
+  const track = project.tracks.find((t) => t.name.toLowerCase() === match[2])
+  if (track && track.name.toLowerCase() === track.id) return tr(label)
+  return phrase(match[1] === 'Soften' ? 'Soften {track}' : 'Brighten {track}', {
+    track: track?.name ?? match[2],
+  })
+}
+function authorTitle(author: string) {
+  return ['Studio', 'Agent', 'Quick edit'].includes(author) ? tr(author) : author
+}
+
+function settingTitle(key: string) {
+  switch (key) {
+    case 'bpm':
+      return tr('Tempo')
+    case 'wave':
+      return tr('Waveform')
+    case 'muted':
+      return tr('Mute')
+    case 'LFO Rate':
+      return tr('LFO rate')
+    case 'LFO Depth':
+      return tr('LFO depth')
+    case 'LFO Target':
+      return tr('LFO route')
+    default:
+      return tr(key)
+  }
+}
+
+// Studio summaries come from core.describe. Unknown labels and any labels
+// supplied by users or external agents are kept verbatim.
+function studioSummary(label: string) {
+  if (
+    ['Undo', 'Redo', 'Tap tempo', 'Edit module', 'Delete module', 'New project', 'Rename project'].includes(
+      label,
+    )
+  )
+    return tr(label)
+  if (label.startsWith('Loaded ')) return tr('Loaded') + ' · ' + label.slice(7)
+  const toggle = /^(Lock|Unlock|Mute|Unmute|Solo|Unsolo) (Drums|Bass|Lead|Pad)$/.exec(label)
+  if (toggle) return tr(toggle[2]) + ' · ' + tr(toggle[1])
+  const track = /^(Project|Drums|Bass|Lead|Pad) · (.+)$/.exec(label)
+  if (track) {
+    const range = /^(replace|clear|[+-]?\d+ st) (bar|bars|step|steps) (\d+(?:–\d+)?)$/.exec(track[2])
+    if (range) {
+      const operation =
+        range[1] === 'replace' ? tr('Edit notes') : range[1] === 'clear' ? tr('Clear') : range[1]
+      const unit = range[2].startsWith('bar') ? tr('Bar') : tr('Step')
+      return tr(track[1]) + ' · ' + operation + ' · ' + unit + ' ' + range[3]
+    }
+    const fields = track[2].split(', ')
+    if (
+      fields.every((key) =>
+        /^(bpm|key|name|muted|solo|volume|pan|wave|cutoff|resonance|attack|release|delay|LFO (Rate|Depth|Target))$/.test(
+          key,
+        ),
+      )
+    )
+      return tr(track[1]) + ' · ' + fields.map(settingTitle).join(', ')
+  }
+  const module = /^(Add|Connect) (.+)$/.exec(label)
+  if (module && Object.values(specs).some((s) => s.name === module[2]))
+    return tr(module[1]) + ' ' + tr(module[2])
+  return label
+}
+function activityTitle(s: Session, index: number) {
+  const { label, author } = s.activity[index]
+  if (getLanguage() === 'en') return label
+  const proposal = /^Proposed · (.+)$/s.exec(label)
+  // External clients may provide arbitrary labels, even ones beginning with
+  // "Proposed". Require a matching draft or decision before translating those.
+  const next = s.activity[index - 1]
+  const current =
+    index === 0 && s.draft?.author === author && label === ('Proposed · ' + s.draft.label).slice(0, 160)
+  const decided = next && /^(Accepted|Discarded|Kept \d+ of \d+) · /.test(next.label)
+  if (
+    proposal &&
+    (author === 'Quick edit' || current || (decided && next.label.endsWith(' · ' + proposal[1])))
+  )
+    return (
+      tr('Proposed') + ' · ' + (author === 'Quick edit' ? quickTitle(proposal[1], s.project) : proposal[1])
+    )
+  const decision = /^(Accepted|Discarded|Kept (\d+) of (\d+)) · (.+)$/s.exec(label)
+  if (decision) {
+    const previous = s.activity[index + 1]
+    if (author !== 'Studio' && previous?.label !== 'Proposed · ' + decision[4]) return label
+    const action = decision[2]
+      ? phrase('Kept {count} of {total}', { count: decision[2], total: decision[3] })
+      : tr(decision[1])
+    const title =
+      previous?.author === 'Quick edit' && previous.label === 'Proposed · ' + decision[4]
+        ? quickTitle(decision[4], s.project)
+        : decision[4]
+    return action + ' · ' + title
+  }
+  return author === 'Studio' ? studioSummary(label) : label
+}
+
+function scaleTitle(project: Project) {
+  const harmony = project.patch?.harmony
+  if (!harmony) return tr('Local scales')
+  return harmonyLabel(harmony).slice(0, -harmony.mode.length) + tr(harmony.mode)
+}
+function changeTitle(c: Change, project: Project) {
+  if (getLanguage() === 'en') return c.label
+  const { edit } = c
+  if (edit.op === 'module') {
+    const n = project.patch?.nodes.find((n) => n.id === edit.id)
+    const key = Object.keys(edit.set)[0]
+    const p = n && specs[n.kind]?.params[key]
+    if (!p || !n || tr(p.label) === p.label) return c.label
+    return (n.name || n.id) + ' · ' + tr(p.label) + ' (' + key + ')'
+  }
+  if (edit.op === 'harmony') return tr('Patch scale')
+  if (edit.op === 'patch') return tr('Patch') + ' · ' + tr('Routing')
+  if (edit.op === 'project') return tr('Project') + ' · ' + tr(c.label.slice('Project · '.length))
+  if (c.track === 'project') return c.label
+  const name = trackTitle(findTrack(project, c.track))
+  if (c.bar != null) return phrase('Bar {bar}', { bar: c.bar + 1 }) + ' · ' + name
+  // The name itself can include a middle dot.
+  return name + ' · ' + tr(c.label.slice(c.label.lastIndexOf(' · ') + 3))
+}
+function changeDetail(c: Change, before: Project, after: Project) {
+  if (getLanguage() === 'en') return c.detail
+  const { edit } = c
+  if (edit.op === 'harmony') return scaleTitle(before) + ' → ' + scaleTitle(after)
+  if (edit.op === 'patch')
+    return edit.value
+      ? edit.value.nodes.length + ' ' + tr('modules') + ' · ' + edit.value.cables.length + ' ' + tr('cables')
+      : tr('Direct output')
+  if (edit.op === 'replace') {
+    const parts = c.detail.split(' · ').map((item) => {
+      const match = /^([+−]?\d+) notes?( adjusted)?$/.exec(item)
+      if (!match) return item
+      return match[2] ? phrase('Adjusted {count}', { count: match[1] }) : match[1]
+    })
+    return tr('Notes') + ' · ' + parts.join(' · ')
+  }
+  if (edit.op === 'track' && ['muted', 'solo', 'wave', 'lfoTarget'].includes(Object.keys(edit.set)[0]))
+    return c.detail
+      .split(' → ')
+      .map((part) => tr(part))
+      .join(' → ')
+  // Names, key metadata, numeric values and units are never dictionary keys.
+  return c.detail
+}
 const art = steps(21).map((i) =>
   steps(121)
     .map((j) => {
@@ -224,6 +386,7 @@ export function Agent({
     }
   }
   const picks = diff.filter((c) => !omitted.includes(c.id))
+  const firstBar = picks.find((c) => c.bar != null)?.bar
   const accept = () =>
     send(
       !omitted.length
@@ -242,7 +405,7 @@ export function Agent({
           <Sparkles size={17} className="mint" />
           <h2>Agent</h2>
           <i
-            title={connected ? 'Studio connected' : 'Reconnecting'}
+            title={connected ? tr('Studio connected') : tr('Reconnecting')}
             className={'status-dot' + (connected ? ' ok' : '')}
           />
         </div>
@@ -275,9 +438,10 @@ export function Agent({
             {!s.activity.length && <p>Edits from this studio and connected agents will appear here.</p>}
             {s.activity.map((a, j) => (
               <div key={j} className="logline">
-                <div>{a.label}</div>
+                <div>{activityTitle(s, j)}</div>
                 <small>
-                  {a.author} · {new Date(a.time).toLocaleTimeString()}
+                  {authorTitle(a.author)} ·{' '}
+                  {new Date(a.time).toLocaleTimeString(getLanguage() === 'en' ? undefined : getLanguage())}
                 </small>
               </div>
             ))}
@@ -285,15 +449,13 @@ export function Agent({
         ) : draft ? (
           <div className="draft">
             <div className="overline">
-              <i className="dot" /> {draft.author} · Draft
+              <i className="dot" /> {authorTitle(draft.author)} · {tr('Draft')}
             </div>
-            <h3>{draft.label}</h3>
+            <h3>{draft.author === 'Quick edit' ? quickTitle(draft.label, s.project) : draft.label}</h3>
             <div className="row tally">
-              <span>
-                {picks.length} of {diff.length} changes
-              </span>
+              <span>{phrase('{count} of {total} changes', { count: picks.length, total: diff.length })}</span>
               <button onClick={() => setOmitted(omitted.length ? [] : diff.map((c) => c.id))}>
-                {omitted.length ? 'Select all' : 'Clear all'}
+                {omitted.length ? tr('Select all') : tr('Clear all')}
               </button>
             </div>
             <div className="changes">
@@ -310,31 +472,31 @@ export function Agent({
                         }
                       />
                       <span>
-                        {c.label}
-                        <small>{c.detail}</small>
+                        {changeTitle(c, s.project)}
+                        <small>{changeDetail(c, s.project, draft.project)}</small>
                       </span>
                     </label>
                   ))
-                : 'No changes in this version.'}
+                : tr('No changes in this version.')}
             </div>
             <div className="compare-controls">
               <p>
                 {!valid
-                  ? 'Too many notes in this selection.'
-                  : picks.some((c) => c.bar !== undefined)
-                    ? 'Compare from bar ' + ((picks.find((c) => c.bar !== undefined)?.bar ?? 0) + 1)
-                    : 'Preview your selection'}
+                  ? tr('Too many notes in this selection.')
+                  : firstBar != null
+                    ? phrase('Compare from bar {bar}', { bar: firstBar + 1 })
+                    : tr('Preview your selection')}
               </p>
               <div className="ab">
                 <button className={!preview ? 'chosen' : ''} onClick={() => listen(false)}>
-                  <Play /> A · Original
+                  <Play /> {tr('A · Original')}
                 </button>
                 <button
                   disabled={!picks.length || !valid}
                   className={preview ? 'chosen' : ''}
                   onClick={() => listen(true)}
                 >
-                  <Play /> B · Selected
+                  <Play /> {tr('B · Selected')}
                 </button>
               </div>
               <div className="row decisions">
@@ -343,7 +505,7 @@ export function Agent({
                 </button>
                 <button className="primary" disabled={!picks.length || !valid} onClick={accept}>
                   <Check size={15} />
-                  {omitted.length ? 'Keep ' + picks.length : 'Keep draft'}
+                  {omitted.length ? phrase('Keep {count}', { count: picks.length }) : tr('Keep draft')}
                 </button>
               </div>
             </div>
@@ -354,7 +516,7 @@ export function Agent({
             <p>{thinking}</p>
             <div className="lineup">
               <LoaderCircle size={17} className="spin" />
-              {providerName} is editing…
+              {phrase('{agent} is editing…', { agent: providerName })}
             </div>
             <small>Keep playing. Changes arrive as a draft.</small>
           </div>
@@ -378,11 +540,11 @@ export function Agent({
                         (edit) => !('track' in edit) || !findTrack(s.project, edit.track).locked,
                       )
                       if (!edits.length) {
-                        notify('Unlock the target track to try this edit.')
+                        notify(tr('Unlock the target track to try this edit.'))
                         return
                       }
                       if (!changes(s.project, applyEdits(s.project, edits)).length) {
-                        notify('This edit is already in the project.')
+                        notify(tr('This edit is already in the project.'))
                         return
                       }
                       await send({ type: 'propose', edits, label, author: 'Quick edit' }, s.revision)
@@ -392,7 +554,7 @@ export function Agent({
                   }}
                 >
                   <Icon size={16} />
-                  <span>{label}</span>
+                  <span>{quickTitle(label, s.project)}</span>
                   <ArrowUpRight size={14} />
                 </button>
               ))}
@@ -400,7 +562,7 @@ export function Agent({
             {s.activity[0] && (
               <button className="recent" onClick={() => setHistory(true)}>
                 <History size={14} />
-                <span>{s.activity[0].label}</span>
+                <span>{activityTitle(s, 0)}</span>
                 <ChevronRight size={14} />
               </button>
             )}
@@ -431,7 +593,7 @@ export function Agent({
         <div className="composer">
           <div className="context" style={{ '--accent': colors[current] } as CSSProperties}>
             <span className="dot" />
-            {track.name} <small>· {track.locked ? 'Locked' : 'Selected'}</small>
+            {trackTitle(track)} <small>· {track.locked ? tr('Locked') : tr('Selected')}</small>
           </div>
           <textarea
             name="request"
@@ -439,10 +601,10 @@ export function Agent({
             rows={2}
             placeholder={
               draft
-                ? 'Keep or discard this draft first'
+                ? tr('Keep or discard this draft first')
                 : providers[provider]
-                  ? 'Ask ' + providerName + ' to edit…'
-                  : 'Connect a local agent…'
+                  ? tr('Ask ' + providerName + ' to edit…')
+                  : tr('Connect a local agent…')
             }
             disabled={!!draft || !!thinking}
             value={prompt}
@@ -459,7 +621,7 @@ export function Agent({
             <div className="picker" ref={box}>
               <button className="provider" aria-label="Choose agent" onClick={() => setOpen(!open)}>
                 <Braces size={16} />
-                {providers[provider] ? providerName : 'Connect'}
+                {providers[provider] ? providerName : tr('Connect')}
                 <ChevronDown size={13} />
               </button>
               {open && (
@@ -475,7 +637,9 @@ export function Agent({
                     >
                       <Bot size={15} />
                       {providerNames[id]}
-                      <small>{!providers[id] ? 'Setup' : id === provider ? 'Selected' : 'Local'}</small>
+                      <small>
+                        {!providers[id] ? tr('Setup') : id === provider ? tr('Selected') : tr('Local')}
+                      </small>
                     </button>
                   ))}
                   <button

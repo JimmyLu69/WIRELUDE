@@ -1,9 +1,15 @@
+import { getLanguage, setLanguage, languages, moduleTitle, translate as tr, type Language } from './i18n'
+import { Languages } from 'lucide-react'
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { createRoot } from 'react-dom/client'
 import { sampleCommand } from './media-kit.ts'
+import { songClock } from './songClock.ts'
+import { SongTempo } from './SongTempo.tsx'
 import {
   ChevronDown,
   CloudCheck,
+  Library,
+  OctagonX,
   Search,
   PanelRightOpen,
   Metronome,
@@ -36,7 +42,8 @@ import {
   VolumeX,
   X,
 } from 'lucide-react'
-import { performanceIO, stopInput } from './patchAudio.ts'
+import { ProjectSlots } from './Presets.tsx'
+import { panicMidi, performanceIO, stopInput } from './patchAudio.ts'
 import { reconcileControllers } from './controllers.ts'
 import { MidiHub } from './MidiHub.tsx'
 import { PatchView } from './PatchView.tsx'
@@ -60,11 +67,12 @@ import '@fontsource/ibm-plex-mono/latin-500.css'
 import './theme.css'
 import './styles.css'
 import './panels.css'
+import './languages.css'
 
 const portable = !!(window as Window & { __WIRELUDE_PORTABLE__?: boolean }).__WIRELUDE_PORTABLE__
 import { syncScripts } from './scriptHost.ts'
 const engine = new Engine()
-type Dialog = 'connect' | 'rename' | 'share' | 'new' | 'demo' | 'keyboard' | 'fork' | null
+type Dialog = 'slots' | 'connect' | 'rename' | 'share' | 'new' | 'demo' | 'keyboard' | 'fork' | null
 type ClockSignal = { bpm: number; beat: number; at: number; running: boolean; source: string }
 type Playback = { command: 'preview' | 'original' | 'stop' | 'play'; step?: number }
 const initial: Session = {
@@ -110,13 +118,17 @@ function App() {
 
   const [showAgent, setShowAgent] = useState(false)
   const [collapsed, collapse] = useState(false)
+  const [language, updateLanguage] = useState(getLanguage)
+  function chooseLanguage(code: Language) {
+    setLanguage(code)
+    updateLanguage(code)
+  }
   const [appearance, setAppearance] = useAppearance()
   const [palette, showPalette] = useState(false)
   const insert = useRef<((kind: string) => void) | undefined>(undefined)
   const metronome = useRef<HTMLButtonElement>(null)
   const tap = useRef<TapTempoHandle>(null)
   const [tapBpm, setTapBpm] = useState<number>()
-  const tapDisabled = preview || external || sessionBusy || !!live
   function toggleAgent() {
     if (modular || window.matchMedia('(max-width:1070px)').matches) setShowAgent(!showAgent)
     else {
@@ -185,6 +197,15 @@ function App() {
     if (recordingInput && !project.patch?.nodes.some((n) => n.kind === 'input' && !n.bypass)) stopInput()
   }, [recordingInput, project.patch])
   const span = stepsFor(project.patch)
+  const songTime = useMemo(() => songClock(project.patch), [project.patch])
+  useEffect(() => {
+    if (external && songTime) {
+      setExternal(false)
+      setExtBpm(undefined)
+      notify('Stem leader now controls tempo. External sync is off.')
+    }
+  }, [external, songTime, notify])
+  const tapDisabled = preview || external || sessionBusy || !!live || !!songTime
   const unit = project.patch?.beatUnit ?? 4
   const stride = 16 / unit
   const barSize = (project.patch?.beats ?? 4) * stride
@@ -341,6 +362,15 @@ function App() {
       }
     }
   }
+  function panic() {
+    unlocked.current = false
+    halt()
+    setAudition(false)
+    setExternal(false)
+    setExtBpm(undefined)
+    panicMidi()
+    notify('Playback stopped · MIDI notes released')
+  }
   function toggle() {
     if (playing) halt(false)
     else
@@ -365,7 +395,7 @@ function App() {
     void play(draft && candidate ? candidate : latest.project, start)
   }
   sync.current = ({ bpm, beat, at, running }) => {
-    if (!external || !unlocked.current) return
+    if (!external || songTime || !unlocked.current) return
     if (!running) {
       if (playing) halt()
       return
@@ -503,6 +533,11 @@ function App() {
       ) {
         e.preventDefault()
         tap.current?.tap()
+      }
+      if (e.key === 'F8' && !e.repeat) {
+        e.preventDefault()
+        panic()
+        return
       }
       if (e.code === 'Space') {
         e.preventDefault()
@@ -649,7 +684,7 @@ function App() {
       ['Notes', Piano, '钢琴卷帘 音符 编辑'],
       ['Mixer', SlidersHorizontal, '调音台 混音 音量'],
     ] as const
-    return [
+    const commands: PaletteCommand[] = [
       {
         id: 'switch',
         label: modular ? 'Arrangement' : 'Patch',
@@ -687,6 +722,23 @@ function App() {
         icon: playing ? Pause : Play,
         shortcut: 'Space',
         run: toggle,
+      },
+      {
+        id: 'panic',
+        label: 'Panic',
+        shortcut: 'F8',
+        icon: OctagonX,
+        group: 'Transport',
+        keywords: '紧急停止 全部静音 all notes off',
+        run: panic,
+      },
+      {
+        id: 'slots',
+        label: 'Project slots',
+        icon: Library,
+        group: 'Project',
+        keywords: '项目 存档 工程',
+        run: () => projectMenu('slots'),
       },
       { id: 'stop', label: 'Stop', group: 'Transport', keywords: '停止', icon: Square, run: () => halt() },
       {
@@ -828,6 +880,14 @@ function App() {
         icon: Keyboard,
         run: () => projectMenu('keyboard'),
       },
+      ...Object.entries(languages).map(([code, name]) => ({
+        id: 'language-' + code,
+        label: name,
+        group: 'Language',
+        keywords: ['language', code, '语言', '語言', tr('Language')],
+        icon: Languages,
+        run: () => chooseLanguage(code as Language),
+      })),
       ...(modular
         ? Object.entries(specs).map(([kind, spec]) => ({
             id: 'module-' + kind,
@@ -840,6 +900,21 @@ function App() {
           }))
         : []),
     ]
+    if (language === 'en') return commands
+    return commands.map((c) => {
+      const spec = c.id.startsWith('module-') ? specs[c.id.slice(7)] : undefined
+      return {
+        ...c,
+        group: spec ? tr('Modules') + ' · ' + tr(spec.group) : tr(c.group),
+        label: spec ? tr('Add') + ' ' + moduleTitle(spec.name) : tr(c.label),
+        keywords: [
+          c.label,
+          c.group,
+          ...(typeof c.keywords === 'string' ? [c.keywords] : (c.keywords ?? [])),
+          ...(spec ? [tr(spec.description), moduleTitle(spec.name)] : []),
+        ],
+      }
+    })
   }
   if (s.revision === -1)
     return (
@@ -867,7 +942,7 @@ function App() {
               aria-expanded={menu === 'project'}
               onClick={() => setMenu(menu === 'project' ? null : 'project')}
             >
-              <span>{project.name}</span>
+              <span dir="auto">{project.name}</span>
               <ChevronDown size={14} />
             </button>
             {menu === 'project' && (
@@ -893,6 +968,10 @@ function App() {
                   <FileJson />
                   Save JSON copy
                 </button>
+                <button onClick={() => projectMenu('slots')}>
+                  <Library />
+                  Project slots
+                </button>
                 <button onClick={() => projectMenu('demo')}>
                   <Music2 />
                   Load demo
@@ -907,6 +986,22 @@ function App() {
                   Keyboard shortcuts
                 </button>
                 <hr />
+                <label className="language-picker">
+                  <Languages aria-hidden="true" />
+                  <span>Language</span>
+                  <select
+                    id="studio-language"
+                    aria-label="Language"
+                    value={language}
+                    onChange={(e) => chooseLanguage(e.currentTarget.value as Language)}
+                  >
+                    {Object.entries(languages).map(([code, name]) => (
+                      <option key={code} value={code} lang={code} dir="auto">
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <AppearancePicker appearance={appearance} set={setAppearance} />
               </div>
             )}
@@ -960,13 +1055,17 @@ function App() {
             </div>
             <i />
             <label onFocusCapture={() => tap.current?.cancel()}>
-              <NumberField
-                label="Tempo"
-                min={60}
-                max={180}
-                value={tapBpm ?? project.bpm}
-                save={(bpm) => apply({ op: 'project', bpm })}
-              />
+              {songTime ? (
+                <SongTempo clock={songTime} engine={engine} playing={playing} step={step} />
+              ) : (
+                <NumberField
+                  label="Tempo"
+                  min={60}
+                  max={180}
+                  value={tapBpm ?? project.bpm}
+                  save={(bpm) => apply({ op: 'project', bpm })}
+                />
+              )}
               BPM
             </label>
             <TapTempo
@@ -1131,6 +1230,7 @@ function App() {
           {!portable && (
             <button
               aria-label="External sync"
+              disabled={!!songTime}
               className={external ? 'sync-option mint' : 'sync-option'}
               title="Follow local clock bridge after pressing Play once"
               aria-pressed={external}
@@ -1146,7 +1246,15 @@ function App() {
           {s.draft && <b className="mint">{preview ? 'B · Draft' : 'A · Original'}</b>}
         </div>
         <div className="lineup end">
-          <button title="Keyboard shortcuts" onClick={() => setDialog('keyboard')}>
+          <button
+            aria-label="Panic"
+            className="panic"
+            title="Panic · Stop audio and release MIDI (F8)"
+            onClick={panic}
+          >
+            <OctagonX size={16} />
+          </button>
+          <button className="open-shortcuts" title="Keyboard shortcuts" onClick={() => setDialog('keyboard')}>
             <Keyboard size={15} />
             <span>Shortcuts</span>
           </button>
@@ -1164,7 +1272,7 @@ function App() {
       </footer>
       {toast && (
         <div className="toast" role="status">
-          {toast}
+          {tr(toast)}
           <button aria-label="Dismiss" onClick={() => setToast('')}>
             <X size={14} />
           </button>
@@ -1198,12 +1306,15 @@ function App() {
               share: 'Share this version',
               fork: 'Open project',
               connect: 'Connect an agent',
+              slots: 'Project slots',
               keyboard: 'Keyboard shortcuts',
             }[dialog]
           }
           onClose={closeDialog}
         >
-          {dialog === 'connect' ? (
+          {dialog === 'slots' ? (
+            <ProjectSlots project={project} load={load} busy={sessionBusy} />
+          ) : dialog === 'connect' ? (
             <>
               <p>
                 {portable
@@ -1230,6 +1341,7 @@ function App() {
           ) : dialog === 'keyboard' ? (
             <div className="shortcuts">
               {Object.entries({
+                Panic: 'F8',
                 'Command palette': 'Ctrl / ⌘ K',
                 'Toggle agent': 'Ctrl / ⌘ /',
                 'Tap tempo': 'T',
@@ -1247,8 +1359,8 @@ function App() {
                 'Show shortcuts': '?',
               }).map(([label, k]) => (
                 <div key={label}>
-                  {label}
-                  <kbd>{k}</kbd>
+                  {tr(label)}
+                  <kbd>{tr(k)}</kbd>
                 </div>
               ))}
             </div>

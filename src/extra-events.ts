@@ -2,6 +2,8 @@ import type { ModuleSpec, Patch, PatchNode, Unit } from './patchTypes.ts'
 import type { Note } from './types.ts'
 import { progressionModes, degrees } from './harmony.ts'
 import { razorUnit } from './razor.ts'
+import { leaderFor, quarterNotes, stemPlan } from './songClock.ts'
+export { leaderFor, quarterNotes, stemFile, stemPlan } from './songClock.ts'
 export { manualPartials, partialDetunes, coefficients } from './razor.ts'
 import {
   LIMIT,
@@ -126,19 +128,21 @@ export const extraAudioSpecs: Record<string, ModuleSpec> = {
   ),
   controllingSong: source(
     'Stem leader',
-    'Assign matching stems to the same group. Playback position, rate and group gain come from the first active leader. In and span refer to source bars.',
+    'Link recordings by group. Song clock follows the MIDI tempo map at the selected speed. Project clock fits a constant source tempo to the project.',
     {
       group,
       level,
       mute,
       groupLevel: value('Group gain', 0, 1, 1, 0.01),
       scene: option('Stem set', ['File', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']),
+      clock: option('Clock', ['Project', 'Song']),
       beatOffset: value('Beat offset', -10, 10, 0, 0.125, 'beats'),
       play: option('Group play', ['Pause', 'Play'], 1),
       sourceBpm: value('Source BPM', 30, 300, 120, 0.1),
       from: value('Start bar', 1, 512, 1),
+      cue: value('Into bar', 0, 24, 0, 0.125, 'beats'),
       bars: value('Bars', 1, 64, 4),
-      speed,
+      speed: value('Speed', 0, 5, 1, 0.01, '×'),
       loop,
     },
   ),
@@ -201,29 +205,6 @@ export const extraAudioSpecs: Record<string, ModuleSpec> = {
 export function activeBars(node: PatchNode) {
   const disabled = new Set(words(node.text ?? '').map(Number))
   return Array.from({ length: Math.round(node.params.bars) }, (_, i) => i + 1).filter((i) => !disabled.has(i))
-}
-export const quarterNotes = (patch: Patch) => ((patch.beats ?? 4) * 4) / (patch.beatUnit ?? 4)
-export function leaderFor(node: PatchNode, patch: Patch) {
-  return patch.nodes.find(
-    (n) => n.kind === 'controllingSong' && !n.bypass && n.params.group === node.params.group,
-  )
-}
-export function stemFile(node: PatchNode, patch: Patch) {
-  const set = leaderFor(node, patch)?.params.scene ?? 0
-  return set ? node.pads?.[set - 1] : node.sample
-}
-export function stemPlan(node: PatchNode, patch: Patch, bpm: number, offset: number) {
-  const leader = leaderFor(node, patch)
-  if (!leader?.params.play || node.params.mute) return
-  const p = leader.params
-  const bar = (quarterNotes(patch) * 60) / p.sourceBpm
-  const seconds = p.bars * bar
-  const speed = (bpm / p.sourceBpm) * p.speed
-  const elapsed = ((offset * 15) / bpm) * speed
-  if (!p.loop && elapsed >= seconds) return
-  const phase = p.loop ? mod(elapsed, seconds) : elapsed
-  const start = (p.from - 1) * bar + (node.params.trim ?? 0) / 1000 + ((p.beatOffset ?? 0) * 60) / p.sourceBpm
-  return { start, seconds, speed, phase, loop: !!p.loop, gain: p.groupLevel }
 }
 
 export function editPlan(node: PatchNode, patch: Patch, duration: number, bpm: number) {
