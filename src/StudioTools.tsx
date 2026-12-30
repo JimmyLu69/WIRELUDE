@@ -233,9 +233,143 @@ export function RackTools({
                 />
               </>
             )}
+            {fx.kind === 'grainDelay' && (
+              <>
+                <Numeric
+                  name={word('Grain pitch', '颗粒音高')}
+                  value={fx.grainPitch ?? -7.2}
+                  min={-24}
+                  max={24}
+                  step={0.1}
+                  save={(grainPitch) => change({ grainPitch })}
+                />
+                <Numeric
+                  name={word('Density', '密度')}
+                  value={fx.density ?? 1}
+                  min={0.5}
+                  max={4}
+                  step={0.1}
+                  save={(density) => change({ density })}
+                />
+                <Numeric
+                  name={word('Scatter', '随机度')}
+                  value={fx.scatter ?? 0}
+                  save={(scatter) => change({ scatter })}
+                />
+                <Numeric
+                  name={word('Shape', '形状')}
+                  value={fx.shape ?? 0}
+                  save={(shape) => change({ shape })}
+                />
+                <button aria-pressed={!!fx.freeze} onClick={() => change({ freeze: !fx.freeze })}>
+                  {word('Freeze', '冻结')} {fx.freeze ? '●' : '○'}
+                </button>
+              </>
+            )}
+            {fx.kind === 'deClick' && (
+              <>
+                <Numeric
+                  name={word('Jump threshold', '跳变阈值')}
+                  min={0.01}
+                  max={1.8}
+                  value={fx.jump ?? 0.06}
+                  save={(jump) => change({ jump })}
+                />
+                <Numeric
+                  name={word('Repair (ms)', '修复（毫秒）')}
+                  min={0}
+                  max={12}
+                  step={0.1}
+                  value={fx.rampMs ?? 0}
+                  save={(v) => change({ rampMs: v || undefined })}
+                />
+              </>
+            )}
+            {fx.kind === 'modalBody' && (
+              <>
+                <select
+                  aria-label={word('Body', '共鸣体')}
+                  value={fx.body ?? 'keys'}
+                  onChange={(e) => change({ body: e.target.value as Processor['body'] })}
+                >
+                  {['keys', 'plate', 'tube'].map((v, i) => (
+                    <option key={v} value={v}>
+                      {word(title(v), ['琴键', '板', '管'][i])}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label={word('Exciter', '激励方式')}
+                  value={fx.exciter ?? 'input'}
+                  onChange={(e) => change({ exciter: e.target.value as Processor['exciter'] })}
+                >
+                  {['input', 'strike', 'bow', 'air'].map((v, i) => (
+                    <option key={v} value={v}>
+                      {word(title(v), ['输入', '击打', '拉弦', '吹奏'][i])}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+            {['djFilter', 'grainDelay'].includes(fx.kind) && (
+              <button
+                onClick={() => {
+                  const t = window.prompt(
+                    word('Step,value pairs (−1 to 1)', '步数,数值（−1 至 1）'),
+                    fx.motion?.map((x) => x.step + ',' + x.value).join(' ') ?? '0,0 8,1 16,-1',
+                  )
+                  if (t == null) return
+                  const motion = t.trim()
+                    ? t
+                        .trim()
+                        .split(/\s+/)
+                        .map((v) => {
+                          const [step, value] = v.split(',').map(Number)
+                          return { step, value }
+                        })
+                    : undefined
+                  if (
+                    motion &&
+                    (motion.length > 256 ||
+                      motion.some(
+                        (x) =>
+                          !Number.isFinite(x.value + x.step) ||
+                          Math.abs(x.value) > 1 ||
+                          x.step < 0 ||
+                          x.step > 16384,
+                      ))
+                  )
+                    return window.alert(word('Invalid point', '控制点无效'))
+                  change({ motion })
+                }}
+              >
+                {word('Automation', '自动化')} · {fx.motion?.length ?? 0}
+              </button>
+            )}
             {fx.kind === 'djFilter' && (
-              <button onClick={() => change({ gain: (fx.gain ?? -1) > 0 ? -1 : 1 })}>
-                {(fx.gain ?? -1) > 0 ? 'HP' : 'LP'}
+              <>
+                <Numeric
+                  name={word('Sweep', '扫频')}
+                  value={fx.sweep ?? ((fx.gain ?? -1) > 0 ? 1 : -1)}
+                  min={-1}
+                  max={1}
+                  save={(sweep) => change({ sweep })}
+                />
+                <Numeric
+                  name="Q"
+                  value={fx.q ?? 0.8}
+                  min={0.15}
+                  max={18}
+                  step={0.05}
+                  save={(q) => change({ q })}
+                />
+              </>
+            )}
+            {fx.kind === 'djFilter' && (
+              <button
+                onClick={() => change({ sweep: undefined, gain: (fx.sweep ?? fx.gain ?? -1) > 0 ? -1 : 1 })}
+              >
+                {(fx.sweep ?? fx.gain ?? -1) > 0 ? 'HP' : 'LP'}
               </button>
             )}
             {['modalBody', 'djFilter'].includes(fx.kind) && (
@@ -610,7 +744,9 @@ export function RackTools({
                   save={(at) => change({ at })}
                 />
               )}
-              {['sidechain', 'phase', 'compressor', 'dynamicEq', ...dynamics].includes(fx.kind) && (
+              {['sidechain', 'phase', 'compressor', 'dynamicEq', 'bandComp', ...dynamics].includes(
+                fx.kind,
+              ) && (
                 <select
                   aria-label={word('Sidechain')}
                   value={fx.key ?? ''}

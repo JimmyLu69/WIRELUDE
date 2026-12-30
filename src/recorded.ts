@@ -65,7 +65,7 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
             : style === 'mute'
               ? v * 0.56
               : v
-    const gate = kit ? 4 : length + (piano ? lane.pedal * 1.75 : 0)
+    const gate = kit ? 4 : length + (piano ? (h.damper ?? lane.pedal * 1.75) : 0)
     if (kit && [42, 44, 46].includes(root)) {
       for (const gain of hats) gain.gain.setTargetAtTime(0, t, 0.006)
       hats.length = 0
@@ -77,6 +77,7 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
       const key = [root, l, mic].join('-'),
         seq = counters.get(key) ?? 0
       counters.set(key, seq + 1)
+      if (t < 0) return
       const [, , , , start, count] = matches[seq % matches.length]
       const src = ctx.createBufferSource(),
         amp = ctx.createGain()

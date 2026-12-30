@@ -1,3 +1,4 @@
+import { latencyFrames } from './latency.ts'
 import { LiveRack } from './live-rack.ts'
 import type { Lane, Processor } from './production.ts'
 import type { Conductor } from './conductor.ts'
@@ -30,7 +31,7 @@ export function segments(chain: Processor[]) {
   let chunk: (typeof blocks)[number] = { fx: [] }
   for (const f of chain) {
     const key = f.bypass ? undefined : f.key
-    if (key && chunk.key && chunk.key !== key) {
+    if (key && chunk.key && (chunk.key !== key || chunk.fx.some(latencyFrames))) {
       blocks.push(chunk)
       chunk = { fx: [] }
     }
@@ -70,7 +71,7 @@ export class RackRoute {
     clock: Conductor,
     time: number,
     offset: number,
-    lookup: (k: string) => AudioNode | undefined,
+    lookup: (k: string, frames: number) => AudioNode | undefined,
     buffers: Map<string, AudioBuffer>,
     l?: Lane,
     vca?: Lane,
@@ -124,10 +125,14 @@ export class RackRoute {
         )
       }
     }
+    let frames = 0
     for (const [i, b] of blocks.entries()) {
       const s = this.prefix[i],
         r = s?.processor ?? this.tail
-      if (b.key) lookup(b.key)?.connect(r.node, 0, 1)
+      for (const f of b.fx) {
+        if (b.key && f.key === b.key && !f.bypass) lookup(b.key, frames)?.connect(r.node, 0, 1)
+        frames += latencyFrames(f)
+      }
       if (s?.wet && s.dry) {
         const amount = b.fx.at(-1)!.amount
         s.wet.gain.setTargetAtTime(amount, Math.max(0, time - 0.01), 0.002)

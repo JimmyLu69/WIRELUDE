@@ -1,3 +1,4 @@
+import { alignment, latencyFrames } from './latency.ts'
 import type { Project } from './types.ts'
 import type { Lane } from './production.ts'
 import { renderSong } from './song-render.ts'
@@ -21,7 +22,67 @@ export function directSong(p: Project) {
   const streamed = streamSong(p)
   const master = p.production!.master.filter((f) => !f.bypass)
   if (master.some((f) => !realtime(f))) return false
-  return t.lanes.every((l) => !splitInserts(l).print.some((f) => streamed || l.source === 'group' || f.key))
+  const frozen = localPrints(p)
+  if (streamed && frozen.reduce((n, f) => n + f.bytes, 0) > 320 * 1024 * 1024) return false
+  return frozen.every((f) => f.bytes <= 320 * 1024 * 1024)
+}
+// Collect just the audio and key sources feeding an offline prefix. Downstream
+// gain, pan and live inserts remain on the existing strip.
+export function printInputs(lanes: Lane[], target: Lane) {
+  const selected = new Set([target.id])
+  const controls = new Set<string>()
+  for (const id of selected) {
+    const l = lanes.find((x) => x.id === id)!
+    if (l.vca && l !== target) controls.add(l.vca)
+    const effects = id === target.id ? splitInserts(l).print : l.chain
+    for (const f of effects) if (f.key && !f.bypass) selected.add(f.key)
+    if (l.source === 'group')
+      for (const child of lanes) if (child.parent === id || child.send === id) selected.add(child.id)
+  }
+  const solo = lanes.some((l) => l.solo)
+  return lanes
+    .filter((l) => selected.has(l.id) || controls.has(l.id))
+    .map((l) => {
+      if (l.id === target.id)
+        return {
+          ...l,
+          chain: splitInserts(l).print,
+          parent: undefined,
+          send: undefined,
+          solo: false,
+          vca: undefined,
+        }
+      if (!selected.has(l.id)) return { ...l, chain: [], parent: undefined, send: undefined, solo: false }
+      let audible = !solo || l.source === 'group'
+      for (let a: Lane | undefined = l; a && !audible; a = lanes.find((x) => x.id === a?.parent))
+        if (a.solo) audible = true
+      return {
+        ...l,
+        solo: false,
+        mute: l.mute || !audible,
+        parent: l.parent && selected.has(l.parent) ? l.parent : undefined,
+        send: l.send && selected.has(l.send) ? l.send : undefined,
+      }
+    })
+}
+export function localPrints(p: Project) {
+  const t = p.production?.timeline
+  if (!t) return []
+  const seconds = conductor(t, p.bpm).duration
+  return t.lanes.flatMap((l) => {
+    const prefix = splitInserts(l).print
+    return !prefix.length
+      ? []
+      : [
+          {
+            lane: l.id,
+            inputs: printInputs(t.lanes, l).map((x) => x.id),
+            through: prefix.map((f) => f.kind),
+            seconds,
+            bytes: Math.ceil(seconds * 48000) * 8,
+          },
+        ]
+  })
 }
 function signature(p: Project, l: Lane) {
   const {
@@ -54,6 +115,7 @@ function signature(p: Project, l: Lane) {
 }
 type Strip = {
   input: GainNode
+  source: DelayNode
   rack: RackRoute
   send: GainNode
   main: GainNode
@@ -65,6 +127,7 @@ export class LiveSong {
   private strips = new Map<string, Strip>()
   private bus: GainNode
   private route = ''
+  private links = new Map<string, DelayNode>()
   private master?: RackRoute
   private eco = false
   quality(eco: boolean) {
@@ -92,7 +155,9 @@ export class LiveSong {
     input.channelCountMode = 'explicit'
     input.channelCount = 2
     rack.node.port.postMessage({ eco: this.eco })
-    return { input, rack, send, main, key: '' } as Strip
+    const source = this.ctx.createDelay(1)
+    source.connect(input)
+    return { input, source, rack, send, main, key: '' } as Strip
   }
   private adjust(g: GainNode, v: number, t: number) {
     const p = g.gain
@@ -108,6 +173,7 @@ export class LiveSong {
     }
     setTimeout(
       () => {
+        s.source.disconnect()
         s.input.disconnect()
         s.rack.dispose()
         s.main.disconnect()
@@ -132,18 +198,45 @@ export class LiveSong {
     const master = p.production!.master.filter((f) => !f.bypass)
     const ir = await loadImpulses(this.ctx, [...master, ...lanes.flatMap((l) => splitInserts(l).live)])
     if (!valid() || this.dead) return
-    const lookup = (id: string) => this.strips.get(id)?.rack.node
-    const keyOf = (chain: typeof master) => chain.map((f) => [f.bypass ? null : f.key, f.ir])
+    const printing = new Set(localPrints(p).map((f) => f.lane))
+    const plan = alignment(
+      lanes.map((l) => ({ ...l, chain: splitInserts(l).live })),
+      master,
+    )
+    const inlet = (id?: string) => (id ? plan.strips.get(id)!.input : plan.master.input)
+    const link = (node: AudioNode, n: number, key: string) => {
+      if (!n) return node
+      const tag = key + '/' + n
+      let delay = this.links.get(tag)
+      if (!delay) {
+        delay = this.ctx.createDelay(1)
+        delay.delayTime.value = n / this.ctx.sampleRate
+        node.connect(delay)
+        this.links.set(tag, delay)
+      }
+      return delay
+    }
+    const lookup = (target?: string) => (id: string, offset: number) => {
+      const src = this.strips.get(id)?.rack.node
+      if (src) return link(src, inlet(target) + offset - plan.arrival(id), 'key/' + id)
+    }
+    const keyOf = (chain: typeof master) =>
+      chain.map((f) => [f.bypass ? null : f.key, f.ir, latencyFrames(f)])
     const routing = JSON.stringify([
       keyOf(master),
+      [...printing],
       lanes.map((l) => [l.id, l.parent, l.send, keyOf(splitInserts(l).live)]),
     ])
     const streamed = streamSong(p)
     const pending = new Map<string, { buffer?: AudioBuffer; stream?: StemStream; key: string }>()
     const prime = clock.at(((position(this.ctx.currentTime) % span) + span) % span)
     for (const l of lanes) {
-      if (l.source === 'group') continue
-      const key = String(streamed) + signature(p, l)
+      if (l.source === 'group' && !printing.has(l.id)) continue
+      const inputs = printInputs(lanes, l)
+      const key =
+        String(streamed) +
+        signature(p, l) +
+        (inputs.length > 1 ? JSON.stringify([inputs.filter((x) => x.id !== l.id), p.tracks, p.patch]) : '')
       if (this.strips.get(l.id)?.key === key) continue
       const one = {
         ...p,
@@ -151,12 +244,12 @@ export class LiveSong {
           timeline: {
             bars,
             changes,
-            lanes: [{ ...l, chain: splitInserts(l).print, parent: undefined, send: undefined }],
+            lanes: inputs,
           },
           master: [],
         },
       }
-      if (streamed) {
+      if (streamed && !printing.has(l.id)) {
         const stream = new StemStream(this.ctx, one, l.id, duration, this.stats)
         await stream.prime(prime)
         if (this.dead || !valid()) return
@@ -183,6 +276,8 @@ export class LiveSong {
         this.strips.delete(id)
       }
     if (routing !== this.route) {
+      for (const d of this.links.values()) d.disconnect()
+      this.links.clear()
       for (const s of this.strips.values()) {
         s.rack.node.disconnect()
         s.rack.node.connect(s.main, 0)
@@ -193,13 +288,20 @@ export class LiveSong {
     for (const l of lanes) {
       const s = this.strips.get(l.id)!
       if (routing !== this.route) {
+        s.source.delayTime.setValueAtTime(inlet(l.id) / this.ctx.sampleRate, t)
         s.main.disconnect()
         s.send.disconnect()
-        s.main.connect(l.parent ? this.strips.get(l.parent)!.input : this.bus)
-        if (l.send) s.send.connect(this.strips.get(l.send)!.input)
+        if (!l.parent || !printing.has(l.parent))
+          link(s.main, inlet(l.parent) - plan.arrival(l.id), 'main/' + l.id).connect(
+            l.parent ? this.strips.get(l.parent)!.input : this.bus,
+          )
+        if (l.send && !printing.has(l.send))
+          link(s.send, inlet(l.send) - plan.arrival(l.id), 'send/' + l.id).connect(
+            this.strips.get(l.send)!.input,
+          )
       }
       const change = pending.get(l.id)
-      if (change || (l.source === 'group' && (s.player || s.stream))) {
+      if (change || (l.source === 'group' && !printing.has(l.id) && (s.player || s.stream))) {
         if (s.stream) {
           s.stream.stop(t)
           s.stream = undefined
@@ -219,14 +321,14 @@ export class LiveSong {
         }
         if (change?.stream) {
           s.stream = change.stream
-          s.stream.start(s.input, t, clock.at(step))
+          s.stream.start(s.source, t, clock.at(step))
           s.key = change.key
         } else if (change?.buffer) {
           const player = this.ctx.createBufferSource(),
             fader = this.ctx.createGain()
           player.buffer = change.buffer
           player.loop = true
-          player.connect(fader).connect(s.input)
+          player.connect(fader).connect(s.source)
           fader.gain.setValueAtTime(0, t)
           fader.gain.linearRampToValueAtTime(1, t + 0.006)
           player.start(t, clock.at(step))
@@ -241,9 +343,9 @@ export class LiveSong {
       const on = audible && !l.mute ? 1 : 0
       this.adjust(s.main, on, t)
       this.adjust(s.send, on, t)
-      s.rack.set(splitInserts(l).live, clock, t, clock.at(step), lookup, ir, l, vca)
+      s.rack.set(splitInserts(l).live, clock, t, clock.at(step), lookup(l.id), ir, l, vca)
     }
-    this.master.set(master, clock, t, clock.at(step), lookup, ir)
+    this.master.set(master, clock, t, clock.at(step), lookup(), ir)
     this.route = routing
     this.changes++
     return { step, start: t, span, duration, clock }
@@ -256,6 +358,8 @@ export class LiveSong {
     setTimeout(
       () => {
         this.bus.disconnect()
+        for (const d of this.links.values()) d.disconnect()
+        this.links.clear()
         this.master?.dispose()
       },
       Math.max(50, (t - this.ctx.currentTime) * 1000 + 55),

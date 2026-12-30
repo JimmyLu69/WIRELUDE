@@ -1,8 +1,25 @@
 # WIRELUDE 本机 Agent 接入指南
 
+## 2.3 结构、创作与试听
+
+新版提供 40 个 MCP 工具。启动新版工作站，重连 stdio 客户端，先调用 `wirelude_read` 取得最新 `revision`。下表中的工具都只读。Node 客户端使用相同方法的驼峰拼写，例如 `createVariations(revision, options)`。
+
+| 工具 | 用途 |
+| --- | --- |
+| `wirelude_analyze_structure` | 乐句重现与移调、持续发声、切分和弦、段落与置信度 |
+| `wirelude_check_playability` | 检查时间线上的音域、同弦冲突、换气、弓向与建模过渡 |
+| `wirelude_develop_motif` | 用起始乐句回答后半段，可选旋律倒影 |
+| `wirelude_reharmonize` | 保留旋律，指定 `allowPitch: true` 后为低音与伴奏生成调内替代方案 |
+| `wirelude_orchestrate` | 按音域重配整轨乐器。指定局部范围时仅调整声部进入与力度 |
+| `wirelude_generate_transition` | 在选区末尾加入渐强与鼓组填充 |
+| `wirelude_create_variations` | 用 `seed`、每小节 `pulses` 和每拍 `resolution` 控制可复现的节奏重音 |
+| `wirelude_humanize_performance` | 调整力度和时间线非重拍的微小时差 |
+
+六个创作工具默认返回未试听的 `plans`。指定 `budget` 大于零时返回试听报告与经筛选的 `edits`。用 `only`、`from` 与 `to` 限定范围，锁定、冻结与保护依赖保持不变。查看 `trials`，无改善时允许保留原作。只在准许试听时另调 `wirelude_propose`，由用户审阅。不要将工具的低成本分数当成听众投票。[使用指南与评测](2.3.md)
+
 ## 2.1 听觉反馈
 
-在 Codex 或 Claude Code 中重新连接本仓库的 stdio MCP 服务后应能列出 30 个工具。先调用 `wirelude_read`，使用返回的 `revision`。下面九个新工具都不写工程。
+2.1 版提供 30 个工具。先调用 `wirelude_read`，使用返回的 `revision`。下面九个新工具都不写工程。
 
 | 工具 | 返回 |
 | --- | --- |

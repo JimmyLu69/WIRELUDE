@@ -1,6 +1,6 @@
 import type { Edit, Note, Project } from './types.ts'
 import type { PerformanceNote } from './production.ts'
-import { sourceNotes, voices } from './production.ts'
+import { replaceRegion, sourceNotes, voices } from './production.ts'
 import type { scoreMap } from './score-map.ts'
 import type { Scope, scoped } from './committee.ts'
 import { conductor } from './conductor.ts'
@@ -20,7 +20,16 @@ export function pulseGrid(length: number, pulses: number, rotate = 0) {
     (_, i) => (((((i - rotate) % length) + length) % length) * pulses) % length < pulses,
   )
 }
-type Idea = 'pulse' | 'layers' | 'answer'
+export const strategies = [
+  'develop_motif',
+  'reharmonize',
+  'orchestrate',
+  'generate_transition',
+  'create_variations',
+  'humanize_performance',
+] as const
+export type Strategy = (typeof strategies)[number]
+type Idea = 'pulse' | 'layers' | 'answer' | Strategy
 export function develop(
   p: Project,
   score: ReturnType<typeof scoreMap>,
@@ -32,6 +41,44 @@ export function develop(
   const lo = scope.from ?? 0,
     hi = Math.min(clock.span, scope.to ?? clock.span)
   const result: Edit[] = []
+  const subdivision = scope.resolution ?? 4
+  const toneNames = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B']
+  const key = score.inferredKey
+  const root = toneNames.indexOf(key?.name.split(' ')[0] ?? '')
+  const scale = key?.name.endsWith('minor') ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11]
+  if (idea === 'orchestrate' && !selection.range && selection.lanes.length) {
+    const copy = structuredClone(p.production!)
+    let changed = false
+    for (const l of selection.lanes) {
+      if (l.pack || l.bank || !voices.some((x) => x === l.source) || l.clips.some((c) => c.samples.length))
+        continue
+      const part = score.parts.find((a) => a.id === l.id)
+      if (!part) continue
+      const [min, max] = part.range
+      const options =
+        part.role === 'rhythm'
+          ? (['drumRoom', 'membrane'] as const)
+          : part.role === 'bass'
+            ? (['electricBass', 'doubleBass'] as const)
+            : part.role === 'accompaniment'
+              ? (['strings', 'choir'] as const)
+              : min >= 60 && max <= 92
+                ? (['violin', 'winds'] as const)
+                : min >= 40 && max <= 82
+                  ? (['guitar', 'piano'] as const)
+                  : (['piano', 'strings'] as const)
+      const dest = copy.timeline!.lanes.find((a) => a.id === l.id)!
+      dest.source = l.source === options[0] ? options[1] : options[0]
+      dest.style =
+        dest.source === 'winds'
+          ? 'legato'
+          : dest.source === 'strings' || dest.source === 'violin'
+            ? 'bow'
+            : 'natural'
+      changed = true
+    }
+    if (changed) return [{ op: 'production' as const, value: copy }]
+  }
   function transform(
     id: string,
     notes: PerformanceNote[],
@@ -40,16 +87,19 @@ export function develop(
     origin: number,
     stretch: number,
     pattern: boolean,
+    line?: PerformanceNote[],
   ) {
     const role = score.parts.find((q) => q.id === id)?.role
     if (!role || !notes.length || to <= from) return
     const out: PerformanceNote[] = []
     const used = new Set(notes.map((n) => n.step + '/' + n.pitch))
     const phrase = notes.filter((n) => n.step >= from && n.step < to).sort((a, b) => a.step - b.step)
-    const contour = phrase.slice(0, 4)
+    const music = line ?? phrase
+    const contour = music.slice(0, 4)
     const longer = hi - lo >= 24
-    const later = phrase.some((x) => origin + x.step * stretch >= lo + (hi - lo) * 0.48)
-    let ix = 0
+    const later = music.some((x) => x.step >= lo + (hi - lo) * 0.48)
+    let ix =
+      line?.filter((n) => n.step >= lo + (hi - lo) * 0.5 && n.step < origin + from * stretch).length ?? 0
     for (const n of phrase) {
       const pos = origin + n.step * stretch
       const m = clock.markers[clock.barAt(pos)]
@@ -59,6 +109,82 @@ export function develop(
       let note = n
       const atEnd = pos + stretch * n.length > hi + 1e-6
       const gap = Math.min(hi, m.end) - pos
+      if (!atEnd && idea === 'humanize_performance') {
+        const rnd = Math.sin(pos * 17.43 + n.pitch * 2.09 + (scope.seed ?? 1) * 0.43)
+        const delta = pattern || phase % 1 === 0 ? 0 : (0.047 * rnd) / stretch
+        const step = n.step + delta
+        note = {
+          ...n,
+          velocity: Math.max(
+            0.01,
+            Math.min(1, n.velocity * (0.948 + 0.093 * rnd + (phase % 1 === 0 ? 0.082 : 0))),
+          ),
+          step: step >= from && step + n.length <= to ? step : n.step,
+        }
+      }
+      if (
+        !atEnd &&
+        idea === 'reharmonize' &&
+        scope.allowPitch &&
+        role !== 'rhythm' &&
+        role !== 'melody' &&
+        root >= 0
+      ) {
+        // Substitute diatonic thirds while keeping the melody and resolving the final bar.
+        const bar = m.bar - clock.barAt(lo)
+        const degree = m.end >= hi ? 0 : [5, 3, 1, 4][(((bar + (scope.seed ?? 0)) % 4) + 4) % 4]
+        const chord = [0, 2, 4].map((d) => (root + scale[(degree + d) % 7]) % 12)
+        const tones = role === 'bass' ? chord.slice(0, 1) : chord
+        const pitch = Array.from({ length: 17 }, (_, i) => n.pitch + i - 8)
+          .filter(
+            (x) =>
+              x >= 24 && x <= 96 && tones.includes(x % 12) && (!used.has(n.step + '/' + x) || x === n.pitch),
+          )
+          .sort((a, b) => Math.abs(a - n.pitch) - Math.abs(b - n.pitch))[0]
+        if (pitch) {
+          note = { ...n, pitch }
+          used.add(n.step + '/' + pitch)
+        }
+      }
+      if (!atEnd && idea === 'generate_transition' && progress >= 0.68) {
+        const rise = (progress - 0.68) / 0.32
+        note = {
+          ...n,
+          velocity: Math.max(pattern ? 0.01 : 0.001, Math.min(1, n.velocity * (0.76 + rise * 0.54))),
+        }
+        if (role === 'rhythm' && [38, 42].includes(n.pitch)) {
+          const offset = pattern ? 1 : beat / subdivision / stretch
+          for (let j = 1; j <= Math.ceil(rise * 3); j++) {
+            const step = n.step + offset * j
+            if (step + offset > to || used.has(step + '/' + n.pitch)) continue
+            out.push({
+              step,
+              pitch: n.pitch,
+              length: offset,
+              velocity: Math.max(0.01, n.velocity * (0.35 + 0.44 * rise)),
+            })
+            used.add(step + '/' + n.pitch)
+          }
+        }
+      }
+      if (!atEnd && idea === 'create_variations') {
+        const count = Math.min(128, m.beats * subdivision)
+        const hits = pulseGrid(
+          count,
+          Math.min(count, scope.pulses ?? Math.ceil(count * 0.38)),
+          m.bar + (scope.seed ?? 0),
+        )
+        const emph = phase === 0 || hits[Math.floor(phase * subdivision) % count]
+        note = {
+          ...n,
+          velocity: Math.max(0.01, Math.min(1, n.velocity * (emph ? 1.09 : 0.77))),
+          length: emph
+            ? n.length
+            : pattern
+              ? Math.max(1, Math.round(n.length * 0.72))
+              : Math.max(0.01, n.length * 0.72),
+        }
+      }
       if (!atEnd && idea === 'pulse' && (role === 'rhythm' || role === 'bass')) {
         // A pickup or ghost echo on the last beat, preserving the played pitch.
         const offset = pattern ? 1 : beat / (4 * stretch)
@@ -94,15 +220,21 @@ export function develop(
           ),
         }
       }
-      if (!atEnd && idea === 'layers') {
-        if (role === 'accompaniment' && progress < 0.48 && longer && phrase.length > 1 && later) continue
+      if (!atEnd && (idea === 'layers' || idea === 'orchestrate')) {
+        if (role === 'accompaniment' && progress < 0.48 && longer && music.length > 1 && later) continue
         if (role === 'rhythm' && [42, 46].includes(n.pitch) && phase % 1 !== 0 && progress < 0.5) continue
         if (role !== 'melody')
           note = { ...n, velocity: Math.max(0.01, n.velocity * (0.68 + 0.32 * progress)) }
       }
-      if (!atEnd && idea === 'answer' && role === 'melody' && progress >= 0.5 && contour.length >= 2) {
+      if (
+        !atEnd &&
+        (idea === 'answer' || idea === 'develop_motif') &&
+        role === 'melody' &&
+        progress >= 0.5 &&
+        contour.length >= 2
+      ) {
         const model = contour[ix++ % contour.length]
-        const length = Math.min(n.length, model.length)
+        const length = Math.max(0.01, Math.min(n.length, model.length / stretch))
         let pitch = n.pitch
         if (scope.allowPitch) {
           const candidate = contour[0].pitch * 2 - model.pitch
@@ -125,7 +257,8 @@ export function develop(
       }
       out.push(note)
     }
-    if (!out.length || notes.length - phrase.length + out.length > (pattern ? 512 : 8192)) return
+    if (notes.length - phrase.length + out.length > (pattern ? 512 : 8192))
+      throw Error('Selected passage exceeds the note limit. Choose a smaller fill.')
     if (JSON.stringify(phrase) === JSON.stringify(out)) return
     return out.sort((a, b) => a.step - b.step || a.pitch - b.pitch)
   }
@@ -137,17 +270,24 @@ export function develop(
   }
   for (const l of selection.lanes) {
     if (!l.bank && !voices.some((v) => v === l.source)) continue
-    for (const c of l.clips) {
-      if (
-        !c.gain ||
-        c.reverse ||
-        c.trimHead ||
-        c.trimTail ||
-        c.samples.length ||
-        c.at >= hi ||
-        c.at + c.length <= lo
+    const clips = l.clips.filter(
+      (c) =>
+        c.gain &&
+        !c.reverse &&
+        !c.trimHead &&
+        !c.trimTail &&
+        !c.samples.length &&
+        c.at < hi &&
+        c.at + c.length > lo,
+    )
+    const line = clips
+      .flatMap((c) =>
+        sourceNotes(p, l, c)
+          .map((n) => ({ ...n, step: c.at + (n.step - c.offset) * c.stretch, length: n.length * c.stretch }))
+          .filter((n) => n.step >= Math.max(c.at, lo) && n.step < Math.min(hi, c.at + c.length)),
       )
-        continue
+      .sort((a, b) => a.step - b.step || a.pitch - b.pitch)
+    for (const c of clips) {
       const from = c.offset + Math.max(0, lo - c.at) / c.stretch,
         to = Math.min(16384, c.offset + Math.min(c.length, hi - c.at) / c.stretch)
       const notes = transform(
@@ -158,9 +298,19 @@ export function develop(
         c.at - c.offset * c.stretch,
         c.stretch,
         false,
+        line,
       )
       if (notes) result.push({ op: 'region', lane: l.id, clip: c.id, from, to, notes })
     }
   }
-  return result.slice(0, 32)
+  // A whole timeline edit is atomic even if a passage spans hundreds of cuts.
+  if (result.length > 128) {
+    const copy = structuredClone(p)
+    for (const e of result) {
+      if (e.op !== 'region') throw Error('Select a shorter range (128 edit limit)')
+      replaceRegion(copy, e)
+    }
+    return [{ op: 'production' as const, value: copy.production! }]
+  }
+  return result
 }

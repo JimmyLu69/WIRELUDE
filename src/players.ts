@@ -41,36 +41,76 @@ export function dampers(l: Lane, at: number, dt: number) {
 }
 export function fingering(notes: PerformanceNote[], bass: boolean) {
   const open = bass ? [28, 33, 38, 43] : [40, 45, 50, 55, 59, 64]
-  const busy = open.map(() => -1)
-  let hand = 3,
-    last = -1
-  return notes.map((n) => {
+  // Keep several possible hand positions, so a later chord tone can displace a greedy assignment.
+  type Position = { string: number; fret: number; travel: number; collision: boolean }
+  type Path = { cost: number; hand: number; last: number; busy: number[]; pick: Position | null; prev?: Path }
+  let paths: Path[] = [{ cost: 0, hand: 3, last: -1, busy: open.map(() => -1), pick: null }]
+  for (const [i, n] of notes.entries()) {
     const choices = open
-      .map((o, i) => ({ string: i, fret: n.pitch - o }))
+      .map((o, string) => ({ string, fret: n.pitch - o }))
       .filter((x) => x.fret >= 0 && x.fret <= 24)
-    const cost = (x: (typeof choices)[number]) =>
-      Math.abs(x.fret - hand) +
-      (busy[x.string] > n.step ? 40 : 0) +
-      (x.string !== last && ['slide', 'pull', 'hammer'].includes(n.style ?? '') ? 12 : 0)
-    const pick = choices.sort((a, b) => cost(a) - cost(b))[0]
-    if (!pick) return null
-    const travel = Math.abs(pick.fret - hand)
-    hand = pick.fret
-    last = pick.string
-    busy[last] = n.step + n.length
-    return { ...pick, travel }
-  })
+    if (!choices.length) {
+      paths = paths.map((p) => ({ ...p, pick: null, prev: p }))
+      continue
+    }
+    const same = notes[i - 1]?.step === n.step
+    const slur = ['slide', 'pull', 'hammer', 'legato'].includes(n.style ?? '') && !same
+    paths = paths
+      .flatMap((p) =>
+        choices.map(({ string, fret }) => {
+          const busy = p.busy.slice(),
+            travel = Math.abs(p.hand - fret)
+          const collision = busy[string] > n.step && !(slur && string === p.last)
+          busy[string] = n.step + n.length
+          const cost =
+            p.cost +
+            (collision ? 100 : 0) +
+            (slur && p.last >= 0 && string !== p.last ? 14 : 0) +
+            (same && string <= p.last ? 16 : 0) +
+            (fret ? travel : 0.45) +
+            Math.max(0, fret - 12) * 0.2
+          return {
+            cost,
+            hand: fret || p.hand,
+            last: string,
+            busy,
+            prev: p,
+            pick: { fret, string, travel, collision },
+          }
+        }),
+      )
+      .sort((a, b) => a.cost - b.cost)
+      .slice(0, 10)
+  }
+  const answer: (Position | null)[] = []
+  for (let p: Path | undefined = paths[0]; p?.prev; p = p.prev) answer.push(p.pick)
+  return answer.reverse()
 }
 // Prefer a free slot. On overflow, release the quietest, oldest sounding voice.
 export function allocate<T extends { t: number; length: number; v: number; pitch: number }>(
   hits: T[],
   limit: number,
+  mode: Lane['voiceMode'] = 'quietest',
+  offsets?: number[],
 ) {
   const active: T[] = [],
     all: T[] = []
+  const slots = new Map<T, number>()
+  const originalPitch = new Map<T, number>()
+  let number = 0
+  if (mode === 'mono') limit = 1
   for (const h of hits) {
     for (let i = active.length - 1; i >= 0; i--)
       if (active[i].t + active[i].length <= h.t) active.splice(i, 1)
+    const pos = (h as T & { position?: { string: number } }).position
+    const chosen = mode === 'rotate' ? number++ % limit : mode === 'strings' && pos ? pos.string % limit : -1
+    const forced = active.findIndex((old) =>
+      mode === 'reuse' ? originalPitch.get(old) === h.pitch : slots.get(old) === chosen,
+    )
+    if (forced >= 0) {
+      const old = active.splice(forced, 1)[0]
+      old.length = Math.max(0, h.t - old.t)
+    }
     if (active.length >= limit) {
       active.sort((a, b) => a.v - b.v || a.t - b.t)
       const old = active[0]
@@ -79,6 +119,14 @@ export function allocate<T extends { t: number; length: number; v: number; pitch
       active.shift()
     }
     const note = { ...h }
+    let slot = chosen
+    if (slot < 0) {
+      slot = 0
+      while (active.some((a) => slots.get(a) === slot)) slot++
+    }
+    slots.set(note, slot)
+    originalPitch.set(note, h.pitch)
+    if (offsets?.length) note.pitch = Math.min(108, Math.max(21, note.pitch + offsets[slot % offsets.length]))
     active.push(note)
     all.push(note)
   }
@@ -90,10 +138,17 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
     previous = -1
   const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) | 0) / 2147483648
   const sorted = notes.toSorted((a, b) => a.step - b.step || a.pitch - b.pitch)
-  const positions = ['guitar', 'electricBass'].includes(lane.source)
-    ? fingering(sorted, lane.source === 'electricBass')
+  const strings = ['guitar', 'electricBass', 'archtop', 'pickedbass'].includes(lane.source)
+  const wind = ['pipe', 'winds', 'clarinet', 'trumpet', 'shakuhachi', 'dizi'].includes(lane.source)
+  const positions = strings
+    ? fingering(
+        sorted.map((n) => ({ ...n, style: n.style ?? lane.style })),
+        ['electricBass', 'pickedbass'].includes(lane.source),
+      )
     : []
-  return sorted.map((n, i) => {
+  let breathStart = 0,
+    bow = 0
+  const hits = sorted.map((n, i) => {
     const requested = n.style ?? lane.style
     const style = requested === 'palmMute' ? 'mute' : requested
     slot = previous === n.step ? slot + 1 : 0
@@ -129,10 +184,28 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
                 : 1) *
         (1 + lane.human * (rand() * 0.12 + (i % 4 === 0 ? 0.045 : -0.02))),
     )
+    const last = sorted[i - 1]
+    const gap = last ? (n.step - last.step - last.length) * dt : Infinity
+    const inhale = wind && (gap > 0.18 || t - breathStart >= (lane.breathSeconds ?? 6))
+    if (inhale) breathStart = t
+    const slur =
+      !!last &&
+      last.step < n.step &&
+      gap < 0.14 &&
+      !inhale &&
+      ['legato', 'hammer', 'pull', 'slide'].includes(style) &&
+      (!strings || (!!positions[i] && positions[i]?.string === positions[i - 1]?.string))
+    if (!slur && slot === 0) bow++
     return {
+      connected: slur,
+      inhale,
+      bowDown: bow % 2 === 1,
+      pressure: n.expression?.[0]?.pressure ?? lane.bowPressure ?? 0.28 + 0.39 * v,
       style,
       ...(positions[i] ? { position: positions[i] } : {}),
-      ...(lane.source === 'piano' ? { damper: dampers(lane, n.step + length / dt, dt) } : {}),
+      ...(['piano', 'feltkeys'].includes(lane.source)
+        ? { damper: dampers(lane, n.step + length / dt, dt) }
+        : {}),
       t,
       length,
       v,
@@ -140,6 +213,15 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
       expression: n.expression?.map((e) => ({ ...e, at: e.at * dt })),
     }
   })
+  for (let i = 1; i < hits.length; i++) {
+    const n = hits[i],
+      prev = hits[i - 1],
+      span = n.t - prev.t
+    if (span <= 0) continue
+    if (n.connected) prev.length = Math.min(prev.length + 0.14, span + 0.012)
+    if (n.inhale) prev.length = Math.max(0.015, Math.min(prev.length, span - 0.075))
+  }
+  return hits
 }
 
 // Fractional delay string with a damped travelling wave, or a bank of
@@ -335,9 +417,15 @@ export async function renderPlayer(
   dt: number,
   frames: number,
   rate: number,
+  origin = 0,
 ) {
   const hits = phrased(notes, lane, dt)
-  const notesWithTime = lane.polyphony ? allocate(hits, lane.polyphony) : hits
+  const notesWithTime =
+    lane.polyphony || lane.voiceMode || lane.voiceOffsets
+      ? allocate(hits, lane.polyphony ?? 32, lane.voiceMode, lane.voiceOffsets)
+      : hits
+  // Plan the entire performance before trimming the viewport so event identities stay stable.
+  for (const hit of notesWithTime) hit.t = (Math.round(hit.t * rate) - origin) / rate
   if (lane.pack && !lane.bank) {
     const rendered = await renderPack(lane, notesWithTime, frames, rate)
     if (lane.pack !== 'virtuosity' && lane.room)
@@ -380,6 +468,11 @@ export async function renderPlayer(
   try {
     for (const [i, h] of notesWithTime.entries()) {
       const { pitch, t, v, style } = h
+      if (t < 0) {
+        previous = pitch
+        live?.(h, previous)
+        continue
+      }
       if (t >= frames / rate) continue
       const duration = h.length + (lane.source === 'piano' ? (h.damper ?? 0) : 0)
       const bank = patches.get('bank')
@@ -390,19 +483,20 @@ export async function renderPlayer(
       if (bank) {
         bank.trigger!(t, duration, pitch, v, { pitch, step: t / dt, length: duration / dt, velocity: v })
       } else if (live) {
-        live(h, previous)
+        live(h, h.connected ? previous : 0)
       } else if (index !== undefined) {
         const bowed = ['strings', 'violin', 'cello'].includes(lane.source) && style !== 'pizzicato'
-        const down = bowed && i % 2 === 0
-        const key = index + style + (down ? 'down' : 'up')
+        const down = bowed && h.bowDown
+        const pressure = bowed ? Math.round(h.pressure * 8) / 8 : 0
+        const key = index + style + (down ? 'down' : 'up') + pressure + String(h.connected)
         if (!patches.has(key)) {
           await prepareAcoustic(ctx, index)
           const p = makeNode('acoustic', 'player', 0, 0, {
             instrument: index,
-            legato: +(style === 'legato'),
+            legato: +h.connected,
             glide: style === 'legato' ? 0.04 : 0,
             bow: style === 'bow' ? 1 : style === 'spiccato' || style === 'staccato' ? 2 : 0,
-            friction: Math.min(1, lane.position + (down ? 0.07 : 0)),
+            friction: Math.min(1, lane.position * 0.6 + pressure * 0.4 + (down ? 0.07 : 0)),
             releaseSound: release ? 0 : lane.noise,
             release: 0.25 + 0.55 * lane.pedal,
           }).params
@@ -413,7 +507,10 @@ export async function renderPlayer(
         const n = style === 'tremolo' ? Math.max(1, Math.min(128, Math.round(duration * 10))) : 1
         for (let k = 0; k < n; k++) {
           const at = t + (k * duration) / n,
-            amp = v * (bowed && !down ? 0.93 : 1) * (n === 1 ? 1 : k % 2 ? 0.68 : 0.83)
+            amp =
+              v *
+              (bowed ? (0.82 + 0.3 * pressure) * (down ? 1 : 0.93) : 1) *
+              (n === 1 ? 1 : k % 2 ? 0.68 : 0.83)
           const gate = (duration / n) * (style === 'spiccato' ? 0.58 : n === 1 ? 1 : 0.76)
           patches.get(key)!.trigger!(at, gate, pitch, amp, {
             pitch,
@@ -423,7 +520,7 @@ export async function renderPlayer(
             vibrato: style === 'vibrato' ? 0.24 : style === 'breath' ? 0.12 : 0,
           })
         }
-        if (style === 'breath' || lane.source === 'winds') {
+        if (style === 'breath' || h.inhale) {
           const b = ctx.createBuffer(1, Math.round(rate * 0.16), rate)
           let rand = 895 + i
           const samples = b.getChannelData(0)
@@ -435,7 +532,7 @@ export async function renderPlayer(
       } else if (lane.source !== 'sample') {
         allocated += Math.min(frames / rate - t, h.length + 0.48) * rate
         if (allocated > 48e6) throw Error('Split this dense performance into shorter clips')
-        const b = model(ctx, lane, h, previous, 2314 + i * 197)
+        const b = model(ctx, lane, h, h.connected ? previous : 0, 2314 + i * 197)
         const close =
           lane.source === 'drumRoom' && pitch === 46
             ? notesWithTime.slice(i + 1).find((n) => n.pitch === 42 && n.t >= t)
@@ -444,8 +541,8 @@ export async function renderPlayer(
         play(b, t, 1, 0, 1, choke)
         if (lane.source === 'drumRoom') {
           const side = pitch > 40 ? 0.5 : -0.38
-          play(b, t + 0.0015, (lane.bleed ?? 0.12) * 0.3, -side, 1, choke)
-          play(b, t + 0.003, 0.42 * (lane.overhead ?? 0.45), side, 1, choke)
+          play(b, t + 0.0015 * (1 - (lane.micAlign ?? 0)), (lane.bleed ?? 0.12) * 0.3, -side, 1, choke)
+          play(b, t + 0.003 * (1 - (lane.micAlign ?? 0)), 0.42 * (lane.overhead ?? 0.45), side, 1, choke)
           play(b, t + 0.014, lane.room * 0.28, -0.68, 1, choke)
           play(b, t + 0.021, lane.room * 0.25, 0.7, 1, choke)
         }
@@ -454,13 +551,20 @@ export async function renderPlayer(
       previous = pitch
     }
     if (!lane.pack && (lane.source === 'piano' || lane.source === 'feltkeys') && lane.pedal) {
-      for (const f of [110, 164.81, 220, 293.66, 440, 659.25, 880, 1318.5]) {
+      const keys = [...new Set(notesWithTime.map((h) => h.pitch))].slice(0, 24)
+      for (const key of keys) {
+        const f = hz(key)
         const mode = ctx.createBiquadFilter(),
           level = ctx.createGain()
         mode.type = 'bandpass'
         mode.frequency.value = f
         mode.Q.value = 32 + lane.pedal * 52
-        level.gain.value = lane.pedal * 0.28
+        level.gain.value = 0
+        for (const h of notesWithTime)
+          if (h.pitch === key && h.t >= 0 && h.t < frames / rate) {
+            level.gain.setTargetAtTime(0.18 * Math.min(1, 0.14 + (h.damper ?? 0)), h.t, 0.012)
+            level.gain.setTargetAtTime(0, h.t + h.length + (h.damper ?? 0), 0.042)
+          }
         air.connect(mode).connect(level).connect(ctx.destination)
       }
     }

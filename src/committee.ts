@@ -1,4 +1,4 @@
-import { develop } from './develop.ts'
+import { develop, type Strategy } from './develop.ts'
 import type { Project, Edit, Note } from './types.ts'
 import { sourceNotes, type PerformanceNote, type Processor } from './production.ts'
 import type { scoreMap } from './score-map.ts'
@@ -10,6 +10,10 @@ export type Scope = {
   to?: number
   allowPitch?: boolean
   development?: boolean
+  strategy?: Strategy
+  resolution?: number
+  pulses?: number
+  seed?: number
 }
 export type Proposal = {
   role: string
@@ -25,6 +29,7 @@ type Context = Scope & {
   rival?: string
   low?: number
   air?: number
+  toneShift?: number
   flags?: string[]
   target?: number
   ceiling?: number
@@ -188,16 +193,22 @@ export async function advise(p: Project, score: ReturnType<typeof scoreMap>, o: 
   const eq: Processor = {
     kind: 'equalizer',
     amount: 0.78,
-    frequency: warm ? 3900 : hz,
-    gain: warm ? -2.8 : -3,
+    frequency: o.toneShift != null ? 4300 : warm ? 3900 : hz,
+    gain: o.toneShift ?? (warm ? -2.8 : -3),
     q: 1.2,
   }
   const cut = () => {
     if (tracks.length && o.only && !range) {
       const t = tracks[0]
-      return [{ op: 'track' as const, track: t.id, set: { cutoff: clip(t.cutoff * 0.84, 80, 16000) } }]
+      return [
+        {
+          op: 'track' as const,
+          track: t.id,
+          set: { cutoff: clip(t.cutoff * (o.toneShift != null ? 2 ** (o.toneShift / 12) : 0.84), 80, 16000) },
+        },
+      ]
     }
-    return effect(eq, false, o.rival)
+    return effect(eq, o.toneShift != null, o.rival)
   }
   const transient: Processor = { kind: 'transient', amount: 0.48, gain: 3.5 }
   const composer = () =>
@@ -239,11 +250,11 @@ export async function advise(p: Project, score: ReturnType<typeof scoreMap>, o: 
   const mixer = () =>
     audition(
       'Mix engineer',
-      'Try a narrow cut',
+      o.toneShift != null ? 'Match reference brightness' : 'Try a narrow cut',
       (o.rival ?? 'mix') + ' · ' + hz + ' Hz',
       cut(),
       'masking',
-      o.goal === 'clear' ? 13 : o.goal === 'balanced' ? 10 : 4,
+      o.toneShift != null ? 17 : o.goal === 'clear' ? 13 : o.goal === 'balanced' ? 10 : 4,
     )
   const mastering = () =>
     audition(
@@ -279,6 +290,27 @@ export async function advise(p: Project, score: ReturnType<typeof scoreMap>, o: 
       'compatibility',
       3,
     )
+  if (o.strategy) {
+    const action = o.strategy
+    const count = action === 'create_variations' || action === 'reharmonize' ? 3 : 1
+    return [
+      ...Array.from({ length: count }, (_, i) =>
+        audition(
+          action === 'orchestrate'
+            ? 'Arranger'
+            : action === 'humanize_performance'
+              ? 'Performer'
+              : 'Composer',
+          action.replaceAll('_', ' '),
+          [first, last, 'seed', (o.seed ?? 0) + i].join(' '),
+          develop(p, score, selection, { ...o, seed: (o.seed ?? 0) + i }, action),
+          'development',
+          20 - i,
+        ),
+      ),
+      critic(),
+    ]
+  }
   if (o.development) {
     const ideas = [
       ['Arranger', 'layers', 'Thin the opening and bring layers back'],

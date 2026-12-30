@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect } from 'react'
 import type { Project, Edit } from './types.ts'
-import { musicReview, goals, type MusicOptions } from './music-critic.ts'
+import { strategies } from './develop.ts'
+import { soundProfile, type Profile } from './hearing.ts'
+import { ensemble, musicReview, goals, type MusicOptions } from './music-critic.ts'
 import { word as w, Numeric } from './StudioTools.tsx'
 import { BlindTest, Taste } from './ListeningLab.tsx'
 import {
@@ -110,6 +112,7 @@ export function Coach({
   const [config, set] = useState<MusicOptions>(prefs),
     [state, status] = useState(''),
     [report, show] = useState<Awaited<ReturnType<typeof musicReview>>>()
+  const [reference, match] = useState<Profile>()
   const [votes, record] = useState(restore),
     [remember, persist] = useState(() => !!localStorage.getItem(memoryKey))
   function save(a: Vote[], on: boolean) {
@@ -120,7 +123,10 @@ export function Coach({
     window.dispatchEvent(new Event(tasteChanged))
   }
   const [scope, restrict] = useState<
-    Pick<MusicOptions, 'only' | 'from' | 'to' | 'allowPitch' | 'development'>
+    Pick<
+      MusicOptions,
+      'only' | 'from' | 'to' | 'allowPitch' | 'development' | 'strategy' | 'resolution' | 'pulses' | 'seed'
+    >
   >({})
   const limits = p.production?.timeline?.lanes.filter((l) => l.source !== 'group') ?? p.tracks
   function limit(options: typeof scope) {
@@ -147,7 +153,13 @@ export function Coach({
             ...scope,
             budget,
             master,
-            weights: remember ? tasteModel(votes, config.goal ?? 'balanced').priorities : undefined,
+            reference,
+            learned: remember
+              ? tasteModel(votes, config.goal ?? 'balanced', ensemble(p)).direction
+              : undefined,
+            weights: remember
+              ? tasteModel(votes, config.goal ?? 'balanced', ensemble(p)).priorities
+              : undefined,
             preferredRole: remember ? preferenceFor(votes, config.goal ?? 'balanced') : undefined,
           },
           ac.signal,
@@ -290,6 +302,51 @@ export function Coach({
                 />
                 {w('Develop a phrase', '发展乐句与配器')}
               </label>
+              <select
+                aria-label={w('Composition', '创作策略')}
+                value={scope.strategy ?? ''}
+                onChange={(e) =>
+                  limit({ strategy: (e.target.value as MusicOptions['strategy']) || undefined })
+                }
+              >
+                <option value="">{w('Automatic', '自动')}</option>
+                {strategies.map((name, i) => (
+                  <option key={name} value={name}>
+                    {w(
+                      name.replaceAll('_', ' '),
+                      ['发展动机', '重新配和声', '配器', '过渡填充', '节奏变奏', '演奏人性化'][i],
+                    )}
+                  </option>
+                ))}
+              </select>
+              {scope.strategy && (
+                <Numeric
+                  name={w('Seed', '种子')}
+                  value={scope.seed ?? 0}
+                  step={1}
+                  max={65535}
+                  save={(seed) => limit({ seed })}
+                />
+              )}
+              {scope.strategy === 'create_variations' && (
+                <>
+                  <Numeric
+                    name={w('Pulses', '脉冲数')}
+                    max={128}
+                    value={scope.pulses ?? 6}
+                    step={1}
+                    save={(pulses) => limit({ pulses })}
+                  />
+                  <Numeric
+                    name={w('Steps per beat', '每拍步数')}
+                    min={1}
+                    max={16}
+                    value={scope.resolution ?? 4}
+                    step={1}
+                    save={(resolution) => limit({ resolution })}
+                  />
+                </>
+              )}
               <Numeric
                 name={w('Time limit', '时间限制') + ' (s)'}
                 min={1}
@@ -299,6 +356,55 @@ export function Coach({
                 save={(v) => change({ budgetMs: v * 1000 })}
               />
             </fieldset>
+          </details>
+          <details>
+            <summary>
+              {w('Reference audio', '参考音频')} · {reference ? w('On', '启用') : w('Off', '关闭')}
+            </summary>
+            <div className="wl-row">
+              <label className="wl-file">
+                {w('Choose local audio', '选择本地音频')}
+                <input
+                  type="file"
+                  accept="audio/*"
+                  hidden
+                  disabled={!!state}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    e.target.value = ''
+                    if (file)
+                      run(async () => {
+                        if (file.size > 64 * 1024 * 1024)
+                          throw Error(w('Choose a file under 64 MB', '请选择小于 64 MB 的文件'))
+                        const audio = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(
+                          await file.arrayBuffer(),
+                        )
+                        const profile = soundProfile(audio)
+                        if (!profile.bass && !profile.air && !profile.crest)
+                          throw Error(w('Silent reference', '参考音频是静音'))
+                        match(profile)
+                        show(undefined)
+                      })
+                  }}
+                />
+              </label>
+              {reference && (
+                <>
+                  <small>
+                    {w('Bass · Air · Crest · Width · Contrast', '低频 · 高频 · 峰均比 · 宽度 · 起伏')}{' '}
+                    {Object.values(reference).join(' / ')}
+                  </small>
+                  <button
+                    onClick={() => {
+                      match(undefined)
+                      show(undefined)
+                    }}
+                  >
+                    {w('Clear', '清除')}
+                  </button>
+                </>
+              )}
+            </div>
           </details>
           <Taste {...{ votes, remember, save }} goal={config.goal ?? 'balanced'} />
         </div>
@@ -318,6 +424,42 @@ export function Coach({
               {report.audio.attacksPerSecond} {w('attacks/s', '次起音/秒')}
               {report.score.partial && <small>{w('Partial score coverage', '部分声音未包含在乐谱中')}</small>}
             </div>
+            <details>
+              <summary>
+                {w('Audio and performance', '音频与演奏')} · {report.audio.pulse?.bpm ?? '—'} BPM ·{' '}
+                {report.performance.total} {w('Warnings', '提示')}
+              </summary>
+              <small>
+                {w('Estimated onsets', '估计起音')} {report.audio.onsets.length} ·{' '}
+                {w('Modeled connections', '建模衔接')} {report.performance.transitions.modeled} /{' '}
+                {report.performance.transitions.requested} · {w('Recorded transitions', '过渡录音')}{' '}
+                {report.performance.transitions.recorded}
+              </small>
+              {report.referenceDistance != null && (
+                <p>
+                  {w('Reference distance', '参考距离')} {report.referenceDistance} →{' '}
+                  {report.trials.map((t) => t.referenceDistance).join(' / ')}
+                </p>
+              )}
+              {report.performance.warnings.slice(0, 10).map((v, i) => (
+                <p key={i}>
+                  {v.lane} · {v.step.toFixed(2)} · {w('MIDI')} {v.pitch} · {v.issue}
+                </p>
+              ))}
+              {report.structure.map((s) => (
+                <p key={s.from}>
+                  {s.from}–{s.to} · {s.combined} · {s.audibleBars} {w('Audible bars', '有声小节')} ·{' '}
+                  {Math.round(s.confidence * 100)}%
+                </p>
+              ))}
+              <small>
+                {report.audio.changes
+                  .filter((f) => f.chord)
+                  .slice(0, 32)
+                  .map((f) => f.seconds + 's ' + f.chord)
+                  .join(' · ')}
+              </small>
+            </details>
             <div className="wl-contour" aria-label={w('Energy', '能量')}>
               {report.score.sections.map((s, i) => (
                 <div

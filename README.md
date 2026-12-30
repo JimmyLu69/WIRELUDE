@@ -12,6 +12,8 @@ Build a patch in the browser, lock a track and ask Codex, Claude Code or another
   <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
 </picture>
 
+**[WIRELUDE 2.3](docs/2.3.md)** · Follow sustained harmony and offbeat changes, develop a selected passage, inspect instrumental limits and compare a local reference in Coach. Mix through latency-aligned returns and keep live controls on long timelines. [40 MCP tools](docs/agents.md) · [Signal probes](docs/audio-2.3.json) · [Structure](docs/form-2.3.json) · [Render tests](docs/quality-2.3.json)
+
 **[WIRELUDE 2.2](docs/2.2.md)** · Explore beat-level chord changes, develop a phrase and compare scoped alternatives in Coach. Stream long sessions, inspect sampled articulations, and mix with 48 processors. [Form benchmark](docs/form-2.2.json) · [Audio tasks](docs/quality-2.2.json) · [MCP workflow](docs/agents.md)
 
 **[2.2 使用指南](docs/2.2.md)** · 在制作工作区打开音乐分析，选择音轨和小节范围，启用「发展乐句与配器」。试听等响度候选，决定保留哪些修改。时间线支持长工程分块播放、九套可选实录库、模态键盘和实时卷积。盲听记录由你控制。

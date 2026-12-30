@@ -29,6 +29,14 @@ export async function connect({ port = 4317, name = 'Studio SDK' } = {}) {
         throw Error('Unknown analysis')
       return call('analyze_' + aspect, { ...options, revision })
     },
+    developMotif: (revision, options = {}) => call('develop_motif', { ...options, revision }),
+    reharmonize: (revision, options = {}) => call('reharmonize', { ...options, revision }),
+    orchestrate: (revision, options = {}) => call('orchestrate', { ...options, revision }),
+    generateTransition: (revision, options = {}) => call('generate_transition', { ...options, revision }),
+    createVariations: (revision, options = {}) => call('create_variations', { ...options, revision }),
+    humanizePerformance: (revision, options = {}) => call('humanize_performance', { ...options, revision }),
+    analyzeStructure: (revision, options = {}) => call('analyze_structure', { ...options, revision }),
+    checkPlayability: (revision, options = {}) => call('check_playability', { ...options, revision }),
     instruments: (options = {}) => call('instruments', options),
     performance: (revision) => call('performance', { revision }),
     critique: (revision, options = {}) => call('critique', { ...options, revision }),

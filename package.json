@@ -1,6 +1,6 @@
 {
   "name": "wirelude",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -31,7 +31,7 @@
     "bench:audio": "node tests/bench-audio.mjs --runs=3",
     "test:sound-reference": "node tests/tone-reference.mjs --fetch && node tests/dynamics-reference.mjs --fetch && node tests/room-reference.mjs --fetch && node tests/filters-reference.mjs --fetch",
     "remote": "tsx server/remote.ts",
-    "test:workstation": "node --import tsx tests/production.browser.mjs && node tests/audio21.mjs && node --import tsx tests/coach.browser.mjs",
+    "test:workstation": "node --import tsx tests/production.browser.mjs && node tests/audio21.mjs && node --import tsx tests/audio23.mjs && node --import tsx tests/coach.browser.mjs",
     "test:agents": "node --import tsx tests/coach.browser.mjs --agents",
     "bench:packs": "node tests/packs.mjs",
     "bench:form": "node --import tsx scripts/form-quality.ts",

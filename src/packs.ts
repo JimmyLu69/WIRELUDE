@@ -51,7 +51,9 @@ export const packInfo = (name: Pack) => {
     bytes: data.files.reduce((s, a) => s + Number(a[2]), 0),
   }
 }
-type Hit = ReturnType<typeof phrased>[number]
+type Performance = ReturnType<typeof phrased>[number]
+type Hit = Omit<Performance, 'connected' | 'inhale' | 'bowDown' | 'pressure'> &
+  Partial<Pick<Performance, 'connected' | 'inhale' | 'bowDown' | 'pressure'>>
 type FileEntry = [string, string, number]
 type Zone = { file: FileEntry; root: number; layer: number; role: string; mic: string }
 const maps = new Map<Pack, Zone[]>()
@@ -145,6 +147,14 @@ const calibration = new WeakMap<AudioBuffer, { start: number; trim: number }>()
 // Preserve the recording's dynamics for velocity sets and the relative timing
 // of multi-mic drums. Only the quiet single-layer winds and psaltery receive
 // bounded make-up, measured from their actual attack.
+function attackOffset(b: AudioBuffer) {
+  const x = b.getChannelData(0),
+    n = Math.min(x.length, Math.floor(0.04 * b.sampleRate))
+  let peak = 0
+  for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(x[i]))
+  for (let i = 0; i < n; i++) if (Math.abs(x[i]) > peak * 0.12) return Math.max(0, i / b.sampleRate - 0.0006)
+  return 0
+}
 function setup(p: Pack, b: AudioBuffer) {
   const found = calibration.get(b)
   if (found) return found
@@ -229,6 +239,25 @@ function voiceRole(s: Hit['style']) {
         ? 'vibrato'
         : s
 }
+const kitMap: Record<number, number> = {
+  35: 36,
+  36: 36,
+  38: 38,
+  40: 38,
+  41: 45,
+  42: 42,
+  43: 45,
+  44: 44,
+  45: 45,
+  46: 46,
+  47: 45,
+  48: 50,
+  49: 49,
+  50: 50,
+  51: 51,
+  57: 49,
+  59: 51,
+}
 export function describePack(
   pack: Pack,
   lane: Lane,
@@ -252,8 +281,30 @@ export function describePack(
   const roles = [...new Set(rows.map((r) => r.role))]
   const fallback = selected?.role !== voiceRole(hit.style)
   const matching = rows.filter((r) => r.root === selected?.root && r.role === selected?.role)
+  const alias = pack === 'virtuosity' && selected && kitMap[pitch] !== pitch
+  const semis = selected && pack !== 'virtuosity' ? pitch - selected.root : 0
+  const risk = !selected
+    ? 'unmapped'
+    : alias
+      ? 'substitute'
+      : Math.abs(semis) > 5
+        ? 'extreme'
+        : semis
+          ? 'transposed'
+          : 'native'
   const modeled = ['legato', 'breath', 'slide', 'hammer', 'pull', 'ghost', 'mute', 'palmMute'].includes(style)
   return {
+    risk,
+    range: [roots[0], roots.at(-1)],
+    alternative:
+      risk === 'extreme'
+        ? Math.max(roots[0], Math.min(roots.at(-1)!, pitch + 12 * Math.round((selected.root - pitch) / 12)))
+        : alias
+          ? selected.root
+          : !selected
+            ? roots
+            : null,
+    transition: !selected || fallback ? 'unavailable' : modeled ? 'modeled' : 'none',
     library: {
       pack,
       source: packSource[pack],
@@ -267,14 +318,24 @@ export function describePack(
     sample: selected?.role ?? null,
     root: selected?.root,
     transpose: pack === 'virtuosity' ? 0 : selected ? pitch - selected.root : null,
-    method: !selected ? 'unavailable' : fallback ? 'fallback' : modeled ? 'sample + model' : 'sample',
-    reason: !selected
-      ? 'No zone'
-      : fallback
-        ? 'Requested zone absent, using nearest main'
+    method: !selected
+      ? 'unavailable'
+      : fallback || alias || risk === 'extreme'
+        ? 'fallback'
         : modeled
-          ? 'Articulation uses playback control, not a recorded transition'
-          : undefined,
+          ? 'sample + model'
+          : 'sample',
+    reason: !selected
+      ? 'Unmapped instrument. Choose one of the listed keys.'
+      : alias
+        ? 'Mapped within the same drum family'
+        : risk === 'extreme'
+          ? 'Extreme transposition changes formants and duration. Try octave displacement.'
+          : fallback
+            ? 'Requested zone absent, using nearest main'
+            : modeled
+              ? 'Articulation uses playback control, not a recorded transition'
+              : undefined,
     layers: [...new Set(matching.map((z) => z.layer))].map((layer) => ({
       layer,
       roundRobins: matching.filter((z) => z.layer === layer && z.mic === selected?.mic).length,
@@ -330,17 +391,17 @@ export function plan(p: Pack, lane: Lane, h: Hit, round: number) {
   }
   const art = voiceRole(h.style)
   const pedal = piano ? lane.pedal : 0
-  const key =
-    kit && h.pitch === 46 && lane.openness != null
-      ? lane.openness < 0.22
-        ? 42
-        : lane.openness < 0.58
-          ? 44
-          : 46
-      : h.pitch
+  if (kit && kitMap[h.pitch] === undefined) return hits
+  const key = kit ? kitMap[h.pitch] : h.pitch
   const sustain = kit ? 10 : h.length + (h.damper ?? pedal ** 1.6 * 2.4)
   const gain = h.style === 'breath' ? 0.82 : h.style === 'legato' ? 0.94 : 1
-  if (!use(art, gain, 0, sustain, key)) use('main', gain, 0, sustain, key)
+  if (kit && key === 46 && lane.openness != null) {
+    const x = 2 * lane.openness,
+      phase = ((x % 1) * Math.PI) / 2,
+      keys = [42, 44, 46]
+    use('main', gain * Math.cos(phase), 0, sustain, keys[Math.floor(x)])
+    if (x % 1) use('main', gain * Math.sin(phase), 0, sustain, keys[Math.ceil(x)])
+  } else if (!use(art, gain, 0, sustain, key)) use('main', gain, 0, sustain, key)
   if (!kit && !lane.releaseSample) use('release', lane.noise * (1 - 0.6 * pedal), h.length, 0.9)
   if (piano && pedal) {
     use(h.length < 0.14 ? 'shortHarmonic' : 'resonance', 0.14 * pedal, 0, sustain)
@@ -353,8 +414,9 @@ export async function renderPack(lane: Lane, notes: Hit[], frames: number, rate:
   const pack = lane.pack!
   const counters = new Map<number, number>()
   const sets = notes.map((h) => {
-    const n = counters.get(h.pitch) ?? 0
-    counters.set(h.pitch, n + 1)
+    const key = pack === 'virtuosity' ? (kitMap[h.pitch] ?? h.pitch) : h.pitch
+    const n = counters.get(key) ?? 0
+    counters.set(key, n + 1)
     return plan(pack, lane, h, n)
   })
   if (pack === 'grand' && lane.pedal && notes.length) {
@@ -392,7 +454,7 @@ export async function renderPack(lane: Lane, notes: Hit[], frames: number, rate:
     while (end < notes.length && end < first + 12 && notes[end].t < notes[first].t + 3) end++
     const group = notes.slice(first, end)
     const start = Math.max(0, Math.floor(Math.min(...group.map((h) => h.t)) * rate))
-    if (start >= frames) {
+    if (start >= frames || group.every((h) => h.t < 0)) {
       first = end
       continue
     }
@@ -439,7 +501,8 @@ export async function renderPack(lane: Lane, notes: Hit[], frames: number, rate:
     for (let i = first; i < end; i++) {
       const h = notes[i],
         hat = pack === 'virtuosity' && [42, 44, 46].includes(h.pitch)
-      if (h.style === 'breath' && packSource[pack] === 'winds') {
+      if (h.t < 0) continue
+      if ((h.inhale || h.style === 'breath') && packSource[pack] === 'winds') {
         const air = ctx.createBufferSource(),
           noise = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.16), ctx.sampleRate)
         let seed = i + 11
@@ -456,7 +519,7 @@ export async function renderPack(lane: Lane, notes: Hit[], frames: number, rate:
         band.frequency.value = 2450
         air.buffer = noise
         air.connect(band).connect(out)
-        air.start(Math.max(0, h.t - start / ctx.sampleRate))
+        air.start(Math.max(0, h.t - start / ctx.sampleRate - (h.inhale ? 0.05 : 0)))
       }
       for (const { z, delay, level, rate, gate } of sets[i]) {
         const src = ctx.createBufferSource(),
@@ -464,10 +527,18 @@ export async function renderPack(lane: Lane, notes: Hit[], frames: number, rate:
         src.buffer = buffers.get(z.file[1])!
         src.playbackRate.value = rate
         const cal = setup(pack, src.buffer)
+        const wind = packSource[pack] === 'winds' && z.role !== 'release'
+        const connected = wind && h.connected && notes[i - 1]
+        const span = connected ? Math.abs(h.pitch - connected.pitch) : 0
+        const transition = Math.min(gate * 0.4, 0.022 + span * 0.003)
+        const distance = pack === 'virtuosity' ? (lane.micAlign ?? 0) * attackOffset(src.buffer) : 0
         const time = Math.max(0, h.t - start / ctx.sampleRate + delay),
           g = cal.trim * level * (pack === 'virtuosity' ? 0.32 : 0.58) * h.v ** 0.65
         amp.gain.value = g
-        if (h.style === 'legato' || cal.start > 0) {
+        if (connected) {
+          amp.gain.setValueAtTime(0, time)
+          amp.gain.setTargetAtTime(g, time, transition * 0.28)
+        } else if (h.style === 'legato' || cal.start > 0) {
           amp.gain.setValueAtTime(0, time)
           amp.gain.linearRampToValueAtTime(
             g,
@@ -479,6 +550,7 @@ export async function renderPack(lane: Lane, notes: Hit[], frames: number, rate:
         color.frequency.value = 19000
         const prev = notes[i - 1]
         if (
+          h.connected !== false &&
           prev &&
           h.t > prev.t &&
           h.t <= prev.t + prev.length + 0.14 &&
@@ -490,7 +562,11 @@ export async function renderPack(lane: Lane, notes: Hit[], frames: number, rate:
           src.detune.setValueAtTime(Math.max(-limit, Math.min(limit, (prev.pitch - h.pitch) * 100)), time)
           src.detune.linearRampToValueAtTime(0, time + Math.min(gate * 0.6, glide))
         }
-        if (h.style === 'breath') {
+        if (connected) {
+          // A short dip during a change of fingering, with a continuous air column.
+          color.frequency.setValueAtTime(Math.max(1100, 3800 - span * 120), time)
+          color.frequency.exponentialRampToValueAtTime(11500, time + transition)
+        } else if (h.style === 'breath' || (wind && h.inhale)) {
           color.frequency.setValueAtTime(1300, time)
           color.frequency.exponentialRampToValueAtTime(9000, time + 0.068)
         }
@@ -501,9 +577,24 @@ export async function renderPack(lane: Lane, notes: Hit[], frames: number, rate:
           amp.gain.setTargetAtTime(g * (0.65 + 0.65 * point.pressure), t, 0.009)
           color.frequency.setTargetAtTime(620 + point.tone * 16600, t, 0.009)
         }
-        amp.gain.setTargetAtTime(0, time + gate, pack === 'grand' ? 0.1 : hat ? 0.006 : 0.04)
+        const next = notes[i + 1]
+        const link = wind && next?.connected && z.role !== 'release'
+        if (link) {
+          const at = Math.max(time + 0.001, time + next.t - h.t)
+          amp.gain.setTargetAtTime(0, at, 0.012)
+          src.detune.setTargetAtTime(
+            Math.max(-110, Math.min(110, (next.pitch - h.pitch) * 22)),
+            Math.max(time, at - 0.018),
+            0.014,
+          )
+        } else
+          amp.gain.setTargetAtTime(
+            0,
+            time + gate,
+            pack === 'grand' ? 0.1 : hat ? 0.006 : wind && next?.inhale ? 0.014 : 0.04,
+          )
         src.connect(color).connect(amp).connect(out)
-        src.start(time, Math.min(src.buffer.duration * 0.25, cal.start))
+        src.start(time, Math.min(src.buffer.duration * 0.25, cal.start + distance + (connected ? 0.016 : 0)))
         src.stop(time + gate + 0.65)
       }
     }

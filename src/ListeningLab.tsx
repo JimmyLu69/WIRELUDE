@@ -80,6 +80,8 @@ export function BlindTest({
         goal: report.goal,
         choice: which < 0 ? 'tie' : which === swap ? 'original' : 'draft',
         matchLufs: pair.target,
+        context: report.context,
+        profileDelta: t.profileDelta,
         listener: listener || undefined,
         piece: piece || undefined,
         original: ratings[swap],
@@ -300,6 +302,9 @@ export function Taste({
             <span>
               {w('Melody · Groove · Timbre · Space · Expression', '旋律 · 律动 · 音色 · 空间 · 表现力')}　
               {model.axes.join(' / ')}
+              <br />
+              {w('Bass · Air · Crest · Width · Contrast', '低频 · 高频 · 峰均比 · 宽度 · 起伏')}　
+              {model.direction.join(' / ')}
               <br />
             </span>
           )}

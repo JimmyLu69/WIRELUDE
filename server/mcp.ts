@@ -2,7 +2,12 @@ import type { musicReview } from '../src/music-critic.ts'
 import { listenSchema, listen, analyzeStudio } from './render.ts'
 import { request } from './client.ts'
 import { designSound } from '../src/design.ts'
-import { directSong, streamSong } from '../src/live-song.ts'
+import { scoreMap } from '../src/score-map.ts'
+import { advise, ordered } from '../src/committee.ts'
+import { strategies } from '../src/develop.ts'
+import { playability } from '../src/playability.ts'
+import { alignment } from '../src/latency.ts'
+import { directSong, localPrints, streamSong } from '../src/live-song.ts'
 import { splitInserts, realtime } from '../src/live-rack.ts'
 import { conductor } from '../src/conductor.ts'
 import { packs, packSource, describePack } from '../src/packs.ts'
@@ -303,6 +308,13 @@ server.registerTool(
       revision,
       mode: !t ? 'graph' : !directSong(p) ? 'print' : streamSong(p) ? 'stream' : 'stems',
       dryMiB,
+      localPrints: localPrints(p),
+      latencyFrames: t
+        ? alignment(
+            t.lanes.map((l) => ({ ...l, chain: splitInserts(l).live })),
+            p.production!.master,
+          ).master.output
+        : 0,
       masterOffline: p.production?.master.filter((f) => !f.bypass && !realtime(f)).map((f) => f.kind),
       lanes: t?.lanes.map((l) => {
         const { live, print } = splitInserts(l)
@@ -348,11 +360,60 @@ const musicSchema = {
     .describe(
       'Try section-layer, pickup and melodic response edits. Budget 4 also checks a combination. Pitch preserved unless allowPitch.',
     ),
+  strategy: z.enum(strategies).optional(),
+  pulses: z.number().int().min(0).max(128).optional(),
+  resolution: z.number().int().min(1).max(16).optional(),
+  seed: z.number().int().min(0).max(65535).optional(),
   preferredRole: z.string().max(40).optional(),
   usePreferences: z
     .boolean()
     .optional()
     .describe('Use an explicitly shared local role preference. No vote history is exposed.'),
+}
+for (const name of [...strategies, 'check_playability', 'analyze_structure'] as const) {
+  server.registerTool(
+    'wirelude_' + name,
+    {
+      annotations: inspect,
+      inputSchema: musicSchema,
+      description:
+        {
+          develop_motif:
+            'Answer the first four notes later in the selection. Pitch inversion requires allowPitch.',
+          reharmonize: 'Propose up to three diatonic backing and bass substitutions with allowPitch enabled.',
+          orchestrate: 'Reassign playable timeline voices by register, or thin accompaniment inside a range.',
+          generate_transition: 'Shape a fill and crescendo into the end of the selection.',
+          create_variations:
+            'Generate deterministic rhythmic variations using seed, pulses and resolution per beat.',
+          humanize_performance: 'Vary accents and microtiming while preserving downbeats.',
+          analyze_structure:
+            'Map phrase returns, true chord boundaries, sustain, sections and uncertainty from the score.',
+          check_playability:
+            'Check strings, register, mapped drum families, breath limits and modeled connections.',
+        }[name] + ' Read only. For creation tools budget > 0 re-renders candidates. Propose separately.',
+    },
+    async ({ revision, ...opts }) => {
+      const session = await readSession()
+      if (session.revision !== revision) throw Error('Stale revision')
+      const p = session.project
+      if (name === 'check_playability') return reply({ revision, ...playability(p) })
+      const score = scoreMap(p)
+      if (name === 'analyze_structure') return reply({ revision, ...score })
+      const options = { ...opts, strategy: name, goal: opts.goal ?? ('natural' as const), development: true }
+      if (opts.budget) return reply(await analyzeStudio(revision, 'music', options))
+      const plans = ordered(await advise(p, score, options))
+      return reply({
+        revision,
+        verified: false,
+        plans,
+        reason: plans.length
+          ? undefined
+          : name === 'reharmonize' && !opts.allowPitch
+            ? 'Enable allowPitch for reharmonization'
+            : 'No applicable unlocked passage',
+      })
+    },
+  )
 }
 for (const [name, description] of Object.entries({
   music: 'Full score, acoustic evidence and optional verified edit proposals.',

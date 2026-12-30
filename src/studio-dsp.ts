@@ -174,7 +174,23 @@ export function processRack(buf: AudioBuffer, p: Processor) {
       if (p.kind === 'deClick') {
         if (i > 0 && i < x.length - 1) {
           const adjacent = (x[i - 1] + x[i + 1]) * 0.5
-          if (Math.abs(v - adjacent) > 0.06 + Math.abs(x[i - 1] - x[i + 1]) * 0.78) wet = adjacent
+          const threshold = p.jump ?? 0.06
+          if (Math.abs(v - adjacent) > threshold + Math.abs(x[i - 1] - x[i + 1]) * 0.78) wet = adjacent
+          else if (p.rampMs && Math.abs(v - x[i - 1]) > threshold) {
+            // Only bridge a short spike that returns to the preceding baseline.
+            const limit = Math.min(x.length - 1, i + Math.round(sr * p.rampMs * 0.001))
+            const a = x[i - 1]
+            for (let j = i + 1; j <= limit; j++) {
+              if (Math.abs(x[j] - a) > threshold * 0.16) continue
+              if (Math.abs(x[j] - x[j - 1]) > threshold * 0.8) {
+                for (let k = i; k < j; k++)
+                  x[k] += mix * (a + ((x[j] - a) * (k - i + 1)) / (j - i + 1) - x[k])
+                i = j - 1
+                wet = x[i]
+              }
+              break
+            }
+          }
         }
       } else {
         low += a * (v - low)

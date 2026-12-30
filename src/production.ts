@@ -136,6 +136,20 @@ export const processorSchema = z
     ratio: number(1, 30).optional(),
     decay: number(0.1, 12).optional(),
     syncBeats: number(0.0625, 8).optional(),
+    grainPitch: number(-24, 24).optional(),
+    density: number(0.5, 4).optional(),
+    scatter: unit.optional(),
+    shape: unit.optional(),
+    freeze: z.boolean().optional(),
+    sweep: number(-1, 1).optional(),
+    body: z.enum(['keys', 'plate', 'tube']).optional(),
+    exciter: z.enum(['input', 'strike', 'bow', 'air']).optional(),
+    motion: z
+      .array(z.object({ step: number(0, 16384), value: number(-1, 1) }).strict())
+      .max(256)
+      .optional(),
+    jump: number(0.01, 1.8).optional(),
+    rampMs: number(0.1, 12).optional(),
     ir: id.optional(),
     target: number(-36, -6).optional(),
     ceiling: number(-18, 0).optional(),
@@ -251,6 +265,11 @@ const laneSchema = z
     style: z.enum(styles),
     human: unit,
     polyphony: number(1, 128).int().optional(),
+    voiceMode: z.enum(['quietest', 'rotate', 'reuse', 'mono', 'strings']).optional(),
+    voiceOffsets: z.array(number(-24, 24).int()).min(1).max(128).optional(),
+    bowPressure: unit.optional(),
+    breathSeconds: number(1, 20).optional(),
+    micAlign: unit.optional(),
     pedal: unit,
     pedalCurve: z
       .array(z.object({ step: number(0, 16384), value: unit }).strict())

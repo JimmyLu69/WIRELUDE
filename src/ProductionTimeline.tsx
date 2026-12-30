@@ -80,6 +80,7 @@ type Props = {
   position: number
   seek: (step: number) => void
 }
+import { localPrints, directSong } from './live-song.ts'
 export function ProductionTimeline({ p, prod, save, run, fail, position, seek, listen }: Props) {
   const song = prod.timeline
   const [source, selectSource] = useState<Lane['source']>('piano')
@@ -406,6 +407,14 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
         {song.changes?.some((x) => x.bar === mark.bar) && (
           <button onClick={() => tempoChange(null)}>{w('Reset tempo', '移除变速点')}</button>
         )}
+        {localPrints(p).map((f) => (
+          <small key={f.lane} title={f.inputs.join(' + ')}>
+            {directSong(p) ? w('Local freeze', '局部冻结') : w('Full render', '整曲渲染')} ·{' '}
+            {song.lanes.find((l) => l.id === f.lane)?.name} · {f.through.map(title).join(' → ')} ·{' '}
+            {f.seconds.toFixed(1)}
+            {'s'}
+          </small>
+        ))}
         <button onClick={() => save({ master: prod.master })}>{w('Remove timeline', '移除时间线')}</button>
       </div>
       <div className="wl-grid">
@@ -890,6 +899,60 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
                         step={1}
                         save={(polyphony) => change({ polyphony: polyphony || undefined })}
                       />
+                      <select
+                        aria-label={w('Voice allocation', '声部分配')}
+                        value={l.voiceMode ?? 'quietest'}
+                        onChange={(e) => change({ voiceMode: e.target.value as typeof l.voiceMode })}
+                      >
+                        {['quietest', 'rotate', 'reuse', 'mono', 'strings'].map((x, i) => (
+                          <option key={x} value={x}>
+                            {w(title(x), ['最弱音优先', '轮转', '同音复用', '单声部', '按弦分配'][i])}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        onClick={() => {
+                          const input = window.prompt(
+                            w('Semitone offsets by voice', '各声部半音偏移'),
+                            l.voiceOffsets?.join(',') ?? '',
+                          )
+                          if (input === null) return
+                          const offsets = input.trim() ? input.split(',').map(Number) : undefined
+                          if (
+                            offsets &&
+                            (offsets.length > 128 ||
+                              offsets.some((n) => !Number.isInteger(n) || Math.abs(n) > 24))
+                          )
+                            return window.alert(w('Use integers from −24 to 24', '请输入 −24 到 24 的整数'))
+                          change({ voiceOffsets: offsets })
+                        }}
+                      >
+                        {w('Voice offsets', '声部偏移')} {l.voiceOffsets?.join(',')}
+                      </button>
+                      {['winds', 'pipe', 'dizi', 'shakuhachi', 'clarinet', 'trumpet'].includes(l.source) && (
+                        <Numeric
+                          name={w('Breath (s)', '换气间隔（秒）')}
+                          min={1}
+                          max={20}
+                          step={0.5}
+                          value={l.breathSeconds ?? 6}
+                          save={(breathSeconds) => change({ breathSeconds })}
+                        />
+                      )}
+                      {['violin', 'strings', 'cello'].includes(l.source) && (
+                        <Numeric
+                          name={w('Bow pressure', '弓压')}
+                          value={l.bowPressure ?? 0.5}
+                          save={(bowPressure) => change({ bowPressure })}
+                        />
+                      )}
+                      {l.source === 'drumRoom' && (
+                        <Numeric
+                          name={w('Mic alignment', '话筒对齐')}
+                          value={l.micAlign ?? 0}
+                          save={(micAlign) => change({ micAlign })}
+                        />
+                      )}
                       {['drumRoom', 'rustykit'].includes(l.source) &&
                         (['bleed', 'overhead', 'openness'] as const).map((k, i) => (
                           <Numeric

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## [2.3.0] - 2026-12-30
+
+**Open Production → Coach → Edit scope** to develop a motif, try a new backing, change the instrumentation, build a transition, vary the groove or humanize a passage. Keep pitch changes opt-in. [Guide and limitations](docs/2.3.md) · [MCP and SDK](docs/agents.md)
+
+- Track held notes across bar lines, detect chord changes between beats and find transposed phrase returns. Compare score evidence with audible sections, spectral pitch groups and estimated onsets. Measure reference distance locally and optionally learn from blind comparisons.
+- Inspect playability, unsupported drums and extreme transpositions. Explore phrase-level fingering, bow pressure, breath spacing, damper resonance, gradual hi-hat opening and mic timing. Modeled transitions use the existing recordings.
+- Align dry, group, send and detector paths. Automate the DJ sweep and grain pitch, sync grains across tempo changes, freeze a buffer and combine different resonators and exciters. Diagnose abrupt sample jumps.
+- Keep performance decisions stable when streaming a long clip. Print the offline prefix and its inputs locally while unrelated strips stay adjustable.
+- Run [signal regressions](docs/audio-2.3.json), [18 generated form exercises](docs/form-2.3.json) and [100 task checks](docs/quality-2.3.json). Human preference, device playback and an extended soak remain unmeasured.
+
 ## [2.2.0] - 2026-12-30
 
 **Open Production → Coach → Edit scope → Develop a phrase.** Compare three alternatives for an editable passage or use Codex and Claude Code through the same local MCP session. See the [guide and limitations](docs/2.2.md).
@@ -190,6 +200,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.3.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.3.0
 [2.2.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.2.0
 [2.1.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.1.0
 [2.0.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.0.0

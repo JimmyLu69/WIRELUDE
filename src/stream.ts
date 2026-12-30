@@ -65,7 +65,7 @@ export class StemStream {
     const i = this.slot(pos)
     await Promise.all([this.read(i), this.read((i + 1) % this.count)])
   }
-  start(input: GainNode, time: number, pos: number) {
+  start(input: AudioNode, time: number, pos: number) {
     this.fader.connect(input)
     this.fader.gain.setValueAtTime(0, time)
     this.fader.gain.linearRampToValueAtTime(1, time + 0.008)

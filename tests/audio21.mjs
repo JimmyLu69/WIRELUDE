@@ -258,6 +258,10 @@ try {
             { pitch, style: 'natural', v: (index + 0.5) / 16, t: 0, length: 0.4 },
             index,
           )
+          if (pack === 'virtuosity' && [60, 72].includes(pitch)) {
+            test(!hits.length, 'unmapped kit must be silent')
+            continue
+          }
           test(hits.length && hits.every((h) => Number.isFinite(h.level) && h.rate > 0), 'zone ' + pack)
           if (pack === 'grand')
             test(

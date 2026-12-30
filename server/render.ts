@@ -1,7 +1,7 @@
 import { chromium, type Page } from 'playwright'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import { mkdir, writeFile, access } from 'node:fs/promises'
+import { mkdir, writeFile, readFile, stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { request, readSession, writeSession } from './client.ts'
 import { conductor } from '../src/conductor.ts'
@@ -52,9 +52,12 @@ async function sessionFor(revision: number, preview: boolean, propose = false) {
 }
 async function withRenderer<T>(work: (tab: Page) => Promise<T>) {
   const html = join(root, 'dist', 'index.html')
-  await access(html).catch(() => {
+  const index = await readFile(html, 'utf8').catch(() => {
     throw Error('Run npm run build to prepare the renderer.')
   })
+  const script = index.match(/<script [^>]*src="(\/assets\/[\w-]+\.js)"/)?.[1]
+  if (!script) throw Error('Missing studio player. Rebuild the studio.')
+  const bundle = await readFile(join(root, 'dist', script.slice(1)))
   let browser
   for (const channel of [...new Set([process.env.BROWSER || 'chrome', 'msedge', 'chromium', undefined])]) {
     try {
@@ -79,11 +82,21 @@ async function withRenderer<T>(work: (tab: Page) => Promise<T>) {
         !/^\/(index\.html|mark\.svg|assets\/[\w-]+\.(js|css|woff2?)|instruments\/[a-z]+\.ogg)$/.test(path)
       )
         return route.abort()
+      // Pin a matched HTML/JS pair. The render entry needs no CSS, fonts or editor assets.
+      if (path === '/index.html')
+        return route.fulfill({
+          contentType: 'text/html',
+          body:
+            '<!doctype html><meta charset="UTF-8"><div id="root"></div><script type="module" src="' +
+            script +
+            '"></script>',
+        })
+      if (path === script) return route.fulfill({ contentType: 'text/javascript', body: bundle })
       const file = join(root, 'dist', path.slice(1))
       await route.fulfill({ path: file }).catch(() => route.abort())
     })
     await tab.addInitScript(() => Object.assign(window, { __WIRELUDE_PORTABLE__: true }))
-    await tab.goto(origin + '/index.html#render', { waitUntil: 'domcontentloaded' })
+    await tab.goto(origin + '/index.html#render', { waitUntil: 'commit', timeout: 12000 })
     await tab.waitForFunction(() => Object.hasOwn(window, 'renderWirelude'), undefined, { timeout: 15000 })
     return await work(tab)
   } finally {
@@ -91,6 +104,8 @@ async function withRenderer<T>(work: (tab: Page) => Promise<T>) {
   }
 }
 
+// Six read-only views can share one analysis. Never cache private audio, drafts or trial renders.
+let recent: { key: string; at: number; report: object } | undefined
 export async function analyzeStudio(
   revision: number,
   mode: 'mix' | 'diagnose' | 'music',
@@ -105,6 +120,11 @@ export async function analyzeStudio(
     return { revision, ...report }
   }
   if (other) options = { ...options, compareWith: other.p }
+  const key =
+    !compare && mode === 'music' && 'budget' in options && options.budget === 0
+      ? JSON.stringify([revision, p, options, (await stat(join(root, 'dist', 'index.html'))).mtimeMs])
+      : ''
+  if (key && recent?.key === key && Date.now() - recent.at < 30000) return { revision, ...recent.report }
   const result = await withRenderer((tab) =>
     tab.evaluate(
       async ({ p, mode, options }) => {
@@ -118,6 +138,7 @@ export async function analyzeStudio(
     ),
   )
   if ((await readSession()).revision !== revision) throw Error('Stale revision after analysis')
+  if (key) recent = { key, report: result, at: Date.now() }
   return { revision, ...result }
 }
 

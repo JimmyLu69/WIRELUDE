@@ -244,7 +244,13 @@ export function alignPhase(reference: Float32Array, target: Float32Array, rate: 
 export function processEffect(buf: AudioBuffer, p: Processor, key?: AudioBuffer) {
   if (!p.amount || p.bypass) return
   if (stageKinds.includes(p.kind))
-    return makeStage(buf.sampleRate, p)(buf.getChannelData(0), buf.getChannelData(1), buf.length)
+    return makeStage(buf.sampleRate, p)(
+      buf.getChannelData(0),
+      buf.getChannelData(1),
+      buf.length,
+      key?.getChannelData(0),
+      key?.getChannelData(1),
+    )
   if (kernelKinds.includes(p.kind)) return renderInsert(buf, p, key)
   const rate = buf.sampleRate,
     L = buf.getChannelData(0),
@@ -310,6 +316,7 @@ export function processEffect(buf: AudioBuffer, p: Processor, key?: AudioBuffer)
   }
 }
 export function inspectSignal(id: string, buffer: AudioBuffer, ms = 0) {
+  const jumps: { frame: number; channel: number; delta: number }[] = []
   let first = -1,
     peak = 0,
     invalid = 0,
@@ -318,6 +325,8 @@ export function inspectSignal(id: string, buffer: AudioBuffer, ms = 0) {
     const row = buffer.getChannelData(ch)
     for (let i = 0; i < row.length; i++) {
       const a = Math.abs(row[i])
+      if (i > 0 && jumps.length < 12 && Math.abs(row[i] - row[i - 1]) > 0.55)
+        jumps.push({ frame: i, channel: ch, delta: row[i] - row[i - 1] })
       if (!Number.isFinite(a)) invalid++
       else {
         peak = Math.max(peak, a)
@@ -332,6 +341,7 @@ export function inspectSignal(id: string, buffer: AudioBuffer, ms = 0) {
     peak,
     invalid,
     clipped,
+    jumps,
     firstSeconds: first < 0 ? null : first / buffer.sampleRate,
     renderMs: Math.round(ms * 100) / 100,
   }

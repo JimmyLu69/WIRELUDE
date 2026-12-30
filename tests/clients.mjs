@@ -23,6 +23,12 @@ export async function verifyClients(page, port, get) {
       assert.equal(view.revision, revision)
       assert.ok(view[aspect])
     }
+    const outline = await b.analyzeStructure(revision)
+    assert.ok(outline.music.phrases.length)
+    assert.ok((await a.checkPlayability(revision)).transitions)
+    const proposed = await b.createVariations(revision, { from: 0, to: 16, seed: 3 })
+    assert.equal(proposed.verified, false)
+    assert.equal((await get()).revision, revision)
     const instruments = await a.call('instruments', { pack: 'tenorSax', pitch: 60, style: 'breath' })
     assert.equal(instruments.sample, 'vibrato')
     const performance = await b.call('performance', { revision })

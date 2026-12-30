@@ -17,6 +17,8 @@ export const voteSchema = z
     goal: z.enum(['balanced', 'natural', 'punch', 'warm', 'clear']),
     choice: z.enum(['draft', 'original', 'tie']),
     matchLufs: z.number().finite(),
+    profileDelta: z.array(z.number().min(-3).max(3)).length(5).optional(),
+    context: z.enum(['ensemble', 'solo', 'rhythmic', 'layered']).optional(),
     original: z.array(z.number().int().min(1).max(5)).length(5),
     draft: z.array(z.number().int().min(1).max(5)).length(5),
     note: z.string().max(250),
@@ -61,16 +63,17 @@ export function summarizeVotes(votes: Vote['choice'][]) {
     interval: n ? [Math.max(0, center - width), Math.min(1, center + width)] : null,
   }
 }
-export function tasteModel(votes: Vote[], goal: Goal) {
+export function tasteModel(votes: Vote[], goal: Goal, context?: Vote['context']) {
   const recent = [...new Map(votes.map((v) => [v.id, v])).values()]
     .filter((v) => v.goal === goal)
     .sort((a, b) => a.at - b.at)
     .slice(-200)
   const scores = new Map<string, { sum: number; weight: number }>()
-  const axes = [0, 0, 0, 0, 0]
+  const axes = [0, 0, 0, 0, 0],
+    direction = [0, 0, 0, 0, 0]
   let total = 0
   for (const [i, v] of recent.entries()) {
-    const w = 2 ** ((i + 1 - recent.length) / 32)
+    const w = (context && v.context && context !== v.context ? 0.25 : 1) * 2 ** ((i + 1 - recent.length) / 32)
     const r = scores.get(v.role) ?? { sum: 0, weight: 0 }
     const vote = v.choice === 'tie' ? 0 : v.choice === 'draft' ? 1 : -1
     let quality = 0
@@ -78,6 +81,7 @@ export function tasteModel(votes: Vote[], goal: Goal) {
       const diff = (v.draft[k] - v.original[k]) / 4
       quality += diff / 5
       axes[k] += diff * w * vote
+      direction[k] += w * vote * (v.profileDelta?.[k] ?? 0)
     }
     total += w
     r.sum += w * vote * (1 + 0.25 * quality * vote)
@@ -87,7 +91,12 @@ export function tasteModel(votes: Vote[], goal: Goal) {
   const priorities = Object.fromEntries(
     [...scores].map(([name, r]) => [name, +((r.sum / (r.weight + 3)) * 4).toFixed(3)]),
   )
-  return { count: recent.length, priorities, axes: axes.map((x) => +(x / (total + 3)).toFixed(3)) }
+  return {
+    count: recent.length,
+    priorities,
+    direction: direction.map((x) => +(x / (total + 3)).toFixed(4)),
+    axes: axes.map((x) => +(x / (total + 3)).toFixed(3)),
+  }
 }
 export function preferenceFor(votes: Vote[], goal: Goal) {
   return Object.entries(tasteModel(votes, goal).priorities)

@@ -1,3 +1,4 @@
+import { clockStage } from './stage-clock.ts'
 import { makeStage, stageKinds } from './stage-dsp.ts'
 import { makeSpace, rooms } from './studio-dsp.ts'
 import { coefficients, kernelModule, kernelKinds } from './kernel.ts'
@@ -93,7 +94,7 @@ class WLStrip extends AudioWorkletProcessor{
  for(let idx=0;idx<b.rooms.length;idx++){
  const room=b.rooms[idx]
  if(room.at>start)b.w.process(n,room.at,+this.eco,start)
- room.render(b.l,b.r,n)
+ room.render(b.l,b.r,n,keyL,keyR,(currentFrame-this.at)/sampleRate)
  start=room.at+1
  }
  if(b.n>start)b.w.process(n,b.n,+this.eco,start)
@@ -159,9 +160,7 @@ export class LiveRack {
     })
   }
   set(chain: Processor[], clock: Conductor, time: number, offset: number, l?: Lane, vca?: Lane) {
-    chain = chain.map((f) =>
-      f.kind === 'grainDelay' && f.syncBeats ? { ...f, at: (f.syncBeats * 60) / clock.bpm(0) } : f,
-    )
+    chain = chain.map((f) => clockStage(f, clock))
     const fx = JSON.stringify(chain)
     const sig = JSON.stringify([
       fx,

@@ -139,8 +139,16 @@ test('stdio MCP, CLI and SSE share one live session', { timeout: 20_000 }, async
   )
   t.after(() => client.close())
   const { tools } = await client.listTools()
-  assert.equal(tools.length, 32)
+  assert.equal(tools.length, 40)
   for (const name of [
+    'develop_motif',
+    'reharmonize',
+    'orchestrate',
+    'generate_transition',
+    'create_variations',
+    'humanize_performance',
+    'analyze_structure',
+    'check_playability',
     'instruments',
     'performance',
     'analyze_harmony',
@@ -177,6 +185,21 @@ test('stdio MCP, CLI and SSE share one live session', { timeout: 20_000 }, async
   assert.match(JSON.stringify((await call('modules', { kind: 'distortion' })).content), /Wave prism/)
   assert.match(JSON.stringify((await call('modules', { template: 'band' })).content), /drumSynth/)
   assert.match(JSON.stringify((await call('modules', { template: 'harmony' })).content), /diatonicChord/)
+  for (const name of [
+    'develop_motif',
+    'reharmonize',
+    'orchestrate',
+    'generate_transition',
+    'create_variations',
+    'humanize_performance',
+    'analyze_structure',
+    'check_playability',
+  ]) {
+    const planned = await call(name, { revision: 1, from: 64, to: 128, allowPitch: true })
+    assert(!planned.isError, name + ' ' + JSON.stringify(planned.content).slice(0, 120))
+    assert.match(JSON.stringify(planned.content), /revision/)
+    assert((await call(name, { revision: 0 })).isError)
+  }
   const initial = await call('read', { summary: true })
   assert.match(JSON.stringify(initial.content), /totalNotes/)
   assert(!(await call('propose', { revision: 1, edits })).isError)

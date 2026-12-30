@@ -1,5 +1,7 @@
 import { conductor, curveValue, type Conductor } from './conductor.ts'
 import { laneOrder, sourceNotes, type Lane, type Clip, type Processor } from './production.ts'
+import { clockStage } from './stage-clock.ts'
+import { latencyFrames } from './latency.ts'
 import { applyProcessor } from './async-dsp.ts'
 import { inspectSignal, stereo, type Diagnostic } from './production-fx.ts'
 import { convolve } from './studio-dsp.ts'
@@ -168,14 +170,16 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
       if (fx.bypass) continue
       await deadline()
       const t = performance.now()
+      const pad = latencyFrames(fx)
+      const work = pad ? stereo(b.length + pad, b.sampleRate) : b
+      if (pad) for (let ch = 0; ch < 2; ch++) work.copyToChannel(b.getChannelData(ch), ch)
       await applyProcessor(
-        b,
-        fx.kind === 'grainDelay' && fx.syncBeats
-          ? { ...fx, at: (fx.syncBeats * 60) / (clock?.bpm(0) ?? p.bpm) }
-          : fx,
+        work,
+        clockStage(fx, clock, p.bpm),
         fx.key ? keys.get(fx.key) : undefined,
         opts.signal,
       )
+      if (pad) for (let ch = 0; ch < 2; ch++) b.getChannelData(ch).set(work.getChannelData(ch).subarray(pad))
       if (fx.ir && fx.amount) await convolve(b, await decodeSample(decode, fx.ir), fx)
       opts.inspect?.push(inspectSignal(id + '/' + (i + 1) + ' ' + fx.kind, b, performance.now() - t))
     }
@@ -247,15 +251,20 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
             z = logical(offsetFrame + frames)
           const lo = Math.max(0, Math.min(a, z) - 7 / dt),
             hi = Math.max(0, Math.max(a, z) + 0.2 / dt)
-          const subset = notes.filter((n) => n.step + n.length * 1.4 >= lo && n.step < hi)
+          const subset = notes.filter(
+            (n) => n.step + n.length * 1.4 + (lane.pack ? 11 : 6) / dt >= lo && n.step < hi,
+          )
           if (!subset.length) continue
-          const start = Math.floor(Math.max(0, Math.min(lo, ...subset.map((n) => n.step))) * dt * rate)
+          const start = Math.floor(
+            Math.max(0, Math.min(lo, ...subset.map((n) => n.step - 0.04 / dt))) * dt * rate,
+          )
           source = await cachedVoice(
             lane,
-            subset.map((n) => ({ ...n, step: n.step - start / (rate * dt) })),
+            notes,
             dt,
             Math.max(1, Math.min(length, Math.ceil(hi * dt * rate)) - start),
             rate,
+            start,
           )
           placeClip(b, source, c, dt, clock, offsetFrame, start)
           continue
@@ -296,9 +305,10 @@ async function cachedVoice(
   dt: number,
   length: number,
   rate: number,
+  origin = 0,
 ) {
   if (l.bank || l.pack || l.releaseSample || length * 8 > 32 * 1024 * 1024)
-    return renderPlayer(l, notes, dt, length, rate)
+    return renderPlayer(l, notes, dt, length, rate, origin)
   const {
     name,
     id,
@@ -318,14 +328,14 @@ async function cachedVoice(
     vca,
     ...voice
   } = l
-  const key = JSON.stringify([voice, notes, dt, length, rate])
+  const key = JSON.stringify([voice, notes, dt, length, rate, origin])
   let audio = memo.get(key)
   if (audio) {
     memo.delete(key)
     memo.set(key, audio)
     return audio
   }
-  audio = await renderPlayer(l, notes, dt, length, rate)
+  audio = await renderPlayer(l, notes, dt, length, rate, origin)
   if (!memo.has(key)) {
     memo.set(key, audio)
     memoBytes += audio.length * 8
