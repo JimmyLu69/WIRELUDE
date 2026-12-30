@@ -9,7 +9,7 @@ Open [Production](docs/2.0.md) and choose Coach for score and audio estimates, c
 ### Sound and performance
 
 - 459 additional CC0 recording zones for guitar, bass, drums and piano. The timeline offers 25 voices, including seven new modeled voices. [Instrument sources and controls](docs/2.0.md)
-- 35 insert and master processors, from linear-phase and dynamic EQ to four compressor responses, multiband drive, five space algorithms, IR loading, voice cleanup and true-peak gain management.
+- 34 insert and master processors, from linear-phase and dynamic EQ to four compressor responses, multiband drive, five space algorithms, IR loading, voice cleanup and true-peak gain management.
 - A live Web Audio mixer reuses independent stems and reprints changed lanes. Long processor passes run in a worker. Projects with shared effects or automation use the combined render path.
 - Tempo and meter changes, note selection and MIDI expression import, transient slicing, crossfades, VCA, automation capture, stereo 24-bit FLAC and WAV, 32-bit float WAV and timeline stems up to 96 kHz.
 

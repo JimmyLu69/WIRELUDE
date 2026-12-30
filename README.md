@@ -12,7 +12,7 @@ Build a patch in the browser, lock a track and ask Codex, Claude Code or another
   <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
 </picture>
 
-**[WIRELUDE 2.0](docs/2.0.md)** · Analyze the score and rendered audio in Coach. Try edits with a bounded render budget, compare at matched loudness and send the best take to review. Explore 25 timeline voices, 35 rack effects, the live mixer and 24-bit lossless exports. Use `wirelude_music` through MCP or the [Node SDK](sdk/wirelude.mjs).
+**[WIRELUDE 2.0](docs/2.0.md)** · Analyze the score and rendered audio in Coach. Try edits with a bounded render budget, compare at matched loudness and send the best take to review. Explore 25 timeline voices, 34 rack effects, the live mixer and 24-bit lossless exports. Use `wirelude_music` through MCP or the [Node SDK](sdk/wirelude.mjs).
 
 **[2.0 使用指南](docs/2.0.md)** · 从制作工作区进入音乐分析，查看逐小节和弦与能量，复测后再试听草稿。新增四套实录库、七种建模音色、分轨实时混合和无损导出。Windows 可双击 `Wirelude Desktop.cmd`。
 
