@@ -14,6 +14,100 @@ dialog:has(.wl-production) .modal-body {
 dialog:has(.wl-production) .modal-title {
   margin: 0;
 }
+.wl-deck {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+.wl-layers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+  gap: 8px;
+}
+.wl-layers label {
+  padding: 8px 12px;
+  justify-content: space-between;
+  background: var(--fill);
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.wl-layers strong {
+  color: var(--blue);
+}
+.wl-page .wl-layers input[type='range'] {
+  width: 100%;
+  min-height: 16px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--blue);
+}
+.wl-jam-map {
+  display: flex;
+  gap: clamp(3px, 0.5vw, 8px);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  color: var(--muted);
+}
+.wl-jam-map > div {
+  min-width: 0;
+  flex: 1;
+  text-align: center;
+}
+.wl-jam-map > div > div {
+  display: flex;
+  align-items: flex-end;
+  height: 28px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--fill);
+  margin-bottom: 3px;
+}
+.wl-jam-map i {
+  width: 100%;
+  background: color-mix(in srgb, var(--blue) 38%, transparent);
+}
+.wl-jam-map [aria-current] {
+  color: var(--blue);
+  font-weight: 650;
+}
+.wl-jam-map [aria-current] i {
+  background: var(--blue);
+}
+
+.wl-deck > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.wl-deck small,
+.wl-intent {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.wl-takes {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
+  margin: 10px 0;
+}
+.wl-takes > div {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.wl-takes select {
+  min-width: 0;
+  flex: 1;
+}
+.wl-deck label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.wl-deck .wl-row {
+  margin-block: 5px;
+}
 .wl-production {
   display: flex;
   flex: auto;

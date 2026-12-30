@@ -14,6 +14,7 @@ export class StemStream {
   private fader: GainNode
   private timer?: ReturnType<typeof setTimeout>
   private dead = false
+  private cost = 0.35
   private count: number
   private frames: number
   private anchor = 0
@@ -44,12 +45,14 @@ export class StemStream {
     const start = this.edge(i),
       end = this.edge(i + 1)
     const frames = Math.min(this.frames, end + 384) - start
+    const begin = performance.now()
     const work = renderSong(this.p, {
       patternCache: this.patterns,
       lane: this.lane,
       rawLane: true,
       window: { start, frames },
     }).then((b) => {
+      this.cost = Math.max(this.cost * 0.75, (performance.now() - begin) / 1000)
       this.stats.windows++
       if (!i || i === this.count - 1)
         for (let ch = 0; ch < 2; ch++) {
@@ -62,7 +65,7 @@ export class StemStream {
       return b
     })
     this.cache.set(i, work)
-    while (this.cache.size > 3) this.cache.delete(this.cache.keys().next().value!)
+    while (this.cache.size > (this.cost > 1 ? 4 : 3)) this.cache.delete(this.cache.keys().next().value!)
     return work
   }
   async prime(pos: number) {
@@ -108,10 +111,17 @@ export class StemStream {
       const next = (i + 1) % this.count
       // Prepare the next block as soon as the current one is scheduled.
       if (!this.cache.has(next)) void this.read(next).catch(() => this.cache.delete(next))
+      if (this.cost > 1 && this.count > 2) {
+        const more = (next + 1) % this.count
+        if (!this.cache.has(more)) void this.read(more).catch(() => this.cache.delete(more))
+      }
       if (!next) this.anchor += this.duration
       this.timer = setTimeout(
         () => void this.schedule(next, end),
-        Math.max(0, (end - this.ctx.currentTime - 2.35) * 1000),
+        Math.max(
+          0,
+          (end - this.ctx.currentTime - Math.min(2.75, Math.max(0.85, this.cost * 2 + 0.6))) * 1000,
+        ),
       )
     } catch (err) {
       if (!this.dead) {

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## [2.5.0] - 2026-12-31
+
+**Play along with your arrangement.** In Production → Live, vary drums and bass, follow a MIDI pitch or switch between five game states. Export synchronized 24-bit loops, a manifest and Unity and Godot example scripts. [Guide and scope](docs/2.5.md)
+
+- Fix protected parts, inclusive bar ranges, drum selection, density direction, dB adjustments and independent note merges in a shared clip. Inspect the parsed request and the measured note count change for each take.
+- Check the MCP tool list and local service version with `npm run doctor`. The two-agent option assigns Codex to drums and Claude Code to bass. Submitted changes stay in review until accepted.
+- Compare synchronized A/B/C loops at matched loudness and assemble selected parts into a draft. Check an individual insert with the A/B · LUFS button.
+- Add performance detail controls, eight processors, worklet timing, adaptive prefetch, temporary rendering of eligible strips under sustained load and bounded parallel stem export.
+
+**中文更新**
+
+修复声部保护、小节范围、鼓件定位、疏密方向、分贝调整和同片段合并六类问题。新增 MCP 自检、合奏、五种游戏状态、分轨导出示例、等响对比、演奏细节和八种效果器。实时播放可查看效果链耗时，负载持续偏高时可临时预渲染符合条件的轨道。
+
 ## [2.4.0] - 2026-12-30
 
 **Keep the melody. Give the last four bars of drums three endings.** In Production, open Versions and enter that request. Listen to each take, merge one into review and keep a single drum hit. [Walkthrough, MCP examples and test results](docs/2.4.md)
@@ -232,6 +245,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.5.0]: docs/2.5.md
 [2.4.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.4.0
 [2.3.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.3.1
 [2.3.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.3.0

@@ -87,7 +87,7 @@ function pitched(ctx: BaseAudioContext, track: Track, note: Note, dt: number, ou
   const gate = note.length * dt
   const peak = start + Math.min(track.attack, gate)
   const end = start + gate + track.release
-  const volume = note.velocity * (bass ? 0.385 : pad ? 0.132 : 0.324)
+  const volume = 10 ** ((note.trimDb ?? 0) / 20) * note.velocity * (bass ? 0.385 : pad ? 0.132 : 0.324)
   const amp = gain(ctx, 0)
   amp.connect(out)
   amp.gain.setValueAtTime(0, start)
@@ -190,7 +190,10 @@ export async function instrument(track: Track, bpm: number, rate: number, clock?
     pan.pan.value = note.pitch === 42 ? 0.26 : note.pitch === 46 ? -0.26 : 0
     const level = gain(
       ctx,
-      note.velocity * (track.drumKit ? 127 / strength : 1) * Math.min(1, Math.sqrt(0.32 / track.release)),
+      10 ** ((note.trimDb ?? 0) / 20) *
+        note.velocity *
+        (track.drumKit ? 127 / strength : 1) *
+        Math.min(1, Math.sqrt(0.32 / track.release)),
     )
     level.gain.setTargetAtTime(0, (note.step + note.length) * dt, Math.min(0.05, track.release / 5))
     if (track.drumKit) {
@@ -452,7 +455,11 @@ export class Engine {
   private reliefUntil = 0
   private incidents: { at: number; gaps: number; underruns?: number; clock?: number }[] = []
   performanceLog() {
-    return { economy: performance.now() < this.reliefUntil, incidents: this.incidents.slice() }
+    return {
+      racks: this.run?.live?.diagnostics() ?? [],
+      economy: performance.now() < this.reliefUntil,
+      incidents: this.incidents.slice(),
+    }
   }
   getOutputStatus(): OutputMeter {
     const reading = this.guard?.read()
@@ -471,6 +478,14 @@ export class Engine {
         })
         if (this.incidents.length > 64) this.incidents.shift()
         this.reliefUntil = now + 12000
+        const active = this.run,
+          project = active.project
+        if (!active.pending && this.incidents.length >= 2)
+          void active.live?.relieve(
+            project,
+            (t) => position(active, t),
+            () => this.run === active && active.project === project && !active.pending,
+          )
       }
       this.lastFaults = faults
       this.run.live.quality(now < this.reliefUntil)
@@ -540,6 +555,34 @@ export class Engine {
       }
       return this.cache[i].buffer
     })
+  }
+
+  // Group audition sources under the main fader and limiter. One Stop also
+  // invalidates pending offline renders and scheduled, not-yet-started loops.
+  openDeck(onStop: () => void) {
+    this.stop()
+    const ctx = this.audioContext(),
+      out = ctx.createGain()
+    out.connect(this.mix!.input)
+    const bus = {
+      ctx,
+      out,
+      sources: new Set<AudioBufferSourceNode>(),
+      ready: Promise.all([ctx.resume(), this.guard!.ready]),
+      closed: false,
+      cancel: () => {
+        if (bus.closed) return
+        bus.closed = true
+        if (this.preview === bus) this.preview = undefined
+        glide(out.gain, 0, ctx.currentTime + 0.001, 0.008)
+        for (const node of bus.sources) node.stop(ctx.currentTime + 0.012)
+        bus.sources.clear()
+        setTimeout(() => out.disconnect(), 50)
+        onStop()
+      },
+    }
+    this.preview = bus
+    return bus
   }
 
   // Monitor through the same mute, gain and safety stage as the session.

@@ -1,4 +1,5 @@
 import { applyEdits } from './core.ts'
+import { sourceNotes } from './production.ts'
 import { changes } from './cherry.ts'
 import type { Edit, Project } from './types.ts'
 
@@ -30,8 +31,35 @@ export function addVersion(
   }
   return list
 }
-// Independent lanes and distinct fields on a single lane can converge. Ordered
-// effect chains and the notes in a clip stay atomic.
+// Equal pitch and onset form an event identity. Keep repeated unisons together.
+function mergeNotes<T extends { step: number; pitch: number }>(
+  base: T[],
+  left: T[],
+  right: T[],
+  path: string,
+  conflicts: string[],
+) {
+  const keyed = (notes: T[]) => {
+    const map = new Map<string, T[]>()
+    for (const n of notes) {
+      const k = n.step + '/' + n.pitch
+      const group = map.get(k) ?? []
+      group.push(n)
+      map.set(k, group)
+    }
+    return map
+  }
+  const [a, b, c] = [base, left, right].map(keyed)
+  const same = (x?: T[], y?: T[]) => JSON.stringify(x) === JSON.stringify(y)
+  for (const id of new Set([...a.keys(), ...c.keys()])) {
+    const n = c.get(id)
+    if (same(n, a.get(id)) || same(n, b.get(id))) continue
+    if (!same(a.get(id), b.get(id))) conflicts.push(path + ':' + id)
+    else if (n) b.set(id, n)
+    else b.delete(id)
+  }
+  return [...b.values()].flat().sort((x, y) => x.step - y.step || x.pitch - y.pitch)
+}
 function mergeSong(base: Project, remote: Project, local: Project, conflicts: string[]): Edit | undefined {
   const b = base.production,
     r = remote.production,
@@ -92,12 +120,14 @@ function mergeSong(base: Project, remote: Project, local: Project, conflicts: st
             ) {
               const merged = { ...u, patternNotes: { ...u.patternNotes } }
               for (const t of base.tracks) {
-                const notes = choose(
-                  id + ':clip:' + part + ':' + t.id,
-                  o.patternNotes?.[t.id],
-                  u.patternNotes?.[t.id],
-                  v.patternNotes?.[t.id],
-                )
+                const old = o.patternNotes?.[t.id],
+                  localNotes = u.patternNotes?.[t.id],
+                  remoteNotes = v.patternNotes?.[t.id]
+                const path = id + ':clip:' + part + ':' + t.id
+                const notes =
+                  localNotes && remoteNotes && !equal(old, localNotes) && !equal(old, remoteNotes)
+                    ? mergeNotes(old ?? t.notes, localNotes, remoteNotes, path, conflicts)
+                    : choose(path, old, localNotes, remoteNotes)
                 if (notes) merged.patternNotes[t.id] = notes
                 else delete merged.patternNotes[t.id]
               }
@@ -107,6 +137,23 @@ function mergeSong(base: Project, remote: Project, local: Project, conflicts: st
                 lane.clips.push(clean)
               } else lane.clips.push(merged)
               continue
+            }
+            if (o && u && v && (u.localNotes || u.notes.length) && (v.localNotes || v.notes.length)) {
+              const strip = (clip: typeof o) => ({ ...clip, localNotes: undefined, notes: undefined })
+              if (equal(strip(o), strip(u)) && equal(strip(o), strip(v)) && !equal(o, u) && !equal(o, v)) {
+                lane.clips.push({
+                  ...u,
+                  localNotes: true,
+                  notes: mergeNotes(
+                    sourceNotes(base, a, o),
+                    u.notes,
+                    v.notes,
+                    id + ':clip:' + part,
+                    conflicts,
+                  ),
+                })
+                continue
+              }
             }
             const chosen = choose(id + ':clip:' + part, o, u, v)
             if (chosen) lane.clips.push(chosen)
@@ -140,6 +187,13 @@ export function mergeVersion(base: Project, target: Project, current: Project) {
     if (own && r.edit.op === 'production') {
       const edit = mergeSong(base, target, current, conflicts)
       if (edit) edits.push(edit)
+    } else if (own?.edit.op === 'replace' && r.edit.op === 'replace') {
+      const e = r.edit
+      const original = base.tracks
+        .find((t) => t.id === e.track)!
+        .notes.filter((n) => n.step >= e.from && n.step < e.to)
+      const notes = mergeNotes(original, own.edit.notes, e.notes, r.id, conflicts)
+      if (JSON.stringify(notes) !== JSON.stringify(own.edit.notes)) edits.push({ ...e, notes })
     } else if (!own) edits.push(r.edit)
     else if (!equal(own.edit, r.edit)) conflicts.push(r.id)
   }

@@ -1,5 +1,7 @@
-import { branchSet } from './arrange.ts'
-import { useEffect, useState, useRef } from 'react'
+import { StageRoom, CompareTakes, type OpenDeck } from './StageRoom.tsx'
+import { version as appVersion } from '../package.json'
+import { branchSet, previewBrief } from './arrange.ts'
+import { useEffect, useState, useRef, useMemo } from 'react'
 import {
   GitBranch,
   Play,
@@ -52,7 +54,9 @@ function Versions({
   stage,
   run,
   listen,
+  open,
 }: {
+  open: OpenDeck
   s: Session
   portable: boolean
   stage: (edits: Edit[], label: string) => Promise<void>
@@ -66,19 +70,42 @@ function Versions({
   const [brief, setBrief] = useState(''),
     [track, setTrack] = useState('lead')
   const [idea, describe] = useState('')
+  const [checks, feedback] = useState<ReturnType<typeof branchSet>['feedback']>([])
+  const hint = useMemo(() => {
+    if (!idea.trim()) return ''
+    try {
+      const o = previewBrief(s.project, idea)
+      return [
+        o.section,
+        o.firstBar + '–' + o.lastBar,
+        o.parts?.join(' + ') || w('All parts', '全部声部'),
+        o.drumKeys?.length ? 'MIDI ' + o.drumKeys.join(', ') : '',
+        o.exclude?.length ? '🔒 ' + o.exclude.join(', ') : '',
+        o.direction,
+        o.gainDb != null ? o.gainDb + ' dB' : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    } catch (e) {
+      return msg(e)
+    }
+  }, [idea, s.project])
   async function arrange() {
     const title = (label.trim() || idea.trim()).slice(0, 80)
     if (portable) {
       const next = branchSet(localTree(), s.project, s.revision, 'Studio', title, idea)
       localStorage.setItem(storeKey, JSON.stringify(next.tree))
-    } else
-      await request('versions', {
+      feedback(next.feedback)
+    } else {
+      const result = await request<{ feedback: typeof checks }>('versions', {
         action: 'arrange',
         brief: idea,
         label: title,
         author: 'Studio',
         revision: s.revision,
       })
+      feedback(result.feedback ?? [])
+    }
     await fetchList()
   }
   const [running, startBranches] = useState(false)
@@ -160,12 +187,30 @@ function Versions({
             placeholder={w('Describe the edit', '描述你的修改')}
             value={idea}
             maxLength={400}
-            onChange={(e) => describe(e.target.value)}
+            onChange={(e) => {
+              describe(e.target.value)
+              feedback([])
+            }}
           />
           <button disabled={!idea.trim()} onClick={() => run(arrange)}>
             {w('Create variations', '生成变奏')} × 3
           </button>
         </div>
+        {checks.length > 0 && (
+          <div className="wl-row">
+            {checks.map((r, i) => (
+              <small key={i}>
+                {'ABC'[i]} · {r.parts.join(' + ')} · {r.changes} {w('Changes', '项改动')} ·{' '}
+                {r.gainDb !== undefined ? r.gainDb + ' dB' : 'Δ ' + r.notesDelta + ' ' + w('Notes', '音符')}
+              </small>
+            ))}
+          </div>
+        )}
+        {hint && (
+          <small className="wl-intent" aria-live="polite">
+            {hint}
+          </small>
+        )}
         {!portable && (
           <details className="wl-duet">
             <summary>
@@ -198,6 +243,7 @@ function Versions({
             </div>
           </details>
         )}
+        {list.length > 0 && <CompareTakes base={s.project} {...{ open, stage, run, get, list }} />}
         <div className="wl-versions">
           <div>
             {list.map((row) => {
@@ -269,6 +315,43 @@ function Versions({
     </div>
   )
 }
+function Connections() {
+  const [status, set] = useState('')
+  useEffect(() => {
+    let dead = false
+    const read = async () => {
+      const x = await request<{
+        version: string
+        tools: number
+        lastMcp?: { version: string; tools: number; at: number }
+      }>('capabilities').catch(() => null)
+      if (dead) return
+      const last = x?.lastMcp
+      set(
+        !x || x.version !== appVersion
+          ? w('Restart studio', '请重启本地服务')
+          : !last || Date.now() - last.at > 120000
+            ? w('Waiting for wirelude_read', '等待 wirelude_read')
+            : last.version !== x.version || last.tools !== x.tools
+              ? w('Reconnect MCP', '请重连 MCP')
+              : last.version + ' · ' + last.tools + ' tools · ' + new Date(last.at).toLocaleTimeString(),
+      )
+    }
+    void read()
+    const timer = setInterval(read, 5000)
+    return () => {
+      dead = true
+      clearInterval(timer)
+    }
+  }, [])
+  return (
+    <div className="wl-row">
+      <strong>MCP · {appVersion}</strong>
+      <span>{status}</span>
+      <code>npm run doctor</code>
+    </div>
+  )
+}
 export function ProductionStudio({ s, engine, send, master, portable, playing, start, stop, close }: Props) {
   const [page, go] = useState(0),
     [busy, setBusy] = useState(false),
@@ -292,8 +375,9 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
     w('Diagnostics', '诊断'),
     w('Versions', '版本'),
     w('Coach', '音乐分析'),
+    w('Live', '现场'),
   ]
-  const icons = [LayoutList, SlidersHorizontal, AudioLines, Activity, History, AudioLines]
+  const icons = [LayoutList, SlidersHorizontal, AudioLines, Activity, History, AudioLines, Activity]
   useEffect(() => () => cancel.current?.(), [])
   useEffect(() => {
     if (!playing) return
@@ -312,6 +396,16 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
     stop()
     cancel.current?.()
     setAud(false)
+  }
+  const open: OpenDeck = (done) => {
+    idle()
+    const io = engine.openDeck(() => {
+      setAud(false)
+      done()
+    })
+    cancel.current = io.cancel
+    setAud(true)
+    return io
   }
   function seek(step: number) {
     move(step)
@@ -438,7 +532,7 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
         </p>
       )}
       {page === 0 ? (
-        <ProductionTimeline {...{ p, prod, save, run, fail, position: pos, seek, listen }} />
+        <ProductionTimeline {...{ p, prod, save, run, fail, position: pos, seek, listen, open }} />
       ) : page === 1 ? (
         <div className="wl-page">
           <section>
@@ -451,6 +545,7 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
               )}
             </p>
             <RackTools
+              {...{ open, run }}
               measure={(i) => renderSong({ ...p, production: { ...prod, master: prod.master.slice(0, i) } })}
               chain={prod.master}
               lanes={lanes}
@@ -461,11 +556,16 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
       ) : page === 2 ? (
         <StudioMix key={s.revision} {...common} />
       ) : page === 3 ? (
-        <StudioDiagnostics key={s.revision} {...common} />
+        <>
+          {!portable && <Connections />}
+          <StudioDiagnostics key={s.revision} {...common} />
+        </>
       ) : page === 5 ? (
         <Coach key={s.revision} {...common} />
+      ) : page === 6 ? (
+        <StageRoom key={s.revision} {...{ s, portable, stage, run, open }} />
       ) : (
-        <Versions {...{ s, portable, stage, run, listen }} />
+        <Versions {...{ s, portable, stage, run, listen, open }} />
       )}
     </div>
   )

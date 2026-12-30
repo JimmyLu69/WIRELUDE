@@ -112,6 +112,12 @@ export function develop(
     const used = new Set(notes.map((n) => n.step + '/' + n.pitch))
     const phrase = notes.filter((n) => n.step >= from && n.step < to).sort((a, b) => a.step - b.step)
     const music = line ?? phrase
+    const rhythm = role === 'rhythm' || track === 'drums'
+    let eligible = 0
+    const matches = (n: PerformanceNote) =>
+      !rhythm ||
+      ((!scope.drumKeys?.length || scope.drumKeys.includes(n.pitch)) &&
+        !scope.protectedKeys?.includes(n.pitch))
     const contour = music.slice(0, 4)
     const longer = hi - lo >= 24
     const later = music.some((x) => x.step >= lo + (hi - lo) * 0.48)
@@ -127,6 +133,69 @@ export function develop(
       // Keep sustains that extend past a cut on their original pitch and envelope.
       const atEnd = pos + stretch * n.length > hi + 1e-6 || n.step + n.length > to + 1e-6
       const gap = Math.min(hi, m.end) - pos
+      if (!matches(n)) {
+        out.push(n)
+        continue
+      }
+      if (scope.followPitch != null && role === 'bass' && !atEnd) {
+        const pitch = 36 + (scope.followPitch % 12)
+        if (!used.has(n.step + '/' + pitch) || n.pitch === pitch) {
+          out.push({ ...n, pitch })
+          used.add(n.step + '/' + pitch)
+        } else out.push(n)
+        continue
+      }
+      if (scope.direction) {
+        const { direction, seed = 3 } = scope
+        const i = eligible++
+        if (atEnd && direction !== 'trim') {
+          out.push(n)
+          continue
+        }
+        if (direction === 'trim') {
+          const trimDb = +((n.trimDb ?? 0) + (scope.gainDb ?? 0)).toFixed(3)
+          if (trimDb < -48 || trimDb > 18) throw Error('Note trim outside −48…+18 dB')
+          note = { ...n, trimDb }
+        } else if (direction === 'sparser') {
+          if ((i + seed) % 3 === 0 && (phase !== 0 || phrase.length < 4)) continue
+        } else if (direction === 'denser') {
+          const step = n.step + (pattern ? 1 : beat / (4 * stretch))
+          const length = pattern ? 1 : Math.min(0.5, beat / (4 * stretch))
+          if (
+            (i + seed) % 3 !== 1 &&
+            step + length <= to &&
+            !used.has(step + '/' + n.pitch) &&
+            (rhythm || step >= n.step + n.length)
+          ) {
+            out.push({ step, length, velocity: Math.max(0.01, n.velocity * 0.56), pitch: n.pitch })
+            used.add(step + '/' + n.pitch)
+          }
+        } else {
+          const off = phase % 1 !== 0
+          const gain =
+            direction === 'punch'
+              ? off
+                ? 0.72
+                : 1.24
+              : direction === 'air'
+                ? 0.84
+                : off
+                  ? 0.78 + 0.03 * (seed % 3)
+                  : 1.08
+          const step =
+            direction === 'groove' && off && !pattern
+              ? Math.min(to - n.length, n.step + (0.06 + 0.035 * (seed % 3)) / stretch)
+              : n.step
+          note = { ...n, step, velocity: Math.min(1, Math.max(0.01, n.velocity * gain)) }
+          if (direction === 'air' && !rhythm)
+            note.length = Math.min(
+              pattern ? Math.floor(to - n.step) : to - n.step,
+              pattern ? Math.ceil(n.length * 1.35) : n.length * 1.35,
+            )
+        }
+        out.push(note)
+        continue
+      }
       if (!atEnd && idea === 'humanize_performance') {
         const rnd = Math.sin(pos * 17.43 + n.pitch * 2.09 + (scope.seed ?? 1) * 0.43)
         const delta = pattern || phase % 1 === 0 ? 0 : (0.047 * rnd) / stretch

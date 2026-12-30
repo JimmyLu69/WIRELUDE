@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+const appVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  .version as string
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http'
 import { conductor } from '../src/conductor.ts'
 import { specs } from '../src/patch.ts'
@@ -54,6 +57,10 @@ export function createHandler(directory: string, web?: RequestListener, harness?
   let analyzer: ServerResponse | undefined
   const pending = new Map<string, (error?: string, data?: unknown) => void>()
   let asking = false
+  let lastMcp: { version: string; tools: number; at: number } | undefined
+  function capabilities() {
+    return { version: appVersion, tools: 40, lastMcp }
+  }
   function broadcast(data: unknown, event?: string) {
     const message = (event ? `event: ${event}\n` : '') + `data: ${JSON.stringify(data)}\n\n`
     for (const client of clients) {
@@ -80,6 +87,7 @@ export function createHandler(directory: string, web?: RequestListener, harness?
     }
     try {
       if (req.method === 'GET') {
+        if (path === '/api/capabilities') return json(res, capabilities())
         if (path === '/api/versions') return json(res, history.list())
         if (path === '/api/preferences')
           return json(res, preferences && Date.now() - preferences.at < 60000 ? preferences.roles : {})
@@ -118,6 +126,14 @@ export function createHandler(directory: string, web?: RequestListener, harness?
       }
       if (req.method === 'POST') {
         const studio = req.headers['x-wirelude'] === 'studio'
+        if (path === '/api/capabilities' && !origin) {
+          const report = z
+            .object({ version: z.string().max(40), tools: z.number().int().min(1).max(500) })
+            .strict()
+            .parse(await readBody(req))
+          lastMcp = { ...report, at: Date.now() }
+          return json(res, capabilities())
+        }
         if (path === '/api/measure') {
           const task = z
             .object({
@@ -289,7 +305,10 @@ export function createHandler(directory: string, web?: RequestListener, harness?
         }
         if (path === '/api/branches' && harness) {
           if (!studio || !origin) return json(res, { error: 'Use the local studio for model requests.' }, 403)
-          const input = ask.omit({ provider: true }).parse(await readBody(req))
+          const input = ask
+            .omit({ provider: true })
+            .extend({ duet: z.boolean().optional() })
+            .parse(await readBody(req))
           const current = store.read()
           if (current.revision !== input.revision || asking)
             throw new Conflict('Refresh the project and wait for any pending agents.')
@@ -299,9 +318,37 @@ export function createHandler(directory: string, web?: RequestListener, harness?
             const branches = await Promise.all(
               (['codex', 'claude'] as const).map(async (provider) => {
                 try {
-                  const output = z
-                    .object({ label: z.string(), edits: z.array(z.unknown()).min(1) })
-                    .parse(await harness.askHarness({ ...input, provider }, current.project))
+                  const { duet, ...prompt } = input
+                  const role = provider === 'codex' ? 'drums' : 'bass'
+                  const output = z.object({ label: z.string(), edits: z.array(z.unknown()).min(1) }).parse(
+                    await harness.askHarness(
+                      {
+                        ...prompt,
+                        provider,
+                        ...(duet
+                          ? {
+                              track: role,
+                              prompt:
+                                prompt.prompt +
+                                '\nOnly edit notes on ' +
+                                role +
+                                '. Use replace or transpose.',
+                            }
+                          : {}),
+                      },
+                      current.project,
+                    ),
+                  )
+                  if (
+                    duet &&
+                    !output.edits.every(
+                      (e) =>
+                        z
+                          .object({ op: z.enum(['replace', 'transpose']), track: z.literal(role) })
+                          .safeParse(e).success,
+                    )
+                  )
+                    throw Error('Use only ' + role + ' notes in this take')
                   const version = history.handle(
                     {
                       action: 'save',

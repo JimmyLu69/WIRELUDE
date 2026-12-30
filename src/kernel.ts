@@ -20,6 +20,10 @@ export const kernelKinds = [
   'silicon',
   'tube',
   'amp',
+  'console',
+  'spectralDuck',
+  'deRoom',
+  'bandTransient',
 ]
 const dynamics: Record<string, number[]> = {
   fet: [0.36, 65, 8],
@@ -88,6 +92,15 @@ export function coefficients(chain: Processor[], sr: number) {
         [alpha / (1 + alpha), (-2 * Math.cos(w)) / (1 + alpha), (1 - alpha) / (1 + alpha)],
         i * 16 + 13,
       )
+    if (k === 19) rows[i * 16 + 15] = (p.width ?? 0.22) * 0.045
+    if (k >= 20) {
+      const at = i * 16
+      rows[at + 5] = db(p.threshold ?? -32)
+      rows[at + 6] = p.depth ?? 0.7
+      for (let j = 0; j < 5; j++)
+        rows[at + 8 + j] = 1 - Math.exp((-2 * Math.PI * [110, 350, 1100, 3200, 8000][j]) / sr)
+      for (let j = 0; j < 3; j++) rows[at + 13 + j] = db(p.bands?.[j] ?? [3, 5, 2][j]) - 1
+    }
     if (k === 18) rows[i * 16 + 14] = 1 - Math.exp((-2 * Math.PI * (p.frequency ?? 130)) / sr)
   })
   return rows

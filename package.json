@@ -1,6 +1,6 @@
 {
   "name": "wirelude",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -13,6 +13,7 @@
     "build:portable": "npm run build",
     "start": "tsx server/index.ts --prod",
     "cli": "tsx server/cli.ts",
+    "doctor": "node --import tsx scripts/doctor.mjs",
     "mcp": "tsx server/mcp.ts",
     "format": "prettier --write src server scripts tests harness.ts",
     "test": "node --import tsx --test tests/*.test.ts",
@@ -31,7 +32,8 @@
     "bench:audio": "node tests/bench-audio.mjs --runs=3",
     "test:sound-reference": "node tests/tone-reference.mjs --fetch && node tests/dynamics-reference.mjs --fetch && node tests/room-reference.mjs --fetch && node tests/filters-reference.mjs --fetch",
     "remote": "tsx server/remote.ts",
-    "test:workstation": "node --import tsx tests/production.browser.mjs && node tests/audio21.mjs && node --import tsx tests/audio23.mjs && node --import tsx tests/audio24.mjs && node --import tsx tests/workflow24.mjs && node --import tsx tests/coach.browser.mjs",
+    "test:stage": "node --import tsx tests/audio25.mjs && node --import tsx tests/workflow25.mjs",
+    "test:workstation": "node --import tsx tests/production.browser.mjs && node tests/audio21.mjs && node --import tsx tests/audio23.mjs && node --import tsx tests/audio24.mjs && node --import tsx tests/workflow24.mjs && npm run test:stage && node --import tsx tests/coach.browser.mjs",
     "test:agents": "node --import tsx tests/coach.browser.mjs --agents",
     "bench:packs": "node tests/packs.mjs",
     "bench:form": "node --import tsx scripts/form-quality.ts",

@@ -203,7 +203,13 @@ function timelineChanges(before: Project, after: Project): Change[] | undefined 
           const step = c.at + (n.step - c.offset) * c.stretch
           const bar = clock.barAt(step)
           const show = (n?: Event) =>
-            n ? String(+n.length.toFixed(3)) + ' × ' + Math.round(n.velocity * 100) + '%' : '–'
+            n
+              ? String(+n.length.toFixed(3)) +
+                ' × ' +
+                Math.round(n.velocity * 100) +
+                '%' +
+                (n.trimDb ? ' · ' + n.trimDb + ' dB' : '')
+              : '–'
           rows.push({
             id: id(i),
             track: t?.id ?? 'project',
@@ -239,7 +245,10 @@ export function noteView(p: Project, rows: Change[]): Change[] {
         b = right.get(k),
         n = (b ?? a)!
       if (!noteDelta(a ? [a] : [], b ? [b] : [])) return []
-      const show = (n?: Note) => (n ? n.length + ' × ' + Math.round(n.velocity * 100) + '%' : '–')
+      const show = (n?: Note) =>
+        n
+          ? n.length + ' × ' + Math.round(n.velocity * 100) + '%' + (n.trimDb ? ' · ' + n.trimDb + ' dB' : '')
+          : '–'
       return [
         {
           ...c,

@@ -63,7 +63,10 @@ server.registerTool(
   },
   async ({ track, from = 0, to = 128, preview, summary }) => {
     if (from >= to) throw new Error('The range must satisfy from < to.')
-    const { revision, project, draft, activity, canUndo, canRedo } = await readSession()
+    const [{ revision, project, draft, activity, canUndo, canRedo }, host] = await Promise.all([
+      readSession(),
+      request<{ version: string; tools: number }>('capabilities', { version, tools: 40 }).catch(() => null),
+    ])
     if (preview && !draft) throw new Error('No draft to preview.')
     const source = preview && draft ? draft.project : project
     const tracks = source.tracks
@@ -75,6 +78,12 @@ server.registerTool(
       }))
     return reply({
       revision,
+      connection: {
+        version,
+        tools: 40,
+        host: host?.version ?? null,
+        compatible: host?.version === version && host?.tools === 40,
+      },
       canUndo,
       canRedo,
       activity: activity.slice(0, 5),

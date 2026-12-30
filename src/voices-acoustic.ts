@@ -185,7 +185,7 @@ export function createAcoustic(ctx: BaseAudioContext, p: Record<string, number>)
     const coordinate = clip((velocity - 0.2) / 0.73, 0, 1) * (layers.length - 1)
     const voice = gesture(t, length + release, shelf, note)
     const amp = gate(ctx, t, length, velocity ** p.dynamics, link.join ? 0.003 : p.attack, release)
-    const amplitude = gain(ctx, bow === 3 ? 0.67 : 1)
+    const amplitude = gain(ctx, 10 ** ((note?.trimDb ?? 0) / 20) * (bow === 3 ? 0.67 : 1))
     amp.connect(amplitude).connect(link.fader).connect(voice.input)
     if (friction) {
       const src = ctx.createBufferSource(),
@@ -218,6 +218,7 @@ export function createAcoustic(ctx: BaseAudioContext, p: Record<string, number>)
         0.108,
         (s) =>
           p.releaseSound *
+          10 ** ((note?.trimDb ?? 0) / 20) *
           (0.3 + 0.7 * velocity) *
           Math.min(1, s * 1500) *
           (Math.sin(2 * Math.PI * s * f) * Math.exp(-65 * s) * 0.1 + rng() * Math.exp(-150 * s) * 0.13),

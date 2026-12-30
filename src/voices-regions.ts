@@ -203,7 +203,7 @@ export function createInstrumentBank(
         ctx,
         t,
         gateLength,
-        (levels.get(z) ?? 1) * strength * 10 ** (z.db / 20),
+        (levels.get(z) ?? 1) * strength * 10 ** ((z.db + (note?.trimDb ?? 0)) / 20),
         Math.max(0.0002, z.attack),
         release,
       )

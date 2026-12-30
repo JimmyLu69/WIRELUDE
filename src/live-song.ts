@@ -5,7 +5,7 @@ import { renderSong, PatternCache } from './song-render.ts'
 import { joinLoop } from './audio.ts'
 
 import { RackRoute, loadImpulses } from './rack-route.ts'
-import { prepareRack, realtime, splitInserts } from './live-rack.ts'
+import { autoPrint, prepareRack, realtime, splitInserts } from './live-rack.ts'
 import { conductor } from './conductor.ts'
 import { StemStream } from './stream.ts'
 export function streamSong(p: Project) {
@@ -131,6 +131,52 @@ export class LiveSong {
   private links = new Map<string, DelayNode>()
   private master?: RackRoute
   private eco = false
+  private cached = new Map<string, string>()
+  private preparing = false
+  private nextAttempt = 0
+  diagnostics() {
+    const list = Array.from(this.strips, ([id, s]) => ({ id, ...s.rack.timing, frozen: this.cached.has(id) }))
+    if (this.master) list.push({ id: 'Master', ...this.master.timing, frozen: false })
+    return list.sort((a, b) => b.mean - a.mean)
+  }
+  async relieve(p: Project, position: (t: number) => number, valid: () => boolean) {
+    // Only cache independent tracks and leave the dry source and session editable.
+    const timeline = p.production?.timeline
+    if (
+      !timeline ||
+      this.dead ||
+      this.preparing ||
+      this.cached.size >= 2 ||
+      this.ctx.currentTime < this.nextAttempt
+    )
+      return
+    const clock = conductor(timeline, p.bpm)
+    if (clock.duration > 90) return
+    const row = this.diagnostics().find((d) => {
+      const l = timeline.lanes.find((x) => x.id === d.id)
+      return (
+        d.blocks &&
+        l &&
+        !d.frozen &&
+        l.source !== 'group' &&
+        !l.frozen &&
+        !l.mute &&
+        l.chain.some((f) => !f.bypass && f.amount) &&
+        l.chain.every((f) => !f.key && !f.ir && !f.space && realtime(f) && !latencyFrames(f))
+      )
+    })
+    if (!row) return
+    this.preparing = true
+    this.nextAttempt = this.ctx.currentTime + 8
+    this.cached.set(row.id, JSON.stringify(timeline.lanes.find((l) => l.id === row.id)!.chain))
+    try {
+      if (!(await this.sync(p, position, valid))) this.cached.delete(row.id)
+    } catch {
+      this.cached.delete(row.id)
+    } finally {
+      this.preparing = false
+    }
+  }
   quality(eco: boolean) {
     if (this.eco === eco) return
     this.eco = eco
@@ -191,6 +237,20 @@ export class LiveSong {
     if (!this.master) {
       this.master = new RackRoute(this.ctx, this.bus, true)
       this.master.node.connect(this.destination)
+    }
+    if (this.cached.size) {
+      const song = p.production!.timeline!
+      const lanes = song.lanes.map((l) => {
+        if (!this.cached.has(l.id)) return l
+        if (l.frozen || JSON.stringify(l.chain) !== this.cached.get(l.id)) {
+          this.cached.delete(l.id)
+          return l
+        }
+        const temp = { ...l }
+        autoPrint.add(temp)
+        return temp
+      })
+      p = { ...p, production: { ...p.production!, timeline: { ...song, lanes } } }
     }
     const timeline = p.production!.timeline!,
       { lanes, bars, changes } = timeline
@@ -347,7 +407,15 @@ export class LiveSong {
       s.rack.set(splitInserts(l).live, clock, t, clock.at(step), lookup(l.id), ir, l, vca)
     }
     this.master.set(master, clock, t, clock.at(step), lookup(), ir)
+    const first = !this.changes
     this.route = routing
+    if (first && this.ctx.state === 'running') {
+      await Promise.all([
+        this.master.configured(),
+        ...[...this.strips.values()].map((s) => s.rack.configured()),
+      ])
+      if (this.dead || !valid()) return
+    }
     this.changes++
     return { step, start: t, span, duration, clock }
   }

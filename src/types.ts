@@ -13,6 +13,7 @@ export type Note = {
   [motionPath]?: import('./performanceRuntime.ts').Motion
   [pedalPath]?: string[]
   [flushPath]?: string[]
+  trimDb?: number
   pan?: number
   pressure?: number
   wheel?: number

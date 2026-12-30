@@ -1,3 +1,4 @@
+import { MatchedInsert, type OpenDeck } from './matched.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { getLanguage, translate } from './i18n.ts'
 import { processorNames, type Processor, type Lane } from './production.ts'
@@ -20,6 +21,14 @@ const names: Record<string, string> = {
   spectralRepair: 'Spectral repair',
   multiband: 'Multiband mastering',
   breathControl: 'Breath control',
+  spectralDuck: 'Spectral ducking',
+  autoPhase: 'Dynamic phase alignment',
+  console: 'Analog console',
+  tapDelay: 'Multitap delay',
+  irMorph: 'Convolution morph',
+  fdn: 'Feedback delay network',
+  deRoom: 'De-reverb',
+  bandTransient: 'Multiband transient shaper',
   adaptiveNotch: 'Dynamic resonance',
   matchEq: 'Match EQ',
   earlyRoom: 'Early reflections',
@@ -69,11 +78,15 @@ export function Numeric({
   )
 }
 export function RackTools({
+  open,
+  run,
   chain,
   measure,
   lanes,
   save,
 }: {
+  open?: OpenDeck
+  run?: (fn: () => Promise<void>) => void
   chain: Processor[]
   measure?: (before: number) => Promise<AudioBuffer>
   lanes: Lane[]
@@ -130,6 +143,14 @@ export function RackTools({
     '模态共鸣',
     '录音室驱动 · 4×',
     '动态共振抑制',
+    '频谱闪避',
+    '动态相位对齐',
+    '模拟调音台',
+    '多抽头延迟',
+    '卷积空间变形',
+    '反馈延迟网络',
+    '去混响',
+    '多频段瞬态塑形',
   ]
   const caption = (n: Processor['kind']) => word(title(n), names[processorNames.indexOf(n)])
   return (
@@ -414,6 +435,9 @@ export function RackTools({
               >
                 {caption(fx.kind)}
               </button>
+              {!fx.bypass && measure && open && run && (
+                <MatchedInsert key={JSON.stringify(fx)} index={i} {...{ measure, open, run }} />
+              )}
               <button
                 title={word('Move up')}
                 disabled={!i}
@@ -538,6 +562,86 @@ export function RackTools({
                   ))}
                 </select>
               )}
+              {fx.kind === 'console' && (
+                <>
+                  <Numeric
+                    name={word('Gain') + ' dB'}
+                    min={-12}
+                    max={18}
+                    value={fx.gain ?? 6}
+                    save={(gain) => change({ gain })}
+                  />
+                  <Numeric
+                    name={word('Crosstalk', '串音')}
+                    value={fx.width ?? 0.22}
+                    save={(width) => change({ width })}
+                  />
+                </>
+              )}
+              {fx.kind === 'autoPhase' && (
+                <Numeric
+                  name="± ms"
+                  min={0.1}
+                  max={2.5}
+                  value={fx.delay ?? 2}
+                  save={(delay) => change({ delay })}
+                />
+              )}
+              {fx.kind === 'tapDelay' && (
+                <Numeric
+                  name={word('Delay') + ' (s)'}
+                  min={0.01}
+                  max={2}
+                  value={fx.at ?? 0.18}
+                  save={(at) => change({ at })}
+                />
+              )}
+              {fx.kind === 'fdn' && (
+                <>
+                  <Numeric
+                    name="RT60"
+                    min={0.1}
+                    max={12}
+                    value={fx.decay ?? 2.4}
+                    save={(decay) => change({ decay })}
+                  />
+                  <Numeric
+                    name="Hz"
+                    min={80}
+                    max={18000}
+                    value={fx.frequency ?? 6300}
+                    save={(frequency) => change({ frequency })}
+                  />
+                </>
+              )}
+              {['spectralDuck', 'deRoom', 'tapDelay', 'irMorph'].includes(fx.kind) && (
+                <Numeric
+                  name={
+                    fx.kind === 'irMorph'
+                      ? word('Room morph', '空间过渡')
+                      : fx.kind === 'tapDelay'
+                        ? word('Feedback')
+                        : word('Depth')
+                  }
+                  value={fx.depth ?? (fx.kind === 'irMorph' ? 0.5 : fx.kind === 'tapDelay' ? 0.35 : 0.7)}
+                  save={(depth) => change({ depth })}
+                />
+              )}
+              {fx.kind === 'bandTransient' &&
+                ['Low', 'Mid', 'High'].map((name, j) => (
+                  <Numeric
+                    key={name}
+                    name={word(name) + ' dB'}
+                    min={-18}
+                    max={18}
+                    value={fx.bands?.[j] ?? [3, 5, 2][j]}
+                    save={(n) => {
+                      const bands = fx.bands?.slice() ?? [3, 5, 2, 0, 0, 0, 0, 0]
+                      bands[j] = n
+                      change({ bands })
+                    }}
+                  />
+                ))}
               {fx.kind === 'adaptiveNotch' && (
                 <>
                   <Numeric
@@ -800,9 +904,16 @@ export function RackTools({
                   save={(at) => change({ at })}
                 />
               )}
-              {['sidechain', 'phase', 'compressor', 'dynamicEq', 'bandComp', ...dynamics].includes(
-                fx.kind,
-              ) && (
+              {[
+                'sidechain',
+                'phase',
+                'autoPhase',
+                'spectralDuck',
+                'compressor',
+                'dynamicEq',
+                'bandComp',
+                ...dynamics,
+              ].includes(fx.kind) && (
                 <select
                   aria-label={word('Sidechain')}
                   value={fx.key ?? ''}

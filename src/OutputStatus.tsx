@@ -120,6 +120,20 @@ export function OutputStatus({ engine }: { engine: Engine }) {
               ))}
           </details>
         )}
+        {engine.performanceLog().racks.length > 0 && (
+          <details>
+            <summary>AudioWorklet · ms</summary>
+            {engine.performanceLog().racks.map((row) => (
+              <div key={row.id}>
+                <small>
+                  {row.id} · {row.frozen ? '❄ ' : ''}
+                  {row.stage || '—'} · μ {row.mean.toFixed(3)} · max {row.peak.toFixed(2)} ·{' '}
+                  {row.invalid ? '⚠ ' + row.invalid : row.blocks}
+                </small>
+              </div>
+            ))}
+          </details>
+        )}
         {streamed && (
           <small>
             {tr('Windows / late / errors')} · {streamed.windows} / {streamed.late} / {streamed.errors}

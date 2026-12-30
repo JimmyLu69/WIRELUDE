@@ -83,7 +83,10 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
         amp = ctx.createGain()
       src.buffer = buffer
       const when = t + (off ? gate : 0)
-      src.playbackRate.value = speed * (style === 'harmonic' && !off ? 2 : 1)
+      src.playbackRate.value =
+        speed *
+        (1 + (kit && !off ? (lane.touch ?? 0) * (h.limb ?? 0) * 0.005 : 0)) *
+        (style === 'harmonic' && !off ? 2 : 1)
       if (!off && !kit && previous && ['hammer', 'pull', 'slide'].includes(style)) {
         src.playbackRate.setValueAtTime(
           speed * 2 ** (Math.max(-12, Math.min(12, previous - pitch)) / 12),
@@ -91,7 +94,7 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
         )
         src.playbackRate.exponentialRampToValueAtTime(speed, when + (style === 'slide' ? 0.094 : 0.018))
       }
-      const level = gain * 0.54 * v ** 0.84
+      const level = 10 ** ((h.trimDb ?? 0) / 20) * gain * 0.54 * v ** 0.84
       amp.gain.value = level
       if (!kit && !off && previous && h.connected && style === 'legato') {
         amp.gain.setValueAtTime(0, when)
@@ -142,8 +145,9 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
       play('close', 1)
       play('overhead', (lane.overhead ?? 0.45) + 0.2 * (lane.bleed ?? 0.12))
     } else if (piano) {
-      play('dry', Math.sqrt(1 - lane.pedal))
-      play('pedal', Math.sqrt(lane.pedal))
+      const position = h.pedal ?? lane.pedal
+      play('dry', Math.sqrt(1 - position))
+      play('pedal', Math.sqrt(position))
     } else if (id === 'archtop') {
       play('acoustic', Math.sqrt(1 - lane.position))
       play('electric', Math.sqrt(lane.position))

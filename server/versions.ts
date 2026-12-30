@@ -91,7 +91,12 @@ export function versions(dir: string) {
         if (cmd.revision !== s.revision) throw Error('Stale revision')
         const result = branchSet(tree, s.project, s.revision, cmd.author, cmd.label, cmd.brief)
         persist(result.tree)
-        return { branches: result.branches, revision: s.revision }
+        return {
+          branches: result.branches,
+          intent: result.intent,
+          feedback: result.feedback,
+          revision: s.revision,
+        }
       }
       if (cmd.action === 'save') {
         if (cmd.revision !== s.revision) throw Error('Stale revision')

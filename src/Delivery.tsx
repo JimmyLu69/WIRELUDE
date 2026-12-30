@@ -1,3 +1,5 @@
+import { parallelMap } from './deck.ts'
+import { conductor } from './conductor.ts'
 import { useState } from 'react'
 import { word as w } from './StudioTools.tsx'
 import { stemZip } from './Recorder.tsx'
@@ -30,30 +32,45 @@ export function Delivery({
         const { file } = encode(await renderMaster(p, master, undefined, rate))
         download(file, p.name + '-' + rate + ext)
       } else if (timeline) {
-        const files: { filename: string; file: Blob }[] = [],
-          tracks = []
-        for (const [index, lane] of timeline.lanes.entries()) {
-          step(index + 1 + ' / ' + timeline.lanes.length)
-          const b = await renderSong(p, { lane: lane.id, rate })
-          const { file, peak, clipped } = encode(b)
-          if (clipped && format !== 'f32')
-            throw Error(
-              lane.name + ' · ' + clipped + ' ' + w('overloads. Use Float 32.', '处超限，请改用 32 位浮点。'),
-            )
-          const filename = String(index + 1).padStart(2, '0') + '-' + lane.id + ext
-          tracks.push({
-            id: lane.id,
-            name: lane.name,
-            group: lane.parent,
-            send: lane.send,
-            filename,
-            peak,
-            clipped,
-            frames: b.length,
-            source: lane.source,
-          })
-          files.push({ filename, file })
-        }
+        const bytes = conductor(timeline, p.bpm).duration * rate * 8
+        const limit = Math.min(
+          3,
+          Math.max(1, Math.floor((128 * 1024 ** 2) / (bytes * 3))),
+          Math.max(1, (navigator.hardwareConcurrency || 2) - 1),
+        )
+        let done = 0
+        const rendered = await parallelMap(
+          timeline.lanes,
+          async (lane, index) => {
+            const b = await renderSong(p, { lane: lane.id, rate })
+            const { file, peak, clipped } = encode(b)
+            if (clipped && format !== 'f32')
+              throw Error(
+                lane.name +
+                  ' · ' +
+                  clipped +
+                  ' ' +
+                  w('overloads. Use Float 32.', '处超限，请改用 32 位浮点。'),
+              )
+            const filename = String(index + 1).padStart(2, '0') + '-' + lane.id + ext
+            const track = {
+              id: lane.id,
+              name: lane.name,
+              group: lane.parent,
+              send: lane.send,
+              filename,
+              peak,
+              clipped,
+              frames: b.length,
+              source: lane.source,
+            }
+            step(++done + ' / ' + timeline.lanes.length)
+            return { track, file }
+          },
+          limit,
+        )
+        const files = rendered.map((x) => ({ filename: x.track.filename, file: x.file }))
+        const tracks = rendered.map((x) => x.track)
         files.push({
           filename: 'manifest.json',
           file: new Blob([

@@ -10,6 +10,12 @@ export type Passage = {
   lastBar?: number
   parts?: (typeof voiceParts)[number][]
   preserveMelody?: boolean
+  exclude?: string[]
+  drumKeys?: number[]
+  protectedKeys?: number[]
+  direction?: 'denser' | 'sparser' | 'trim' | 'groove' | 'punch' | 'air'
+  gainDb?: number
+  followPitch?: number
   from?: number
   to?: number
 }
@@ -36,6 +42,17 @@ export function passage<T extends Passage>(p: Project, score: Score, opts: T): T
   return { ...opts, from, to }
 }
 export function includesVoice(o: Passage, role: string, track?: string) {
+  if (
+    o.exclude?.some(
+      (k) =>
+        k === track ||
+        k === role ||
+        (k === 'drums' && role === 'rhythm') ||
+        (k === 'pad' && role === 'accompaniment') ||
+        (k === 'lead' && role === 'melody'),
+    )
+  )
+    return false
   if (o.preserveMelody && (role === 'melody' || track === 'lead')) return false
   return (
     !o.parts?.length ||

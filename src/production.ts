@@ -64,6 +64,14 @@ export const processorNames = [
   'modalBody',
   'studioDrive',
   'adaptiveNotch',
+  'spectralDuck',
+  'autoPhase',
+  'console',
+  'tapDelay',
+  'irMorph',
+  'fdn',
+  'deRoom',
+  'bandTransient',
 ] as const
 export const voices = [
   'piano',
@@ -183,6 +191,7 @@ const note = z
     step: number(0, 16384),
     length: number(0.01, 16384),
     velocity: number(0.001, 1),
+    trimDb: number(-48, 18).optional(),
     expression: z
       .array(z.object({ at: number(0, 16384), bend: number(-48, 48), pressure: unit, tone: unit }).strict())
       .max(128)
@@ -286,7 +295,13 @@ export function sourceNotes(p: Project, l: Lane, c: Clip): PerformanceNote[] {
   return (
     p.tracks
       .find((t) => t.id === l.from)
-      ?.notes.map(({ pitch, step, length, velocity }) => ({ pitch, step, length, velocity })) ?? []
+      ?.notes.map(({ pitch, step, length, velocity, trimDb }) => ({
+        pitch,
+        step,
+        length,
+        velocity,
+        ...(trimDb != null ? { trimDb } : {}),
+      })) ?? []
   )
 }
 export function replaceRegion(p: Project, edit: RegionEdit) {
@@ -334,6 +349,7 @@ const laneSchema = z
     chain,
     style: z.enum(styles),
     human: unit,
+    touch: unit.optional(),
     polyphony: number(1, 128).int().optional(),
     voiceMode: z.enum(['quietest', 'rotate', 'reuse', 'mono', 'strings']).optional(),
     voiceOffsets: z.array(number(-24, 24).int()).min(1).max(128).optional(),
@@ -583,6 +599,7 @@ export function acousticBand(p: Project): NonNullable<Production['timeline']> {
       l.pan = t.id === 'lead' ? -0.14 : t.id === 'pad' ? 0.14 : 0
       l.style = t.id === 'bass' ? 'finger' : t.id === 'lead' ? 'legato' : 'natural'
       l.room = 0.08
+      l.touch = 0.52
       l.mute = t.muted
       l.solo = t.solo
       return l

@@ -188,6 +188,7 @@ try {
     src.buffer = dry
     src.connect(rack.node).connect(ctx.destination)
     rack.set(chain, conductor({ bars: 1 }, 120), 0, 0)
+    await rack.configured()
     src.start()
     const result = await ctx.startRendering()
     for (const fx of chain) processEffect(dry, fx)
@@ -227,6 +228,7 @@ try {
       signal.connect(inlet)
       route.node.connect(session.destination)
       route.set(list, conductor({ bars: 1 }, 120), 0, 0, () => undefined, new Map([['room', ir]]))
+      await route.configured()
       signal.start()
       const actual = await session.startRendering()
       for (const fx of list) {

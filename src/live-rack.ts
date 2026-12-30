@@ -7,7 +7,9 @@ import type { Lane, Processor } from './production.ts'
 
 export const realtime = (p: Processor) =>
   kernelKinds.includes(p.kind) || rooms.includes(p.kind) || stageKinds.includes(p.kind)
+export const autoPrint = new WeakSet<Lane>()
 export function splitInserts(l: Lane) {
+  if (autoPrint.has(l)) return { print: l.chain.filter((f) => !f.bypass), live: [] }
   if (l.frozen) return { print: [], live: [] }
   const at = l.chain.findLastIndex((f) => !f.bypass && !realtime(f)) + 1
   return { print: l.chain.slice(0, at).filter((f) => !f.bypass), live: l.chain.slice(at).filter(realtime) }
@@ -59,20 +61,23 @@ class WLStrip extends AudioWorkletProcessor{
  this.banks.push({w,rooms:[],l:new Float32Array(w.memory.buffer,w.samples(),128),r:new Float32Array(w.memory.buffer,w.samples()+512,128),io:new Float32Array(w.memory.buffer,w.samples(),512),params:new Float32Array(w.memory.buffer,w.params(),384),n:0})
  }
  this.bank=0;this.active=false;this.left=this.right=this.send=0;this.fade=0;this.ms=Math.ceil(sampleRate*.008)
+ this.peak=0;this.elapsed=0;this.count=0;this.bad=0;this.hot='';this.hotTime=0
+ this.time=typeof performance!=='undefined'&&performance.now?()=>performance.now():()=>Date.now()
  this.eco=false;this.at=0;this.pending=null;this.f=null
  this.port.onmessage=({data})=>{if(data.stop)this.dead=true;else if(data.eco!==undefined)this.eco=data.eco;else{
  if(data.fx!==this.prepared){
   this.prepared=data.fx
-  this.rooms=data.rooms.map(item=>({at:item.at,render:(item.stage?stageFactory:roomFactory)(sampleRate,item.fx)}))
+  this.rooms=data.rooms.map(item=>({at:item.at,render:(item.stage?stageFactory:roomFactory)(sampleRate,item.fx),kind:item.fx.kind}))
  }
  data.rooms=this.rooms
  this.pending=data
+ this.port.postMessage({loaded:data.serial})
  }}
  }
  load(d){
  if(d.params&&d.fx!==this.fx){this.fx=d.fx;
  const b=this.banks[1-this.bank]
- b.params.set(d.params);b.n=d.params.length/16;b.rooms=d.rooms
+ b.w.reset();b.params.set(d.params);b.n=d.params.length/16;b.rooms=d.rooms
  this.fade=this.ms
  }
  this.f=d.f;this.frames=d.frames;this.at=d.at
@@ -94,7 +99,9 @@ class WLStrip extends AudioWorkletProcessor{
  for(let idx=0;idx<b.rooms.length;idx++){
  const room=b.rooms[idx]
  if(room.at>start)b.w.process(n,room.at,+this.eco,start)
+ const stamp=this.count%16===0?this.time():-1
  room.render(b.l,b.r,n,keyL,keyR,(currentFrame-this.at)/sampleRate)
+ if(stamp>=0){const duration=this.time()-stamp;if(duration>this.hotTime){this.hotTime=duration;this.hot=room.kind}}
  start=room.at+1
  }
  if(b.n>start)b.w.process(n,b.n,+this.eco,start)
@@ -105,6 +112,7 @@ class WLStrip extends AudioWorkletProcessor{
  if(this.dead||n>128)return false
  if(this.pending&&currentFrame+n>this.pending.frame&&!this.fade){this.load(this.pending);this.pending=null}
  if(!this.active)return true
+ const begin=this.time()
  const b=this.banks[this.bank],next=this.banks[1-this.bank]
  this.fill(b,input[0],input[1]||input[0],key[0],key[1]||key[0],n)
  if(this.fade)this.fill(next,input[0],input[1]||input[0],key[0],key[1]||key[0],n)
@@ -120,8 +128,15 @@ class WLStrip extends AudioWorkletProcessor{
  const a=changing?this.fade/this.ms:1
  l[i]=(b.io[i]*a+next.io[i]*(1-a))*this.left
  r[i]=(b.io[i+128]*a+next.io[128+i]*(1-a))*this.right
+ if(!Number.isFinite(l[i])||!Number.isFinite(r[i])){l[i]=r[i]=0;this.bad++}
  if(outputs.length>1){outputs[1][0][i]=l[i]*this.send;outputs[1][1][i]=r[i]*this.send}
  if(this.fade>0&&!--this.fade)this.bank=1-this.bank
+ }
+ const ms=Math.max(0,this.time()-begin)
+ this.peak=Math.max(this.peak,ms);this.elapsed+=ms
+ if(++this.count===256){
+ this.port.postMessage({mean:this.elapsed/256,peak:this.peak,invalid:this.bad,stage:this.hot,stageMs:this.hotTime})
+ this.count=this.peak=this.elapsed=this.bad=this.hotTime=0;this.hot=''
  }
  return true
  }
@@ -143,6 +158,28 @@ export function prepareRack(c: AudioContext) {
 }
 export class LiveRack {
   node: AudioWorkletNode
+  private serial = 0
+  private loaded = 0
+  private waiters = new Set<() => void>()
+  async configured() {
+    if (this.loaded === this.serial) return
+    await new Promise<void>((resolve, reject) => {
+      const id = this.serial
+      const ready = () => {
+        if (this.loaded >= id) {
+          clearTimeout(t)
+          this.waiters.delete(ready)
+          resolve()
+        }
+      }
+      const t = setTimeout(() => {
+        this.waiters.delete(ready)
+        reject(Error('AudioWorklet rack did not acknowledge its settings'))
+      }, 3000)
+      this.waiters.add(ready)
+    })
+  }
+  timing = { mean: 0, peak: 0, invalid: 0, stage: '', stageMs: 0, blocks: 0 }
   private last = ''
   private lastFx = ''
   private outstanding: Float32Array | undefined
@@ -158,8 +195,29 @@ export class LiveRack {
       outputChannelCount: master ? [2] : [2, 2],
       processorOptions: { mod: kernelModule() },
     })
+    this.node.port.onmessage = ({ data }) => {
+      if (data.loaded) {
+        this.loaded = data.loaded
+        for (const done of this.waiters) done()
+        return
+      }
+      this.timing = {
+        ...data,
+        invalid: this.timing.invalid + data.invalid,
+        blocks: this.timing.blocks + 256,
+        stage: data.stage || this.lastFxKinds,
+      }
+    }
+  }
+  private lastFxKinds = ''
+  private remember(chain: Processor[]) {
+    this.lastFxKinds = chain
+      .filter((f) => !f.bypass)
+      .map((f) => f.kind)
+      .join(' + ')
   }
   set(chain: Processor[], clock: Conductor, time: number, offset: number, l?: Lane, vca?: Lane) {
+    this.remember(chain)
     chain = chain.map((f) => clockStage(f, clock))
     const fx = JSON.stringify(chain)
     const sig = JSON.stringify([
@@ -183,6 +241,7 @@ export class LiveRack {
     }
     const frame = Math.round(time * this.c.sampleRate)
     this.node.port.postMessage({
+      serial: ++this.serial,
       params: this.outstanding,
       fx,
       rooms: chain.flatMap((f, at) =>

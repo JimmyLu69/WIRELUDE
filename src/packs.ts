@@ -533,7 +533,12 @@ export async function renderPack(lane: Lane, notes: Hit[], frames: number, rate:
         const transition = Math.min(gate * 0.4, 0.022 + span * 0.003)
         const distance = pack === 'virtuosity' ? (lane.micAlign ?? 0) * attackOffset(src.buffer) : 0
         const time = Math.max(0, h.t - start / ctx.sampleRate + delay),
-          g = cal.trim * level * (pack === 'virtuosity' ? 0.32 : 0.58) * h.v ** 0.65
+          g =
+            10 ** ((h.trimDb ?? 0) / 20) *
+            cal.trim *
+            level *
+            (pack === 'virtuosity' ? 0.32 : 0.58) *
+            h.v ** 0.65
         amp.gain.value = g
         if (connected) {
           amp.gain.setValueAtTime(0, time)

@@ -2,6 +2,7 @@ import { laneOrder, type Lane, type Processor } from './production.ts'
 // Intrinsic latency only. Musical echoes, IR onset and pre-delay are intentional.
 // The offline linear-phase equalizer removes its group delay internally.
 export function latencyFrames(f: Processor) {
+  if (!f.bypass && f.amount && f.kind === 'autoPhase') return 128
   return !f.bypass && f.amount && f.kind === 'studioDrive' ? 4 : 0
 }
 export function alignment(lanes: Lane[], master: Processor[]) {

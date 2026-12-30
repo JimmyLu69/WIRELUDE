@@ -82,6 +82,7 @@ function Preview({ c, l, p }: { c: Clip; l: Lane; p: Project }) {
   return <canvas ref={canvas} width={480} height={34} />
 }
 type Props = {
+  open: import('./matched.tsx').OpenDeck
   listen: (b: AudioBuffer) => void
   p: Project
   prod: Production
@@ -92,7 +93,7 @@ type Props = {
   seek: (step: number) => void
 }
 import { localPrints, directSong } from './live-song.ts'
-export function ProductionTimeline({ p, prod, save, run, fail, position, seek, listen }: Props) {
+export function ProductionTimeline({ p, prod, save, run, fail, position, seek, listen, open }: Props) {
   const song = prod.timeline
   const [source, selectSource] = useState<Lane['source']>('piano')
   const drag = useRef<{ clip: Clip; pointer: number; x: number; edge: number; result?: Clip }>(undefined)
@@ -977,6 +978,11 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
                             save={(v) => change({ [k]: v })}
                           />
                         ))}
+                      <Numeric
+                        name={w('Player detail', '演奏细节')}
+                        value={l.touch ?? 0}
+                        save={(touch) => change({ touch })}
+                      />
                       {(['human', 'room', 'pedal', 'position', 'noise'] as const).map((k, i) => (
                         <Numeric
                           key={k}
@@ -1154,6 +1160,7 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
                   {w('Effects')} · {l.chain.length}
                 </summary>
                 <RackTools
+                  {...{ open, run }}
                   lanes={lanes.filter((n) => n !== l)}
                   chain={l.chain}
                   measure={(i) =>

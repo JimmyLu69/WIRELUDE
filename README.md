@@ -12,6 +12,8 @@ Build a patch in the browser, lock a track and ask Codex, Claude Code or another
   <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
 </picture>
 
+**[WIRELUDE 2.5.0](docs/2.5.md)** · Open **Production → Live** to try a drum and bass variation at the next bar, or switch a game score from exploration to combat and export the synchronized layers. **Versions** compares A/B/C at matched loudness and lets you keep individual drum parts. Run `npm run doctor` to check the local MCP connection.
+
 **[WIRELUDE 2.4.0](docs/2.4.md)** · In **Production → Versions**, try “Keep the melody. Vary the last four bars of drums.” Audition up to three takes and keep the notes you like. Explore a four-piece sampled band, six convolution spaces, dynamic resonance control and Match EQ. [Download the portable editor](https://github.com/JimmyLu69/WIRELUDE/releases/download/v2.4.0/Wirelude.html)
 
 **[WIRELUDE 2.3.1](docs/2.3.md#edit-one-repeat-in-231)** · Split a clip or start from the current mix, then use any of the six composition tools on a selected passage. Compare an edit to the second repeat while the original arrangement stays intact. Rose Pad notes and cobalt audio cables now work in both appearances.
@@ -51,6 +53,8 @@ npm start
 Open [the patch canvas](http://127.0.0.1:4317/#modular) and press Play. In a second terminal, run `npm run cli -- read` from this folder to inspect the shared session. See [AGENTS.md](AGENTS.md) for the MCP editing protocol. To use the standalone editor without the local server, open `dist/Wirelude.html` after building.
 
 ### 中文指南
+
+**[2.5.0](docs/2.5.md)** · 进入「制作 → 现场」试试鼓和贝斯合奏，或在游戏配乐里切换探索和战斗，导出 Unity 和 Godot 分层包。在「版本」里输入“贝斯和主旋律都别动，只改最后四小节的军鼓”，可以等响对比 A/B/C，再挑出喜欢的声部。
 
 **[2.4.0](docs/2.4.md)** · 在「制作 → 版本」输入“保留主旋律，给最后四小节的鼓做三个版本”。点「生成变奏」，试听后合并，勾选想保留的音符。也可以从「实录乐队」开始，试试六种卷积空间、动态共振抑制和匹配均衡。[下载单文件版](https://github.com/JimmyLu69/WIRELUDE/releases/download/v2.4.0/Wirelude.html)
 

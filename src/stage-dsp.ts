@@ -7,11 +7,139 @@ export const stageKinds = [
   'modalBody',
   'studioDrive',
   'adaptiveNotch',
+  'autoPhase',
+  'irMorph',
+  'fdn',
+  'tapDelay',
 ]
 // Pure factory, also embedded in the worklet. Keep all state outside the block loop.
 export function makeStage(sr: number, p: Clocked) {
   const k = p.kind,
     mix = p.amount
+  if (k === 'autoPhase') {
+    // A 128-frame lookahead permits advancing a late microphone. Search both
+    // polarities against a smoothed history, then slew the selected delay.
+    const l = new Float32Array(1024),
+      r = new Float32Array(1024),
+      key = new Float32Array(1024)
+    let pos = 0,
+      shift = 0,
+      target = 0,
+      polarity = 1,
+      pol = 1
+    const limit = Math.min(120, Math.max(1, Math.round((Math.abs(p.delay ?? 2) * sr) / 1000)))
+    return (L: Float32Array, R: Float32Array, n: number, KL?: Float32Array, KR?: Float32Array) => {
+      for (let i = 0; i < n; i++) {
+        const w = pos & 1023
+        l[w] = L[i]
+        r[w] = R[i]
+        key[w] = KL ? ((KL[i] ?? 0) + (KR?.[i] ?? KL[i] ?? 0)) * 0.5 : L[i]
+        if (pos >= 640 && pos % 512 === 0) {
+          let best = 0
+          for (let lag = -limit; lag <= limit; lag++) {
+            let xy = 0,
+              xx = 1e-9,
+              yy = 1e-9
+            for (let j = 128; j < 512; j += 4) {
+              const u = (pos - j - lag) & 1023
+              const x = KL ? (l[u] + r[u]) * 0.5 : r[u],
+                y = key[(pos - j) & 1023]
+              xx += x * x
+              yy += y * y
+              xy += x * y
+            }
+            const c = xy / Math.sqrt(xx * yy),
+              rank = Math.abs(c) - 0.0002 * Math.abs(lag)
+            if (rank > best && rank > 0.55) {
+              target = lag
+              polarity = c < 0 ? -1 : 1
+              best = rank
+            }
+          }
+        }
+        shift += (target - shift) * 0.018
+        pol += (polarity - pol) * 0.02
+        const b = pos - 128,
+          u = b - shift,
+          a = Math.floor(u),
+          f = u - a
+        const left = l[b & 1023],
+          right = r[b & 1023]
+        L[i] = KL ? left + mix * (pol * (l[a & 1023] * (1 - f) + l[(a + 1) & 1023] * f) - left) : left
+        R[i] = right + mix * (pol * (r[a & 1023] * (1 - f) + r[(a + 1) & 1023] * f) - right)
+        pos++
+      }
+    }
+  }
+  if (k === 'tapDelay' || k === 'irMorph') {
+    // Two sparse stereo early-reflection impulse responses or four tempo taps.
+    const impulse = k === 'irMorph',
+      base = Math.min(2, p.at ?? 0.18)
+    const size = Math.ceil(sr * (impulse ? 0.35 : base * 3.1)) + 2
+    const lines = [new Float32Array(size), new Float32Array(size)]
+    const blend = ((p.depth ?? 0.5) * Math.PI) / 2
+    const taps = lines.map((_, c) =>
+      Array.from({ length: impulse ? 40 : 4 }, (_, j) => {
+        const room = j % 2,
+          t = Math.floor(j / 2)
+        const delay = impulse
+          ? (room ? 0.023 : 0.004) + (t + 0.26 * Math.sin(12 * j + 4 * c)) * (room ? 0.015 : 0.0032)
+          : base * [0.5, 0.75, 1.5, 2][j]
+        const level = impulse
+          ? Math.exp(-0.13 * t) *
+            (room ? Math.sin(blend) : Math.cos(blend)) *
+            (Math.sin(j * 35 + c * 3.3) > 0 ? 0.36 : -0.36)
+          : [0.49, 0.37, 0.25, 0.16][j]
+        return { delay: Math.max(1, Math.round(delay * sr)), level }
+      }),
+    )
+    let pos = 0
+    return (L: Float32Array, R: Float32Array, n: number) => {
+      for (let i = 0; i < n; i++) {
+        for (let c = 0; c < 2; c++) {
+          const x = c ? R : L
+          let wet = 0
+          for (let j = 0; j < taps[c].length; j++) {
+            const tap = taps[c][j],
+              bank = lines[impulse ? c : c ^ (j % 2)]
+            wet += tap.level * bank[(pos + size - tap.delay) % size]
+          }
+          lines[c][pos] = x[i] + (impulse ? 0 : Math.tanh(wet) * 0.69 * (p.depth ?? 0.35))
+          x[i] = x[i] * (1 - 0.48 * mix) + wet * mix
+        }
+        if (++pos === size) pos = 0
+      }
+    }
+  }
+  if (k === 'fdn') {
+    const times = [0.0233, 0.0299, 0.0323, 0.0371, 0.0411, 0.0437, 0.0481, 0.0533]
+    const lines = times.map((t) => new Float32Array(Math.ceil(t * sr) | 1))
+    const decay = times.map((t) => 10 ** ((-3 * t) / (p.decay ?? 2.4))),
+      memory = new Float32Array(8),
+      indices = new Uint32Array(8)
+    const damping = 1 - Math.exp((-2 * Math.PI * (p.frequency ?? 6300)) / sr)
+    return (L: Float32Array, R: Float32Array, n: number) => {
+      for (let i = 0; i < n; i++) {
+        let sum = 0,
+          wl = 0,
+          wr = 0
+        for (let j = 0; j < 8; j++) {
+          const v = lines[j][indices[j]]
+          memory[j] += (v - memory[j]) * damping
+          sum += memory[j]
+          if (j & 1) wr += j & 2 ? -v : v
+          else wl += j & 4 ? -v : v
+        }
+        for (let j = 0; j < 8; j++) {
+          // Orthogonal Householder feedback. Each line has its own RT60 factor.
+          lines[j][indices[j]] = (j & 1 ? R[i] : L[i]) * 0.32 + (memory[j] - 0.25 * sum) * decay[j]
+          if (++indices[j] === lines[j].length) indices[j] = 0
+        }
+        L[i] = L[i] * (1 - 0.52 * mix) + wl * 0.62 * mix
+        R[i] = R[i] * (1 - 0.52 * mix) + wr * 0.62 * mix
+      }
+    }
+  }
   if (k === 'adaptiveNotch') {
     // Nine parallel constant-skirt bandpass detectors. Stereo-linked attenuation
     // follows peaks above both the threshold and their local spectral neighbours.

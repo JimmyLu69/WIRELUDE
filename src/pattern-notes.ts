@@ -7,6 +7,7 @@ export const MAX_NOTES = 512
 const drumPitches = new Set([36, 38, 42, 46])
 const value = (min: number, max: number) => z.number().finite().min(min).max(max)
 export const expressions = {
+  trimDb: value(-48, 18).optional(),
   pan: z.number().min(-1).max(1).optional(),
   pressure: z.number().min(0).max(1).optional(),
   wheel: z.number().min(0).max(1).optional(),

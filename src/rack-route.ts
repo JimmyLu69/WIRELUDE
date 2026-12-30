@@ -65,6 +65,14 @@ export class RackRoute {
   get node() {
     return this.tail.node
   }
+  async configured() {
+    await Promise.all([this.tail, ...this.prefix.map((p) => p.processor)].map((p) => p.configured()))
+  }
+  get timing() {
+    return [this.tail, ...this.prefix.map((p) => p.processor)]
+      .map((p) => p.timing)
+      .sort((a, b) => b.mean - a.mean)[0]
+  }
   quality(eco: boolean) {
     for (const r of [this.tail, ...this.prefix.map((p) => p.processor)]) r.node.port.postMessage({ eco })
   }

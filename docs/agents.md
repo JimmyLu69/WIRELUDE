@@ -1,5 +1,17 @@
 # WIRELUDE 本机 Agent 接入指南
 
+## 2.5 接入自检和局部修改
+
+从仓库根目录运行 `npm run dev`，在另一个终端运行 `npm run doctor`。后者启动独立的 stdio 探针，核对工作区版本、服务版本、工具数和关键工具。若客户端只显示 12 个工具，用 `npm run doctor -- --tools=12` 把实际可见数量传给探针。版本不一致时重启服务，客户端列表过旧时重连 MCP。`wirelude_read` 的 `connection` 返回桥接进程和服务的版本，工作站的诊断页会显示最近一次读取。探针无法自动读取另一个客户端缓存的工具列表。
+
+先调用 `wirelude_read`，再用当前的 `revision` 调用 `wirelude_branch`。下面的示例假定当前修订号为 12。
+
+```json
+{"revision":12,"author":"Studio","label":"Snare","brief":"贝斯和主旋律都别动，只改最后四小节的军鼓"}
+```
+
+检查返回的 `intent`、`feedback` 和 `branches`。指定增益通常只产生一个方案。用 `wirelude_versions` 传入候选的 `id` 和 `merge: true`，先检查 `conflicts`，再将 `edits` 作为草稿提交审阅。遇到未处理草稿，先让创作者决定如何处理。[合奏与游戏配乐](2.5.md)
+
 ## 2.3 结构、创作与试听
 
 新版提供 40 个 MCP 工具。启动新版工作站，重连 stdio 客户端，先调用 `wirelude_read` 取得最新 `revision`。下表中的工具都只读。Node 客户端使用相同方法的驼峰拼写，例如 `createVariations(revision, options)`。
