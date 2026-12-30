@@ -90,7 +90,7 @@ function Reading({ node }: { node: PatchNode }) {
                 fill={
                   bin.pitch + 12 * node.params.octave + node.params.transpose === pitch
                     ? 'var(--mint)'
-                    : '#a691e9'
+                    : 'var(--lead)'
                 }
               >
                 <title>{noteName(bin.pitch) + ' · ' + bin.peak.toFixed(3)}</title>
@@ -474,7 +474,7 @@ function WaveScrub({
           width: '100%',
           height: 70,
           display: 'block',
-          background: '#11191c',
+          background: 'var(--fill)',
           cursor: 'crosshair',
           touchAction: 'none',
         }}
@@ -501,18 +501,18 @@ function WaveScrub({
           if (e.currentTarget.hasPointerCapture(e.pointerId)) seek(v)
         }}
       >
-        <path d={wave} stroke="#b1cacb" />
+        <path d={wave} stroke="var(--secondary)" />
         {points.map((pt, i) => (
           <rect
             key={i}
             x={pt.start * 256}
             width={pt.length * 256}
             height={60}
-            fill={hovered === i ? '#58e1b744' : 'transparent'}
-            stroke="#6bbda688"
+            fill={hovered === i ? 'var(--tint)' : 'transparent'}
+            stroke="var(--blue)"
           />
         ))}
-        <line x1={position * 256} x2={position * 256} y2="60" stroke="#ffca72" />
+        <line x1={position * 256} x2={position * 256} y2="60" stroke="var(--drums)" />
       </svg>
       <div className="pt-row">
         <small>{(position * source.duration).toFixed(2)} s</small>
@@ -620,7 +620,7 @@ function Slots(props: Props) {
             aria-pressed={tab === i}
             style={{
               color: active === i + 1 ? 'var(--mint)' : 'inherit',
-              outline: tab === i ? '1px solid #8b949e' : 'none',
+              outline: tab === i ? '1px solid var(--secondary)' : 'none',
             }}
             onClick={() => choose(i)}
           >

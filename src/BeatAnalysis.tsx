@@ -27,7 +27,7 @@ type Props = {
 }
 export const cutMime = 'text/x-wirelude-section'
 const seconds = (n: number) => n.toFixed(3)
-const palette = ['#c897fc', '#69dfb2', '#78b6ef', '#e6ae6f', '#ed89ad']
+const palette = ['var(--lead)', 'var(--pad)', 'var(--blue)', 'var(--drums)', 'var(--warning)']
 export function insertSection(node: PatchNode, cut: Cut, at: number, set: Props['set'], pick: Props['pick']) {
   const { id, slots } = saveCut(node, cut)
   const row = blocks(node)
@@ -49,7 +49,7 @@ function Wave({ source, region }: { source: AudioBuffer; region: Cut }) {
     >
       <path
         d={peaks.map((x, i) => 'M' + i + ' ' + (25 - 24 * x) + 'v' + Math.max(0.5, 48 * x)).join(' ')}
-        stroke="#bceacb"
+        stroke="var(--pad)"
       />
     </svg>
   )
@@ -149,7 +149,7 @@ export function BeatAnalysis({ node, sample, notify, set, index, pick }: Props) 
         <div
           role="group"
           aria-label={key}
-          style={{ height: 22, position: 'relative', overflow: 'hidden', background: '#141c24' }}
+          style={{ height: 22, position: 'relative', overflow: 'hidden', background: 'var(--fill)' }}
         >
           {cuts.map((cut, j) => {
             if (cut.start >= visible.end || cut.end <= visible.start) return null
@@ -171,14 +171,15 @@ export function BeatAnalysis({ node, sample, notify, set, index, pick }: Props) 
                   height: '100%',
                   borderRadius: 0,
                   border: 0,
-                  borderRight: '1px solid #17232e',
+                  borderRight: '1px solid var(--panel)',
                   padding: 0,
                   minWidth: 0,
                   minHeight: 0,
                   overflow: 'hidden',
                   fontSize: 10,
-                  background: palette[i] + (on ? 'ff' : j % 2 ? '49' : '2c'),
-                  color: on ? '#11202d' : 'white',
+                  background:
+                    'color-mix(in srgb,' + palette[i] + ' ' + (on ? 42 : j % 2 ? 19 : 9) + '%,transparent)',
+                  color: 'var(--ink)',
                 }}
                 onClick={(e) => choose(cut, name, e.shiftKey)}
                 draggable
@@ -200,7 +201,14 @@ export function BeatAnalysis({ node, sample, notify, set, index, pick }: Props) 
     <span
       ref={cursor}
       aria-hidden="true"
-      style={{ position: 'absolute', pointerEvents: 'none', top: 0, bottom: 0, width: 2, background: '#fff' }}
+      style={{
+        position: 'absolute',
+        pointerEvents: 'none',
+        top: 0,
+        bottom: 0,
+        width: 2,
+        background: 'var(--ink)',
+      }}
     />
   )
   return (
@@ -215,7 +223,7 @@ export function BeatAnalysis({ node, sample, notify, set, index, pick }: Props) 
         Set Bars to the length of the source. Beats snap to nearby attacks. Shift-click to extend a range.
       </small>
       <div style={{ display: 'grid', gap: 2 }}>
-        <div style={{ marginLeft: 59, height: 50, position: 'relative', background: '#141c24' }}>
+        <div style={{ marginLeft: 59, height: 50, position: 'relative', background: 'var(--fill)' }}>
           <Wave source={sample} region={visible} />
           <div
             style={{
@@ -223,7 +231,7 @@ export function BeatAnalysis({ node, sample, notify, set, index, pick }: Props) 
               insetBlock: 0,
               left: at(active.start) * 100 + '%',
               width: (at(active.end) - at(active.start)) * 100 + '%',
-              background: '#a2fa9045',
+              background: 'var(--tint)',
             }}
           />
           {playing === 'Region' && playhead}
@@ -280,13 +288,13 @@ export function BeatAnalysis({ node, sample, notify, set, index, pick }: Props) 
                 void preview('Remix', (p.reverse ? plan.frames - part.at - part.size : part.at) / plan.frames)
               }}
               style={{
-                background: pos === index ? '#3a6752' : '#152626',
+                background: pos === index ? 'var(--tint)' : 'var(--fill)',
                 flex: size,
                 minWidth: 0,
                 borderRadius: 0,
                 padding: 0,
                 border: 0,
-                borderRight: '1px solid #111',
+                borderRight: '1px solid var(--line)',
                 transform: id < 0 !== !!p.reverse ? 'scaleX(-1)' : undefined,
               }}
             >

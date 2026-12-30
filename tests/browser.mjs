@@ -160,13 +160,16 @@ try {
   assert.equal(await p.getByLabel('LFO routing').inputValue(), 'volume')
   await action(p, () => p.getByRole('slider', { name: 'Cutoff' }).press('ArrowRight'))
   await action(p, async () => {
-    await p.getByLabel('Tempo').fill('106')
-    await p.getByLabel('Tempo').press('Enter')
+    await p.getByLabel('Tempo', { exact: true }).fill('106')
+    await p.getByLabel('Tempo', { exact: true }).press('Enter')
   })
-  await eventually(async () => (await peer.getByLabel('Tempo').inputValue()) === '106', 'peer tempo update')
+  await eventually(
+    async () => (await peer.getByLabel('Tempo', { exact: true }).inputValue()) === '106',
+    'peer tempo update',
+  )
   await p.reload()
   await p.waitForSelector('.lanes')
-  assert.equal(await p.getByLabel('Tempo').inputValue(), '106')
+  assert.equal(await p.getByLabel('Tempo', { exact: true }).inputValue(), '106')
   assert.equal(await p.getByLabel('LFO routing').inputValue(), 'volume')
   console.log('Shared state: undo, redo, lock, modulation, parameters, tempo, refresh')
   await button(p, 'Select Drums').click()

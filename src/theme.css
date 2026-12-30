@@ -1,0 +1,80 @@
+/* Appearance and platform materials. Keep the content plane opaque. */
+:root {
+  color-scheme: light;
+  font-family: -apple-system, BlinkMacSystemFont, Inter, 'Segoe UI', 'Microsoft Yahei', sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  font-synthesis: none;
+  --ink: #1c1d21;
+  --secondary: #5d616b;
+  --dim: #686e79;
+  --line: #1a21301c;
+  --rail: #d8dce4;
+  --bg: #eef0f5;
+  --panel: #fafafc;
+  --surface: #fff;
+  --selected: #fff;
+  --fill: #76768619;
+  --blue: #0066d7;
+  --action: #0071e3;
+  --mint: var(--blue);
+  --accent: var(--blue);
+  --tint: color-mix(in srgb, var(--blue) 10%, transparent);
+  --glass: #ffffffe8;
+  --shadow: 0 12px 50px #15294720, 0 2px 7px #0a112017;
+  --lift: 0 2px 5px #1d273208, 0 1px 2px #1d273209, inset 0 1px #ffffff4d;
+  --mono: 'IBM Plex Mono', ui-monospace, Consolas, monospace;
+  --side: clamp(310px, 23.6vw, 390px);
+  --label: clamp(212px, 16vw, 254px);
+  --drums: #cc560f;
+  --bass: #096fd4;
+  --lead: #8c48d7;
+  --pad: #00847b;
+  --warning: #c83d2e;
+  --ok: #21ad57;
+  --fog: #ffffffba;
+  --cap: linear-gradient(155deg, #fff 20%, #edf0f5 90%);
+  --cap-shadow: 0 2px 4px #202b3a30, 0 0 0 1px #1b2b4514, inset 0 1px 1px #fff;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --ink: #f5f5f7;
+  --secondary: #bec1ca;
+  --dim: #a4a8b4;
+  --line: #ffffff22;
+  --rail: #484851;
+  --bg: #121215;
+  --panel: #1c1c1f;
+  --surface: #29292d;
+  --selected: #48484e;
+  --fill: #a7a7be20;
+  --blue: #64afff;
+  --action: #0674e6;
+  --glass: #252529ed;
+  --shadow: 0 12px 50px #0007, 0 2px 6px #0004;
+  --lift: 0 3px 6px #0002, inset 0 1px #ffffff07;
+  --drums: #ffa466;
+  --bass: #65b1ff;
+  --lead: #c39aff;
+  --pad: #54dccb;
+  --warning: #ff9588;
+  --ok: #30d159;
+  --fog: #1c1c1ec9;
+  --cap: linear-gradient(155deg, #515158, #303035);
+  --cap-shadow: 0 2px 4px #0009, 0 0 0 1px #0004, inset 0 1px 1px #ffffff40;
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  :root[data-theme='dark'] {
+    --fog: var(--panel);
+    --glass: var(--surface);
+  }
+}
+@media (prefers-contrast: more) {
+  :root,
+  :root[data-theme='dark'] {
+    --line: color-mix(in srgb, var(--ink) 38%, transparent);
+    --secondary: var(--ink);
+    --dim: var(--ink);
+  }
+}

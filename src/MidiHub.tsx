@@ -483,7 +483,7 @@ export function MidiKeys({ router, node, playing, notify }: Panel) {
     }
   }, [router, octave, playing, notify])
   return (
-    <div className="pt-box">
+    <div className="pt-box" data-midi-keys>
       <div className="pt-row">
         <button disabled={octave === 0} onClick={() => oct(octave - 1)}>
           −

@@ -77,9 +77,14 @@ function Recording({ node, patch, project, set }: Props) {
             role="img"
             aria-label="Source recording and selected region"
             viewBox="0 0 320 64"
-            style={{ width: '100%', display: 'block', background: '#161a1e' }}
+            style={{ width: '100%', display: 'block', background: 'var(--fill)' }}
           >
-            <rect x={(start * 320) / duration} width={(length * 320) / duration} height="64" fill="#285549" />
+            <rect
+              x={(start * 320) / duration}
+              width={(length * 320) / duration}
+              height="64"
+              fill="var(--tint)"
+            />
             {wave.levels.map((v, i) => (
               <line
                 key={i}
@@ -87,7 +92,7 @@ function Recording({ node, patch, project, set }: Props) {
                 x2={i * 2 + 1}
                 y1={31 - 30 * v}
                 y2={33 + 30 * v}
-                stroke="#a7ed91"
+                stroke="var(--blue)"
               />
             ))}
             {edit &&
@@ -100,7 +105,7 @@ function Recording({ node, patch, project, set }: Props) {
                       x={((edit.start + edit.sourceBar * i) * 320) / duration}
                       width={(edit.sourceBar * 320) / duration}
                       height="64"
-                      fill="#15181b"
+                      fill="var(--line)"
                       fillOpacity=".8"
                     />
                   ),
@@ -130,8 +135,8 @@ function Recording({ node, patch, project, set }: Props) {
                   aria-pressed={active}
                   style={{
                     padding: '6px 0',
-                    color: active ? 'var(--mint)' : '#999',
-                    background: active ? '#27443b' : '#24282e',
+                    color: active ? 'var(--mint)' : 'var(--secondary)',
+                    background: active ? 'var(--tint)' : 'var(--fill)',
                   }}
                   onClick={() => {
                     const skipped = Array.from({ length: node.params.bars }, (_, j) => j + 1).filter((j) =>

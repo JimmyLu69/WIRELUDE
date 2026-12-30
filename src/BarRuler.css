@@ -1,0 +1,84 @@
+.measure.wl-ruler {
+  --ruler-blue: var(--blue, #007aff);
+  position: relative;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  outline: none;
+  cursor: crosshair;
+}
+.measure.wl-ruler:focus-visible {
+  outline: 2px solid var(--ruler-blue);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+.measure.wl-ruler .wl-ruler-range,
+.measure.wl-ruler .wl-ruler-hover,
+.measure.wl-ruler .wl-ruler-cursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+.measure.wl-ruler > div.wl-ruler-selected {
+  color: color-mix(in srgb, var(--ink, CanvasText) 70%, var(--ruler-blue));
+  font-weight: 650;
+}
+.measure.wl-ruler .wl-ruler-range {
+  color: var(--ruler-blue);
+  background: color-mix(in srgb, currentColor 15%, transparent);
+  border-inline: 1px solid currentColor;
+  border-top: 3px solid currentColor;
+  border-radius: 3px 3px 0 0;
+}
+.wl-ruler-range::before,
+.wl-ruler-range::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  background: currentColor;
+  width: min(6px, 20%);
+  height: 5px;
+}
+.wl-ruler-range::before {
+  left: 0;
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+}
+.wl-ruler-range::after {
+  right: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+.measure.wl-ruler .wl-ruler-range.is-inactive {
+  color: var(--dim, GrayText);
+  border-top-style: dashed;
+  border-top-width: 2px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.measure.wl-ruler .wl-ruler-range.is-pending {
+  background: color-mix(in srgb, currentColor 25%, transparent);
+}
+.measure.wl-ruler .wl-ruler-cursor,
+.measure.wl-ruler .wl-ruler-hover {
+  width: 3.125%;
+  background: color-mix(in srgb, var(--ruler-blue) 10%, transparent);
+  border-bottom: 2px solid var(--ruler-blue);
+}
+.measure.wl-ruler .wl-ruler-cursor {
+  display: none;
+}
+.measure.wl-ruler:focus-visible .wl-ruler-cursor {
+  display: block;
+  background: color-mix(in srgb, var(--ruler-blue) 18%, transparent);
+  border-inline-start: 2px solid var(--ruler-blue);
+  border-bottom-width: 4px;
+}
+@media (forced-colors: active) {
+  .measure.wl-ruler .wl-ruler-range {
+    color: Highlight;
+    border-color: Highlight;
+  }
+  .measure.wl-ruler:focus-visible .wl-ruler-cursor {
+    border-color: Highlight;
+  }
+}

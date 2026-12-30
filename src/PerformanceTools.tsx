@@ -257,8 +257,12 @@ function Grid({ props, held, keyboard }: { props: Props; held: Note[]; keyboard?
               borderRadius: 3,
               fontSize: 9,
               opacity: velocity ? 0.45 + 0.55 * velocity : 1,
-              background: velocity ? 'var(--mint)' : notes[0] % 12 === p.root % 12 ? '#4a613d' : '#262e34',
-              color: velocity ? '#0e1413' : '#d4dce1',
+              background: velocity
+                ? 'var(--action)'
+                : notes[0] % 12 === p.root % 12
+                  ? 'var(--tint)'
+                  : 'var(--fill)',
+              color: velocity ? 'white' : 'var(--ink)',
             }}
             onPointerDown={(e) => {
               if (e.button === 0) {
@@ -520,7 +524,7 @@ function Roll({
       <svg className="pt-plot" viewBox="0 0 230 110" aria-label="Note history">
         {Array.from({ length: 1 + Math.ceil(width / (ms * bar)) }, (_, i) => {
           const t = x(now - ((step % bar) + i * bar) * ms)
-          return <path key={i} d={'M' + t + ' 0v110'} stroke="#535d66" />
+          return <path key={i} d={'M' + t + ' 0v110'} stroke="var(--line)" />
         })}
         {rows.map(({ start, end, note: n }, i) => (
           <rect
@@ -529,7 +533,7 @@ function Roll({
             y={(hi - n.pitch) * height}
             width={Math.max(1, x(Math.min(now, end)) - x(start))}
             height={Math.max(1, height - 0.6)}
-            fill={end > now ? '#bbf589' : '#8bc6fd'}
+            fill={end > now ? 'var(--blue)' : 'var(--lead)'}
             opacity={0.2 + 0.8 * n.velocity}
           />
         ))}

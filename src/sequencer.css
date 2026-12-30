@@ -20,7 +20,7 @@
 }
 .pt .sq-switch button[aria-pressed='true'] {
   color: var(--mint);
-  background: #2b453d;
+  background: var(--tint);
 }
 .pt .sq-grid {
   display: grid;
@@ -36,7 +36,7 @@
 }
 .pt .sq-grid span {
   font-size: 10px;
-  color: #99a1ab;
+  color: var(--secondary);
 }
 .pt .sq-grid b {
   white-space: nowrap;
@@ -53,22 +53,22 @@
   border: 0;
   border-radius: 3px;
   padding: 2px;
-  background: #30373d;
+  background: var(--fill);
   cursor: crosshair;
 }
 .pt .sq-grid button:disabled {
   opacity: 0.25;
 }
 .pt .sq-grid button:nth-child(4n + 2) {
-  background: #424951;
+  background: var(--rail);
 }
 .pt .sq-grid button:hover:not(:disabled) {
   outline: 1px solid var(--mint);
-  background: #344944;
+  background: var(--tint);
 }
 .pt .sq-grid button i {
   width: 100%;
-  background: #a7ed91;
+  background: var(--blue);
   border-radius: 2px;
   pointer-events: none;
 }
@@ -80,7 +80,7 @@
   align-self: center;
   width: 100%;
   flex-shrink: 0;
-  background: #121619;
+  background: var(--fill);
   border-radius: 8px;
 }
 .pt .sq-ring {
@@ -99,6 +99,6 @@
   cursor: grab;
 }
 .pt .sq-slide g:hover circle:last-child {
-  stroke: white;
+  stroke: var(--ink);
   stroke-width: 1.5;
 }

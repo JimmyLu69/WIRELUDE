@@ -1,5 +1,5 @@
 import type { TrackId, Project, Action, Session } from './types.ts'
-export const colors = { drums: '#ff9968', bass: '#b6ee74', lead: '#b8a0ff', pad: '#67d6e3' }
+export const colors = { drums: 'var(--drums)', bass: 'var(--bass)', lead: 'var(--lead)', pad: 'var(--pad)' }
 export const mono = (v: number) => String(v).padStart(2, '0')
 export const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n))
 export const steps = (n: number) => Array.from({ length: n }, (_, i) => i)

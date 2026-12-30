@@ -174,7 +174,7 @@ export function PythonModule({ project, node, set, save, engine }: ToolProps) {
       )}
       {local && <ScriptMonitor ids={[node.id]} engine={engine} />}
       {log && (
-        <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0, color: '#b8f674' }}>
+        <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0, color: 'var(--blue)' }}>
           {log}
         </pre>
       )}

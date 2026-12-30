@@ -1,11 +1,24 @@
 import { memo, type CSSProperties } from 'react'
-import { Cable, Drum, Guitar, Piano, Waves, Lock, LockOpen, Layers, Undo2, Redo2, Pencil } from 'lucide-react'
+import {
+  Cable,
+  Drum,
+  Guitar,
+  Piano,
+  Waves,
+  Lock,
+  LockOpen,
+  Layers,
+  X,
+  Undo2,
+  Redo2,
+  Pencil,
+} from 'lucide-react'
 import type { Project, Track, TrackId, Edit, TrackPatch } from './types.ts'
 import { clamp, colors, steps, db } from './util.ts'
 import { Slider } from './Controls.tsx'
 export const instruments = { drums: Drum, bass: Guitar, lead: Piano, pad: Waves }
 export type Patch = (id: TrackId, values: TrackPatch, commit?: boolean) => void
-const bars = steps(8)
+import { BarRuler } from './BarRuler.tsx'
 const ClipArt = memo(function ClipArt({ track }: { track: Track }) {
   const lowest = Math.min(127, ...track.notes.map((n) => n.pitch))
   const top = Math.max(lowest + 8, ...track.notes.map((n) => n.pitch))
@@ -24,13 +37,13 @@ const ClipArt = memo(function ClipArt({ track }: { track: Track }) {
                 return (
                   <rect
                     key={j}
-                    rx={1.1}
+                    rx={1.7}
                     x={(n.step - i * 32) * 10 + 2}
                     y={50 - py * 45}
                     width={Math.min((i * 32 + 32 - n.step) * 10 - 3, drums ? 6.8 : n.length * 10 - 2.4)}
                     height={height}
                     fill="currentColor"
-                    opacity={0.44 + 0.55 * n.velocity}
+                    opacity={0.57 + 0.43 * n.velocity}
                   />
                 )
               })}
@@ -54,6 +67,9 @@ type ArrProps = {
   undo: () => void
   redo: () => void
   openPatch: () => void
+  region?: [number, number]
+  loop: boolean
+  setRegion?: (r?: [number, number]) => void
   canUndo: boolean
   canRedo: boolean
 }
@@ -70,6 +86,9 @@ export function Arrangement({
   undo,
   redo,
   openPatch,
+  loop,
+  region,
+  setRegion,
   canUndo,
   canRedo,
 }: ArrProps) {
@@ -78,17 +97,33 @@ export function Arrangement({
     <div className="arrangement">
       <div className="arr-top">
         <div className="lineup">
-          <Layers size={17} />
-          <h2>Arrangement</h2>
-          <span className="tag">8 bars</span>
-          <button
-            className={'pt-enter' + (project.patch ? ' loaded' : '')}
-            onClick={openPatch}
-            aria-label="Patch"
-          >
-            <Cable size={14} />
-            Patch{project.patch && <small> · {project.patch.nodes.length}</small>}
-          </button>
+          <div className="segment view-mode">
+            <h2 aria-current="page">
+              <Layers size={15} />
+              Arrangement
+            </h2>
+            <button
+              className={'pt-enter' + (project.patch ? ' loaded' : '')}
+              onClick={openPatch}
+              aria-label="Patch"
+            >
+              <Cable size={14} />
+              Patch{project.patch && <small> · {project.patch.nodes.length}</small>}
+            </button>
+          </div>
+          {region ? (
+            <button
+              className="clear-range"
+              aria-label="Clear loop range"
+              title="Clear loop range"
+              onClick={() => setRegion?.()}
+            >
+              {region[0] + 1 === region[1] ? 'Bar ' + region[1] : [region[0] + 1, region[1]].join('–')}{' '}
+              <X size={13} />
+            </button>
+          ) : (
+            <span className="tag">8 bars</span>
+          )}
         </div>
         <div className="lineup tools">
           <button className="icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!canUndo} onClick={undo}>
@@ -104,30 +139,24 @@ export function Arrangement({
             <Redo2 />
           </button>
           <i className="divider" />
-          <button className="edit-notes" onClick={() => onEdit(selected, bar)}>
+          <button
+            className="edit-notes"
+            aria-label="Edit notes"
+            title="Edit notes"
+            onClick={() => onEdit(selected, bar)}
+          >
             <Pencil size={14} />
-            Edit notes
+            <span>Edit notes</span>
           </button>
         </div>
       </div>
       <div className="lanes">
         <div className="timeline">
           <div className="track-hint">
-            <span>TRACKS</span>
-            <span>04</span>
+            <span>Tracks</span>
+            <span>{project.tracks.length}</span>
           </div>
-          <div
-            className="measure"
-            title="Seek to beat"
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect()
-              onPosition(clamp(Math.floor(((e.clientX - r.left) / r.width) * 32) * 4, 0, 124))
-            }}
-          >
-            {bars.map((i) => (
-              <div key={i}>{i + 1}</div>
-            ))}
-          </div>
+          <BarRuler {...{ loop, region, setRegion, onPosition }} />
         </div>
         {project.tracks.map((t) => {
           const { name, id, solo, muted, locked } = t,

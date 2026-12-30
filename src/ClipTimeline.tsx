@@ -630,44 +630,44 @@ function Timeline({ node, set, span, close }: Props & { close: () => void }) {
 }
 
 const styles = `
-.clip-editor{--edge:#373d43;--pale:#a2abb4;--mint:#a7ed91;box-sizing:border-box;background:#181b1f;color:#e6eaee;padding:20px;width:min(1010px,96vw);max-height:94dvh;overflow:auto;border:1px solid #41484e;border-radius:14px;font:13px Inter,system-ui,sans-serif;color-scheme:dark}
-.clip-editor::backdrop{background:#06090bc4;backdrop-filter:blur(5px)}
+.clip-editor{--edge:var(--line);--pale:var(--secondary);box-sizing:border-box;background:var(--panel);color:var(--ink);padding:20px;width:min(1010px,96vw);max-height:94dvh;overflow:auto;border:1px solid var(--line);border-radius:14px;font:inherit;color-scheme:inherit;box-shadow:var(--shadow)}
+.clip-editor::backdrop{background:#0b10194f;backdrop-filter:blur(5px)}
 .clip-editor *{box-sizing:border-box}
 .clip-editor h2{font-size:19px;margin:0 0 5px;font-weight:550}
 .clip-editor header,.ct-toolbar,.ct-status,.ct-fields{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .clip-editor header,.ct-status{justify-content:space-between}
 .clip-editor header{margin-bottom:18px;flex-wrap:nowrap}
 .clip-editor p,.ct-status{font-size:12px;color:var(--pale);margin:0;line-height:1.45}
-.clip-editor p[role=alert]{color:#ffba9c;margin-top:10px}
+.clip-editor p[role=alert]{color:var(--warning);margin-top:10px}
 .clip-editor label,.clip-editor .ct-status span:first-child{font-size:11px;color:var(--pale)}
 .clip-editor label{display:flex;gap:6px;min-width:0;align-items:center}
-.clip-editor button,.clip-editor select,.clip-editor input:not([type=checkbox]),.clip-editor .ct-import{font-family:inherit;color:inherit;background:#282d32;border:1px solid #3d434a;border-radius:6px;cursor:pointer;padding:7px 10px;min-width:0;min-height:32px;font-size:12px}
+.clip-editor button,.clip-editor select,.clip-editor input:not([type=checkbox]),.clip-editor .ct-import{font-family:inherit;color:inherit;background:var(--surface);border:1px solid var(--rail);border-radius:6px;cursor:pointer;padding:7px 10px;min-width:0;min-height:32px;font-size:12px}
 .clip-editor input[type=number]{max-width:80px;cursor:text}
 .clip-editor input[type=checkbox]{accent-color:var(--mint)}
 .clip-editor .ct-source{flex:1;min-width:170px}
 .clip-editor .ct-source select{width:100%;text-overflow:ellipsis}
-.clip-editor :is(button,.ct-import):hover:not(:disabled){border-color:#a7ed91}
+.clip-editor :is(button,.ct-import):hover:not(:disabled){border-color:var(--blue)}
 .clip-editor button:disabled{opacity:.4;cursor:default}
-.clip-editor button.ct-primary{background:#a7ed91;color:#0c2010;font-weight:650;padding-inline:18px}
-.clip-editor button.ct-remove{color:#ffad99}
-.clip-editor .ct-tracks{display:flex;margin-top:14px;background:#101316;border-radius:8px;border:1px solid var(--edge);overflow:hidden;--row:clamp(30px,5.25vh,49px)}
-.clip-editor .ct-labels{width:54px;flex:none;text-align:center;background:#1c2125}
+.clip-editor button.ct-primary{background:var(--action);color:white;font-weight:650;padding-inline:18px}
+.clip-editor button.ct-remove{color:var(--warning)}
+.clip-editor .ct-tracks{display:flex;margin-top:14px;background:var(--surface);border-radius:8px;border:1px solid var(--edge);overflow:hidden;--row:clamp(30px,5.25vh,49px)}
+.clip-editor .ct-labels{width:54px;flex:none;text-align:center;background:var(--bg)}
 .clip-editor .ct-labels span,.clip-editor .ct-labels small{font:11px var(--mono,monospace);color:var(--mint);height:var(--row);display:grid;place-items:center;border-top:1px solid var(--edge)}
-.clip-editor .ct-labels span.ct-b{color:#a5cdff}
-.clip-editor .ct-labels small,.clip-editor .ct-ruler{height:24px;color:var(--pale);background:#20262a;border-top:0}
+.clip-editor .ct-labels span.ct-b{color:var(--lead)}
+.clip-editor .ct-labels small,.clip-editor .ct-ruler{height:24px;color:var(--pale);background:var(--panel);border-top:0}
 .clip-editor .ct-window{flex:1;overflow-x:auto;overflow-y:hidden}
 .clip-editor .ct-ruler,.clip-editor .ct-grid{position:relative;overflow:hidden}
 .clip-editor .ct-ruler span{position:absolute;padding:5px 4px;font:11px var(--mono,monospace)}
 .clip-editor .ct-grid{touch-action:none;cursor:crosshair;user-select:none}
-.clip-editor .ct-bg{height:var(--row);border-top:1px solid #292f33}
-.clip-editor .ct-bg:nth-child(even){background:#15191d}
-.clip-editor .ct-grid>i{position:absolute;top:0;bottom:0;width:1px;background:#292e32;pointer-events:none}
-.clip-editor button.ct-clip{position:absolute;display:block;text-align:left;height:calc(var(--row) - 4px);margin-top:2px;min-height:0;min-width:7px;padding:0;cursor:grab;overflow:hidden;background:#274637;color:#a7ed91;border-color:#568762;touch-action:none;border-radius:4px}
-.clip-editor button.ct-clip.ct-b{background:#273e55;color:#a9d4ff;border-color:#4c7799}
+.clip-editor .ct-bg{height:var(--row);border-top:1px solid var(--line)}
+.clip-editor .ct-bg:nth-child(even){background:var(--fill)}
+.clip-editor .ct-grid>i{position:absolute;top:0;bottom:0;width:1px;background:var(--line);pointer-events:none}
+.clip-editor button.ct-clip{position:absolute;display:block;text-align:left;height:calc(var(--row) - 4px);margin-top:2px;min-height:0;min-width:7px;padding:0;cursor:grab;overflow:hidden;background:var(--tint);color:var(--blue);border-color:var(--blue);touch-action:none;border-radius:4px}
+.clip-editor button.ct-clip.ct-b{background:color-mix(in srgb,var(--lead) 12%,var(--surface));color:var(--lead);border-color:var(--lead)}
 .clip-editor button.ct-clip[aria-pressed=true]{z-index:2;box-shadow:inset 0 0 0 1px currentColor;border-color:currentColor}
 .clip-editor button.ct-clip:active{cursor:grabbing}
 .clip-editor .ct-clip svg{position:absolute;left:0;top:2px;width:100%;height:calc(100% - 4px);opacity:.36;pointer-events:none}
-.clip-editor .ct-clip span{position:relative;display:block;margin:0 8px;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 2px #08110b;pointer-events:none}
+.clip-editor .ct-clip span{position:relative;display:block;margin:0 8px;overflow:hidden;text-overflow:ellipsis;font-weight:600;pointer-events:none}
 .clip-editor .ct-clip i{position:absolute;top:0;height:100%;width:min(22%,8px);cursor:ew-resize;background:currentColor;opacity:.23}
 .clip-editor .ct-clip i:hover{opacity:.7}
 .clip-editor .ct-clip [data-handle=left]{left:0}

@@ -133,8 +133,8 @@ function Bank(props: Props) {
                 padding: 1,
                 fontSize: 11,
                 borderRadius: 4,
-                background: index === i ? 'var(--mint)' : target ? '#375247' : '#292f34',
-                color: index === i ? '#121618' : target ? '#cbf8d7' : '#abb4bf',
+                background: index === i ? 'var(--action)' : target ? 'var(--tint)' : 'var(--fill)',
+                color: index === i ? 'white' : target ? 'var(--blue)' : 'var(--secondary)',
               }}
               onClick={() => {
                 select(i)

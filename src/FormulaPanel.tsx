@@ -40,7 +40,7 @@ function Editor({ node, set }: Props) {
         }}
       />
       {error ? (
-        <small role="alert" style={{ color: '#ffad99' }}>
+        <small role="alert" style={{ color: 'var(--warning)' }}>
           {error}
         </small>
       ) : (

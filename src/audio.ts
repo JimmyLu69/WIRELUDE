@@ -1,5 +1,6 @@
 import { buildGraph, prepareGraph, type Graph } from './patchAudio.ts'
 import { specs, stepsFor } from './patch.ts'
+import { MonitorClick, clickMeter, type ClickMeter, type ClickSettings } from './metronome.ts'
 import type { Note, Project, Track, Wave } from './types.ts'
 
 const STEPS = 128
@@ -154,10 +155,15 @@ export function channel(
   buffer: AudioBuffer,
   start: number,
   step: number,
+  range?: [number, number],
 ) {
   const source = ctx.createBufferSource()
   source.buffer = buffer
   source.loop = true
+  if (range) {
+    source.loopStart = (buffer.duration * range[0]) / STEPS
+    source.loopEnd = (buffer.duration * range[1]) / STEPS
+  }
   const filter = ctx.createBiquadFilter()
   filter.type = 'lowpass'
   const tremolo = gain(ctx)
@@ -239,10 +245,15 @@ type Run = {
   graph?: Graph
   topology?: string
   span: number
+  range?: [number, number]
+  meter?: ClickMeter
 }
 
 function position(run: Run, time: number) {
-  return wrap(run.step + (Math.max(0, time - run.start) * run.span) / run.duration, run.span)
+  const pos = run.step + (Math.max(0, time - run.start) * run.span) / run.duration
+  if (!run.range) return wrap(pos, run.span)
+  const [from, to] = run.range
+  return from + wrap(pos - from, to - from)
 }
 
 export class Engine {
@@ -251,7 +262,11 @@ export class Engine {
   private meter?: AnalyserNode
   private spectrum = new Uint8Array(1024)
   private volume = 0.8
+  private click?: MonitorClick
+  private clickSettings: ClickSettings = { enabled: false, level: 0.38, accent: true }
+  private clickEnd?: number
   private run?: Run
+  private arrangementLoop?: [number, number]
   private cache: { key: string; buffer: Promise<AudioBuffer> }[] = []
 
   async play(project: Project, step = 0): Promise<void> {
@@ -320,9 +335,14 @@ export class Engine {
           }),
         )
         if (this.run !== run) return
-        if (tracks !== run.project.tracks || bpm !== run.project.bpm) continue
+        if (tracks !== run.project.tracks || bpm !== run.project.bpm || patch !== run.project.patch) continue
         const start = ctx.currentTime + 0.018
-        const step = wrap(position(run, start), span)
+        // Direct tracks can repeat a bar range on the audio clock, even when
+        // the browser suspends painting. Patch graphs have their own clocks.
+        const range = patch ? undefined : this.arrangementLoop
+        const changed = run.range !== range
+        let step = wrap(position(run, start), span)
+        if (range && (step < range[0] || step >= range[1])) step = range[0]
         if (rebuild) {
           const next = patch ? buildGraph(ctx, p, this.mix!.input, samples, start, step) : undefined
           run.graph?.stop(start)
@@ -331,18 +351,29 @@ export class Engine {
         } else if (patch) run.graph?.refresh(patch)
         const anySolo = tracks.some((t) => t.solo)
         buffers.forEach((buffer, i) => {
-          if (!rebuild && run.channels[i]?.buffer === buffer) return
+          if (!rebuild && !changed && run.channels[i]?.buffer === buffer) return
           run.channels[i]?.stop(start)
-          const row = channel(ctx, run.graph?.tracks[i] ?? this.mix!.input, buffer, start, wrap(step))
+          const row = channel(ctx, run.graph?.tracks[i] ?? this.mix!.input, buffer, start, wrap(step), range)
           row.set(tracks[i], anySolo)
           run.channels[i] = row
         })
-        if (!Number.isFinite(run.start) || run.duration !== span * stepTime(bpm)) {
+        if (changed) {
+          run.range = range
+          this.click?.stop()
+        }
+        if (
+          changed ||
+          !Number.isFinite(run.start) ||
+          run.span !== span ||
+          run.duration !== span * stepTime(bpm)
+        ) {
           run.span = span
           run.start = start
           run.step = step
           run.duration = span * stepTime(bpm)
         }
+        run.meter = clickMeter(bpm, patch)
+        this.syncClick(start)
         break
       }
     } catch (error) {
@@ -357,12 +388,62 @@ export class Engine {
   stop() {
     const run = this.run
     this.run = undefined
+    this.click?.stop()
     run?.graph?.stop(this.ctx!.currentTime)
     if (run) run.channels.forEach((row) => row.stop(this.ctx!.currentTime))
   }
 
   getBpm() {
     return this.run?.project.bpm
+  }
+  getMetronome(): ClickSettings {
+    return { ...this.clickSettings }
+  }
+  setMetronome(change: Partial<ClickSettings>) {
+    const before = this.clickSettings
+    const level = change.level ?? before.level
+    this.clickSettings = {
+      enabled: change.enabled ?? before.enabled,
+      accent: change.accent ?? before.accent,
+      level: Number.isFinite(level) ? clamp(level) : before.level,
+    }
+    if (!this.clickSettings.enabled) this.click?.stop()
+    else {
+      this.syncClick()
+      if (before.level !== this.clickSettings.level) this.click?.level(this.volume * this.clickSettings.level)
+    }
+  }
+  setArrangementLoop(range?: [number, number]) {
+    if (
+      range &&
+      (range[0] < 0 || range[1] > STEPS || range[0] >= range[1] || range.some((v) => v % 16 !== 0))
+    )
+      throw Error('Select complete bars within the arrangement.')
+    if (this.arrangementLoop?.[0] === range?.[0] && this.arrangementLoop?.[1] === range?.[1]) return
+    this.arrangementLoop = range
+    const run = this.run
+    if (run && !run.project.patch)
+      void this.refresh(run).catch((error) => console.error('Loop update failed', error))
+  }
+  setClickEnd(step?: number) {
+    if (this.clickEnd === step) return
+    this.clickEnd = step
+    this.syncClick()
+  }
+  private syncClick(at?: number) {
+    const { run, ctx, clickSettings } = this
+    if (!run?.meter || !ctx || !clickSettings.enabled) return
+    const time = at ?? Math.max(run.start, ctx.currentTime + 0.003)
+    // Monitor only. Never feed track effects, capture nodes, meters or the WAV graph.
+    this.click ??= new MonitorClick(ctx.destination)
+    this.click.sync(
+      run.meter,
+      time,
+      position(run, time),
+      clickSettings.accent,
+      clickSettings.level * this.volume,
+      this.clickEnd,
+    )
   }
   expression(pressure?: number, wheel?: number, bend?: number) {
     this.run?.graph?.expression(pressure, wheel, bend)
@@ -388,6 +469,7 @@ export class Engine {
 
   setMaster(value: number) {
     this.volume = clamp(value)
+    this.click?.level(this.volume * this.clickSettings.level)
     this.mix?.master.gain.setTargetAtTime(this.volume, this.ctx!.currentTime, 0.012)
   }
 

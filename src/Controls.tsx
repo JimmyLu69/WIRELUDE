@@ -1,4 +1,12 @@
-import { useState, useEffect, useRef, type PointerEvent, type ReactNode } from 'react'
+import {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type PointerEvent,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import { X } from 'lucide-react'
 import { clamp } from './util.ts'
 
@@ -73,7 +81,7 @@ export function Knob({ label, value, min, max, step = 0.01, format, log, set, di
             cx="24"
             cy="24"
             r="21"
-            stroke="#42464b"
+            stroke="var(--rail)"
             strokeWidth="2.8"
             fill="none"
             pathLength="100"
@@ -125,11 +133,16 @@ export function Slider({ label, value, min, max, step = 0.01, set, disabled, col
       step={step}
       value={value}
       disabled={disabled}
-      style={{
-        color,
-        background:
-          'linear-gradient(to right,currentColor ' + (100 * (value - min)) / (max - min) + '%,#3c3f45 0%)',
-      }}
+      style={
+        {
+          color,
+          background: 'transparent',
+          '--level':
+            'linear-gradient(to right,currentColor ' +
+            (100 * (value - min)) / (max - min) +
+            '%,var(--rail) 0%)',
+        } as CSSProperties
+      }
       onPointerDown={() => {
         drag.current = true
       }}
@@ -195,7 +208,7 @@ export function NumberField({
   save: (v: number) => void
 }) {
   const [val, setVal] = useState(String(value))
-  useEffect(() => setVal(String(value)), [value])
+  useLayoutEffect(() => setVal(String(value)), [value])
   return (
     <input
       aria-label={label}

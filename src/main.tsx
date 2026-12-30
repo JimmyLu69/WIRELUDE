@@ -4,6 +4,15 @@ import { sampleCommand } from './media-kit.ts'
 import {
   ChevronDown,
   CloudCheck,
+  Search,
+  PanelRightOpen,
+  Metronome,
+  Cable,
+  Piano,
+  SlidersHorizontal,
+  Workflow,
+  Redo2,
+  Undo2,
   Copy,
   Download,
   FileJson,
@@ -31,7 +40,11 @@ import { performanceIO, stopInput } from './patchAudio.ts'
 import { reconcileControllers } from './controllers.ts'
 import { MidiHub } from './MidiHub.tsx'
 import { PatchView } from './PatchView.tsx'
-import { stepsFor } from './patch.ts'
+import { ClickTrack } from './ClickTrack.tsx'
+import { TapTempo, type TapTempoHandle } from './TapTempo.tsx'
+import { CommandPalette, type PaletteCommand } from './CommandPalette.tsx'
+import { appearances, AppearancePicker, RackDivider, useAppearance } from './Workspace.tsx'
+import { stepsFor, specs } from './patch.ts'
 import { Arrangement, type Patch } from './Arrangement.tsx'
 import { Agent } from './Agent.tsx'
 import { openPortable, portableCopy, readSnapshot } from './portable.ts'
@@ -44,6 +57,7 @@ import { changes } from './cherry.ts'
 import { mono, msg, download, findTrack, request, makeLink, readLink, type Send } from './util.ts'
 import type { TrackId, Project, Action, Session, Edit } from './types.ts'
 import '@fontsource/ibm-plex-mono/latin-500.css'
+import './theme.css'
 import './styles.css'
 import './panels.css'
 
@@ -93,7 +107,29 @@ function App() {
   const [extBpm, setExtBpm] = useState<number>()
   const sync = useRef<(t: ClockSignal) => void>(() => {})
   const [modular, setModular] = useState(location.hash === '#modular')
+
   const [showAgent, setShowAgent] = useState(false)
+  const [collapsed, collapse] = useState(false)
+  const [appearance, setAppearance] = useAppearance()
+  const [palette, showPalette] = useState(false)
+  const editor = useRef<HTMLElement>(null)
+  const insert = useRef<((kind: string) => void) | undefined>(undefined)
+  const metronome = useRef<HTMLButtonElement>(null)
+  const tap = useRef<TapTempoHandle>(null)
+  const [tapBpm, setTapBpm] = useState<number>()
+  const tapDisabled = preview || external || sessionBusy || !!live
+  function toggleAgent() {
+    if (modular || window.matchMedia('(max-width:1070px)').matches) setShowAgent(!showAgent)
+    else {
+      collapse(!collapsed)
+      setShowAgent(false)
+    }
+  }
+  function openPatch() {
+    setModular(true)
+    setShowAgent(false)
+  }
+
   const [shared, setShared] = useState<Project | null>(null)
   const [title, setTitle] = useState('')
   const [link, setLink] = useState('')
@@ -155,7 +191,27 @@ function App() {
   const barSize = (project.patch?.beats ?? 4) * stride
   useEffect(() => {
     setRegion(undefined)
-  }, [barSize, span])
+  }, [barSize, span, unit])
+  const hasRuler = barSize === 16 && stride === 4 && span === 128 && !external
+  function selectRegion(r?: [number, number]) {
+    setRegion(r)
+    if (!r) return
+    setLoop(true)
+    if (!modular && (bar < r[0] || bar >= r[1])) setBar(r[0])
+  }
+  useEffect(() => {
+    const partial =
+      loop &&
+      region &&
+      !external &&
+      region[1] * barSize <= span &&
+      (region[0] !== 0 || region[1] * barSize !== span)
+    const bounds: [number, number] | undefined = partial
+      ? [region[0] * barSize, region[1] * barSize]
+      : undefined
+    engine.setArrangementLoop(!project.patch ? bounds : undefined)
+    engine.setClickEnd(!loop ? span : project.patch ? bounds?.[1] : undefined)
+  }, [loop, span, region, external, barSize, project.patch])
   const track = findTrack(project, selected)
   const dragRevision = useRef<number | null>(null)
 
@@ -172,6 +228,7 @@ function App() {
       )
       if (before.revision < 0 && portable && session.project.patch) setModular(true)
       if (session.draft) {
+        collapse(false)
         setShowAgent(true)
       }
       if (
@@ -244,6 +301,11 @@ function App() {
   const paint = useCallback(
     (position: number) => {
       wrapper.current?.style.setProperty('--head', ((position % 128) / 128) * 100 + '%')
+      const roll = wrapper.current?.querySelector<HTMLElement>('.piano')
+      if (roll) {
+        const offset = (position % 128) - Number(roll.dataset.bar) * 16
+        roll.style.setProperty('--cursor', offset >= 0 && offset < 16 ? (offset / 16) * 100 + '%' : '-10%')
+      }
       if (clock.current) {
         const text =
           mono(1 + Math.floor(position / barSize)) +
@@ -285,7 +347,7 @@ function App() {
     else
       void play(
         project,
-        region && loop && (step < region[0] * barSize || step >= region[1] * barSize)
+        region && loop && !external && (step < region[0] * barSize || step >= region[1] * barSize)
           ? region[0] * barSize
           : step,
       )
@@ -364,10 +426,12 @@ function App() {
     function draw() {
       const pos = engine.getStep()
       if (
+        project.patch &&
         region &&
         loop &&
         !external &&
-        (pos >= region[1] * barSize || (prev > span * 0.75 && pos < span * 0.25 && region[0] > 0))
+        region[1] * barSize <= span &&
+        (pos >= region[1] * barSize || pos < region[0] * barSize)
       ) {
         void play(project, region[0] * barSize)
         prev = -1
@@ -390,7 +454,7 @@ function App() {
       meters.forEach((el) => (el.style.height = '3px'))
     }
     return () => cancelAnimationFrame(frame)
-  }, [playing, step, loop, paint, span, region, barSize, external, project])
+  }, [playing, step, loop, paint, span, region, barSize, external, project, bar, page, modular])
   useEffect(() => {
     const close = (e: PointerEvent) => {
       if (!(e.target as HTMLElement).closest('.popup-parent')) setMenu(null)
@@ -407,17 +471,46 @@ function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
+        palette ||
         dialog ||
         e.defaultPrevented ||
         e.isComposing ||
+        document.querySelector('dialog[open], [role="dialog"]:not(dialog)')
+      )
+        return
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setMenu(null)
+        if (!e.repeat) showPalette(true)
+        return
+      }
+      if (
+        (e.target as HTMLElement).isContentEditable ||
         ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement).tagName)
       )
         return
+      if ((e.ctrlKey || e.metaKey) && e.key === '/') {
+        e.preventDefault()
+        if (!e.repeat) toggleAgent()
+      }
+      if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 't' &&
+        !e.repeat &&
+        !tapDisabled &&
+        !document.querySelector('[data-midi-keys]')
+      ) {
+        e.preventDefault()
+        tap.current?.tap()
+      }
       if (e.code === 'Space') {
         e.preventDefault()
         if (!e.repeat) toggle()
       }
       if (e.key === 'Escape') {
+        tap.current?.cancel()
         setMenu(null)
         setShowAgent(false)
       }
@@ -540,6 +633,215 @@ function App() {
     setDialog(d)
     setTitle(d === 'rename' ? s.project.name : 'Untitled')
   }
+  async function share() {
+    setMenu(null)
+    setLink('')
+    setDialog('share')
+    try {
+      setLink(await makeLink(project))
+    } catch (e) {
+      setStatus(msg(e))
+    }
+  }
+  function studioCommands(): PaletteCommand[] {
+    const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
+    const panels = [
+      ['Devices', Workflow, '设备 机架 合成器'],
+      ['Notes', Piano, '钢琴卷帘 音符 编辑'],
+      ['Mixer', SlidersHorizontal, '调音台 混音 音量'],
+    ] as const
+    return [
+      {
+        id: 'switch',
+        label: modular ? 'Arrangement' : 'Patch',
+        group: 'Workspace',
+        keywords: modular ? '编曲 时间线' : '模块 合成器 接线 添加模块 modular',
+        icon: Cable,
+        run: () => (modular ? setModular(false) : openPatch()),
+      },
+      ...panels.map(([label, icon, keywords]) => ({
+        id: label,
+        label,
+        icon,
+        keywords,
+        group: 'Workspace',
+        run: () => {
+          setModular(false)
+          setPage(label)
+          setShowAgent(false)
+        },
+      })),
+      {
+        id: 'agent',
+        label: 'Toggle agent',
+        group: 'Workspace',
+        keywords: '助手 侧栏 智能体',
+        shortcut: mod + ' /',
+        icon: Sparkles,
+        run: toggleAgent,
+      },
+      {
+        id: 'play',
+        label: playing ? 'Pause' : 'Play',
+        group: 'Transport',
+        keywords: '播放 暂停',
+        icon: playing ? Pause : Play,
+        shortcut: 'Space',
+        run: toggle,
+      },
+      { id: 'stop', label: 'Stop', group: 'Transport', keywords: '停止', icon: Square, run: () => halt() },
+      {
+        id: 'back',
+        label: 'Back to start',
+        group: 'Transport',
+        keywords: '回到开头',
+        icon: SkipBack,
+        shortcut: 'Home',
+        run: () => seek(0),
+      },
+      {
+        id: 'click',
+        label: 'Toggle metronome',
+        group: 'Transport',
+        keywords: '节拍器 节拍 打拍子 click',
+        icon: Metronome,
+        run: () => metronome.current?.click(),
+      },
+      {
+        id: 'tap',
+        label: 'Tap tempo',
+        group: 'Transport',
+        keywords: '速度 定速 敲击 bpm',
+        icon: Music2,
+        shortcut: 'T',
+        disabled: tapDisabled,
+        run: () => tap.current?.tap(),
+      },
+      {
+        id: 'loop',
+        label: loop ? 'Disable loop' : 'Enable loop',
+        group: 'Transport',
+        keywords: '循环',
+        icon: Repeat2,
+        run: () => setLoop(!loop),
+      },
+      {
+        id: 'clear-loop',
+        label: 'Clear loop range',
+        group: 'Transport',
+        keywords: '清除循环区间',
+        icon: Repeat2,
+        disabled: !region,
+        run: () => setRegion(undefined),
+      },
+      {
+        id: 'undo',
+        label: 'Undo',
+        group: 'Edit',
+        keywords: '撤销',
+        icon: Undo2,
+        shortcut: mod + ' Z',
+        disabled: !s.canUndo,
+        run: undo,
+      },
+      {
+        id: 'redo',
+        label: 'Redo',
+        group: 'Edit',
+        keywords: '重做',
+        icon: Redo2,
+        shortcut: mod + ' ⇧ Z',
+        disabled: !s.canRedo,
+        run: redo,
+      },
+      ...appearances.map(({ value, label, icon, keywords }) => ({
+        id: value,
+        label: label + ' appearance',
+        keywords,
+        icon,
+        group: 'Appearance',
+        run: () => setAppearance(value),
+      })),
+      {
+        id: 'new',
+        label: 'New project',
+        group: 'Project',
+        keywords: '新建工程',
+        icon: FilePlus2,
+        run: () => projectMenu('new'),
+      },
+      {
+        id: 'rename',
+        label: 'Rename project',
+        group: 'Project',
+        keywords: '重命名',
+        icon: Pencil,
+        run: () => projectMenu('rename'),
+      },
+      {
+        id: 'import',
+        label: 'Open JSON file',
+        group: 'Project',
+        keywords: '导入 打开工程',
+        icon: Upload,
+        run: () => file.current?.click(),
+      },
+      {
+        id: 'save',
+        label: 'Save JSON copy',
+        group: 'Project',
+        keywords: '保存工程',
+        icon: FileJson,
+        shortcut: mod + ' S',
+        run: saveJson,
+      },
+      {
+        id: 'export',
+        label: 'Export stereo WAV',
+        group: 'Project',
+        keywords: '导出音频',
+        icon: Download,
+        disabled: rendering,
+        run: saveWav,
+      },
+      {
+        id: 'share',
+        label: 'Share project',
+        group: 'Project',
+        keywords: '分享 离线',
+        icon: Share2,
+        run: share,
+      },
+      {
+        id: 'setup',
+        label: 'Agent setup',
+        group: 'Help',
+        keywords: '设置 连接 codex claude',
+        icon: Terminal,
+        run: () => projectMenu('connect'),
+      },
+      {
+        id: 'help',
+        label: 'Keyboard shortcuts',
+        group: 'Help',
+        keywords: '键盘 快捷键',
+        shortcut: '?',
+        icon: Keyboard,
+        run: () => projectMenu('keyboard'),
+      },
+      ...(modular
+        ? Object.entries(specs).map(([kind, spec]) => ({
+            id: 'module-' + kind,
+            label: 'Add ' + spec.name,
+            group: 'Modules · ' + spec.group,
+            keywords: [kind, '模块 添加', spec.description],
+            icon: Cable,
+            disabled: preview,
+            run: () => insert.current?.(kind),
+          }))
+        : []),
+    ]
+  }
   if (s.revision === -1)
     return (
       <main className="splash">
@@ -550,18 +852,20 @@ function App() {
     )
   return (
     <div className="app" ref={wrapper}>
+      {palette && <CommandPalette commands={studioCommands()} onClose={() => showPalette(false)} />}
       <MidiHub {...{ engine, project, playing, send, notify, sessionRef, inFlight, preview, connected }} />
       <header>
         <div className="header-left">
           <div className="wordmark">
             <img src="/mark.svg" alt="" />
-            WIRELUDE
+            Wirelude
           </div>
           <i className="divider" />
           <div className="popup-parent">
             <button
               className="project-open"
               aria-label="Project menu"
+              aria-expanded={menu === 'project'}
               onClick={() => setMenu(menu === 'project' ? null : 'project')}
             >
               <span>{project.name}</span>
@@ -603,6 +907,8 @@ function App() {
                   <Keyboard />
                   Keyboard shortcuts
                 </button>
+                <hr />
+                <AppearancePicker appearance={appearance} set={setAppearance} />
               </div>
             )}
           </div>
@@ -647,22 +953,33 @@ function App() {
             >
               <Repeat2 size={18} />
             </button>
+            <ClickTrack engine={engine} buttonRef={metronome} />
           </div>
           <div className="readouts">
             <div className="clock" ref={clock} title="Bar · Beat · Sixteenth">
               01.01.01
             </div>
             <i />
-            <label>
+            <label onFocusCapture={() => tap.current?.cancel()}>
               <NumberField
                 label="Tempo"
                 min={60}
                 max={180}
-                value={project.bpm}
+                value={tapBpm ?? project.bpm}
                 save={(bpm) => apply({ op: 'project', bpm })}
               />
               BPM
             </label>
+            <TapTempo
+              ref={tap}
+              bpm={project.bpm}
+              revision={s.revision}
+              disabled={tapDisabled}
+              onPreview={setTapBpm}
+              onCommit={(bpm, revision) =>
+                send({ type: 'apply', edits: [{ op: 'project', bpm }], label: 'Tap tempo' }, revision)
+              }
+            />
             <i />
             <div className="time-sig">
               {barSize / stride}/{unit}
@@ -670,23 +987,29 @@ function App() {
           </div>
         </div>
         <div className="header-right">
+          <button
+            className="icon open-search"
+            title="Command palette (⌘ / Ctrl K)"
+            aria-keyshortcuts="Meta+k Control+k"
+            aria-label="Command palette"
+            onClick={() => showPalette(true)}
+          >
+            <Search size={18} />
+          </button>
+          {!modular && collapsed && (
+            <button
+              className="icon desktop-agent"
+              onClick={toggleAgent}
+              aria-label="Open agent"
+              title="Open agent"
+            >
+              <PanelRightOpen />
+            </button>
+          )}
           <button className="icon mobile-agent" onClick={() => setShowAgent(true)} aria-label="Open agent">
             <Sparkles />
           </button>
-          <button
-            className="share-button"
-            aria-label="Share"
-            onClick={async () => {
-              setMenu(null)
-              setLink('')
-              setDialog('share')
-              try {
-                setLink(await makeLink(project))
-              } catch (e) {
-                setStatus(msg(e))
-              }
-            }}
-          >
+          <button className="share-button" aria-label="Share" onClick={share}>
             <Share2 size={15} />
             <span>Share</span>
           </button>
@@ -716,14 +1039,21 @@ function App() {
           </div>
         </div>
       </header>
-      <div className={'workspace' + (modular ? ' is-patch' : '') + (showAgent ? ' show-agent' : '')}>
+      <div
+        className={
+          'workspace' +
+          (modular ? ' is-patch' : '') +
+          (showAgent ? ' show-agent' : '') +
+          (collapsed ? ' collapsed' : '')
+        }
+      >
         {modular ? (
           <PatchView
             seek={seek}
             region={region}
-            setRegion={(r) => {
-              setRegion(r)
-              if (r) setLoop(true)
+            setRegion={selectRegion}
+            registerInsert={(fn) => {
+              insert.current = fn
             }}
             {...{ step, project, s, engine, preview, playing, notify, undo, redo }}
             commit={(value, label, bpm, key) =>
@@ -744,12 +1074,12 @@ function App() {
             back={() => setModular(false)}
           />
         ) : (
-          <main>
+          <main ref={editor}>
             <Arrangement
-              openPatch={() => {
-                setModular(true)
-                setShowAgent(false)
-              }}
+              openPatch={openPatch}
+              loop={loop}
+              region={hasRuler ? region : undefined}
+              setRegion={hasRuler ? selectRegion : undefined}
               {...{ project, selected, select, patch, apply, preview, bar, undo, redo }}
               onPosition={seek}
               onEdit={(trackId, i) => {
@@ -760,7 +1090,13 @@ function App() {
               canUndo={s.canUndo}
               canRedo={s.canRedo}
             />
-            <Rack {...{ project, track, patch, apply, page, preview, bar, setBar }} setPage={choosePage} />
+            <RackDivider container={editor} />
+            <Rack
+              looping={!!(loop && region?.[0] === bar && region[1] === bar + 1)}
+              setBarLoop={hasRuler ? selectRegion : undefined}
+              {...{ project, track, patch, apply, page, preview, bar, setBar }}
+              setPage={choosePage}
+            />
           </main>
         )}
         {showAgent && (
@@ -771,7 +1107,10 @@ function App() {
           valid={draftProject !== null}
           staticMode={portable}
           current={selected}
-          close={() => setShowAgent(false)}
+          close={() => {
+            setShowAgent(false)
+            if (!modular && window.matchMedia('(min-width:1071px)').matches) collapse(true)
+          }}
           listen={compare}
           openSettings={() => setDialog('connect')}
         />
@@ -784,15 +1123,16 @@ function App() {
           <span>{project.key}</span>
           <i className="divider" />
           {recordingInput ? (
-            <button style={{ color: '#ff8c79' }} onClick={stopInput}>
-              ● Mic on · turn off
+            <button className="mic" style={{ color: 'var(--warning)' }} onClick={stopInput}>
+              ● Mic on<span> · turn off</span>
             </button>
           ) : (
             <span>1/16 grid</span>
           )}
           {!portable && (
             <button
-              className={external ? 'mint' : ''}
+              aria-label="External sync"
+              className={external ? 'sync-option mint' : 'sync-option'}
               title="Follow local clock bridge after pressing Play once"
               aria-pressed={external}
               onClick={() => {
@@ -801,7 +1141,7 @@ function App() {
                 if (!external) notify('Following the local clock bridge. Press Play once to enable audio.')
               }}
             >
-              External sync {external ? 'on' : 'off'}
+              <span>External </span>Sync {external ? 'on' : 'off'}
             </button>
           )}
           {s.draft && <b className="mint">{preview ? 'B · Draft' : 'A · Original'}</b>}
@@ -891,6 +1231,11 @@ function App() {
           ) : dialog === 'keyboard' ? (
             <div className="shortcuts">
               {Object.entries({
+                'Command palette': 'Ctrl / ⌘ K',
+                'Toggle agent': 'Ctrl / ⌘ /',
+                'Tap tempo': 'T',
+                'Loop bars': 'Drag ruler',
+                'Clear bar loop': 'Double-click ruler',
                 'Play / pause': 'Space',
                 'Back to start': 'Home',
                 Undo: 'Ctrl / ⌘ Z',

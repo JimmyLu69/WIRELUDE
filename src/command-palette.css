@@ -1,0 +1,334 @@
+dialog.wl-commands {
+  --cmd-accent: color-mix(in srgb, var(--blue, #007aff) 86%, #00245a);
+  --cmd-separator: color-mix(in srgb, var(--line) 76%, transparent);
+  --cmd-base: var(--glass, var(--panel));
+  --cmd-ink: var(--ink, CanvasText);
+  position: fixed;
+  inset: clamp(16px, 13dvh, 145px) 0 auto;
+  margin: 0 auto;
+  width: min(584px, calc(100vw - 32px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  color: var(--cmd-ink);
+  background: var(--cmd-base);
+  border: 1px solid var(--cmd-separator);
+  border-radius: 17px;
+  outline: 0;
+  box-shadow:
+    var(--shadow, 0 22px 65px #10203c42),
+    inset 0 1px #ffffff73;
+  -webkit-backdrop-filter: blur(38px) saturate(160%);
+  backdrop-filter: blur(38px) saturate(160%);
+  font-family: inherit;
+  text-align: left;
+  isolation: isolate;
+}
+dialog.wl-commands::backdrop {
+  background: rgba(29, 35, 46, 0.19);
+  backdrop-filter: blur(1.8px);
+}
+:root[data-theme='dark'] dialog.wl-commands {
+  --cmd-accent: color-mix(in srgb, var(--action, var(--blue, #0a84ff)) 85%, #003676);
+  border-color: color-mix(in srgb, var(--line) 75%, white 12%);
+  box-shadow:
+    var(--shadow, 0 22px 70px #0008),
+    inset 0 1px #ffffff14;
+}
+:root[data-theme='dark'] dialog.wl-commands::backdrop {
+  background: rgba(0, 0, 0, 0.31);
+}
+.wl-commands-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-height: min(538px, 76dvh);
+  overflow: hidden;
+}
+.wl-commands-input {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px 14px 19px;
+  border-bottom: 1px solid var(--cmd-separator);
+  color: var(--secondary);
+}
+.wl-commands-input > input[role='combobox'] {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  height: 31px;
+  font: inherit;
+  font-weight: 430;
+  font-size: 19px;
+  letter-spacing: -0.025em;
+  color: var(--cmd-ink);
+  background: none;
+  caret-color: var(--blue, Highlight);
+  border: 0;
+  padding: 0;
+  outline: none;
+  box-shadow: none;
+  border-radius: 0;
+}
+.wl-commands-input > input::placeholder {
+  color: var(--dim);
+  opacity: 1;
+}
+.wl-commands-input button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  min-width: 25px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+}
+.wl-commands-input button:hover {
+  color: var(--cmd-ink);
+}
+.wl-commands-input button:focus-visible {
+  outline: 2px solid var(--blue, Highlight);
+  outline-offset: 1px;
+}
+.wl-commands kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 18px;
+  height: 19px;
+  padding: 0 4px;
+  color: inherit;
+  border-radius: 5px;
+  background: var(--fill, #85858b1a);
+  border: 1px solid var(--cmd-separator);
+  font: 500 11px/1 var(--mono);
+  white-space: nowrap;
+}
+.wl-commands-close kbd {
+  height: 22px;
+  padding-inline: 6px;
+}
+.wl-commands-list {
+  overflow: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--dim) 46%, transparent) transparent;
+  padding: 7px;
+  min-height: 0;
+}
+.wl-commands-list:empty {
+  padding: 0;
+}
+.wl-commands-heading {
+  font-size: 11.5px;
+  line-height: 16px;
+  font-weight: 610;
+  letter-spacing: 0.002em;
+  color: var(--secondary);
+  padding: 7px 12px 5px;
+}
+.wl-commands-row + .wl-commands-heading {
+  margin-top: 6px;
+  padding-top: 11px;
+  border-top: 1px solid var(--cmd-separator);
+}
+.wl-commands-row {
+  display: flex;
+  align-items: center;
+  min-height: 39px;
+  gap: 11px;
+  padding: 6px 11px;
+  color: var(--cmd-ink);
+  border-radius: 8px;
+  cursor: default;
+  font-size: 13.5px;
+  font-weight: 475;
+  line-height: 20px;
+  user-select: none;
+  touch-action: pan-y;
+}
+.wl-commands-row > svg {
+  flex: none;
+  color: var(--secondary);
+}
+.wl-commands-label,
+.wl-commands-group {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wl-commands-label {
+  flex: 1;
+}
+.wl-commands-meta {
+  display: flex;
+  gap: 10px;
+  max-width: 44%;
+  align-items: center;
+  min-width: 0;
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 420;
+}
+.wl-commands-row[aria-disabled='true'] {
+  color: var(--dim);
+  cursor: not-allowed;
+}
+.wl-commands-row[aria-disabled='true'] > svg {
+  color: inherit;
+}
+.wl-commands-row[aria-selected='true'] {
+  color: white;
+  background: var(--cmd-accent);
+}
+.wl-commands-row[aria-selected='true'] > svg {
+  color: inherit;
+}
+.wl-commands-row[aria-selected='true'] .wl-commands-meta {
+  color: #fffffff0;
+}
+.wl-commands-row[aria-selected='true'] kbd {
+  color: white;
+  border-color: #ffffff47;
+  background: #ffffff24;
+}
+.wl-commands-empty {
+  padding: 50px 22px;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 6px;
+  text-align: center;
+  color: var(--secondary);
+}
+.wl-commands-empty strong {
+  font-size: 15px;
+  color: var(--cmd-ink);
+}
+.wl-commands-footer {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  min-height: 40px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--cmd-separator);
+  background: color-mix(in srgb, var(--bg) 42%, transparent);
+  color: var(--secondary);
+  font-size: 11.5px;
+  font-weight: 450;
+}
+.wl-commands-footer > div {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.wl-commands-footer kbd {
+  padding-inline: 2px;
+  background: var(--surface, var(--panel));
+}
+.wl-commands-footer div span {
+  margin-left: 3px;
+}
+.wl-commands-footer div span + kbd {
+  margin-left: 11px;
+}
+.wl-commands-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 510px) {
+  dialog.wl-commands {
+    inset-block-start: max(12px, env(safe-area-inset-top));
+    width: calc(100vw - 20px);
+    border-radius: 13px;
+  }
+  .wl-commands-body {
+    max-height: min(650px, calc(100dvh - 48px));
+  }
+  .wl-commands-input {
+    padding: 12px;
+    gap: 6px;
+  }
+  .wl-commands-input > input[role='combobox'] {
+    font-size: 17px;
+  }
+  .wl-commands-row {
+    gap: 8px;
+    padding: 7px 9px;
+    min-height: 44px;
+  }
+  .wl-commands-label {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 18px;
+  }
+  .wl-commands-meta {
+    max-width: 36%;
+    gap: 6px;
+    font-size: 11px;
+  }
+  .wl-commands-group:not(:last-child) {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+  }
+  .wl-commands-footer {
+    padding-inline: 12px;
+  }
+  .wl-commands-footer > div {
+    display: none;
+  }
+}
+@media (max-height: 450px) {
+  dialog.wl-commands {
+    inset-block-start: 10px;
+  }
+  .wl-commands-body {
+    max-height: calc(100dvh - 24px);
+  }
+  .wl-commands-input {
+    padding-block: 8px;
+  }
+  .wl-commands-footer {
+    display: none;
+  }
+  .wl-commands-empty {
+    padding: 24px 10px;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  dialog.wl-commands {
+    background: var(--panel);
+    backdrop-filter: none;
+  }
+  dialog.wl-commands::backdrop {
+    backdrop-filter: none;
+  }
+}
+@media (forced-colors: active) {
+  .wl-commands-row[aria-selected='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .wl-commands-row[aria-disabled='true'] {
+    color: GrayText;
+  }
+}

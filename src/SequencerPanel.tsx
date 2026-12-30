@@ -266,17 +266,17 @@ function Cycle({ node, set, engine, playing }: Props) {
           spin(undefined)
         }}
       >
-        <circle cx={100} cy={100} r={78} fill="none" stroke="#343b41" strokeWidth={7} />
+        <circle cx={100} cy={100} r={78} fill="none" stroke="var(--rail)" strokeWidth={7} />
         {Array.from({ length: p.count }, (_, i) => (
           <g key={i}>
-            <path d="M100 5v8" stroke="#77828a" transform={'rotate(' + i * gap + ' 100 100)'} />
+            <path d="M100 5v8" stroke="var(--secondary)" transform={'rotate(' + i * gap + ' 100 100)'} />
             <g transform={'rotate(' + (i + phase) * gap + ' 100 100)'}>
               <circle
                 cx={100}
                 cy={100}
                 r={67}
                 fill="none"
-                stroke="#a7ed91"
+                stroke="var(--blue)"
                 opacity=".55"
                 strokeWidth={4}
                 pathLength="1"
@@ -287,7 +287,7 @@ function Cycle({ node, set, engine, playing }: Props) {
                 cx={100}
                 cy={22}
                 r={Math.min(5, 165 / p.count)}
-                fill={i === 0 ? '#ffd38a' : '#a7ed91'}
+                fill={i === 0 ? 'var(--drums)' : 'var(--blue)'}
               />
             </g>
           </g>
@@ -295,10 +295,12 @@ function Cycle({ node, set, engine, playing }: Props) {
         <text x={100} y={99} textAnchor="middle" fill="currentColor" fontSize="22">
           {(phase * 100).toFixed(1)}%
         </text>
-        <text x={100} y={118} textAnchor="middle" fill="#a2abb7" fontSize="10">
+        <text x={100} y={118} textAnchor="middle" fill="var(--secondary)" fontSize="10">
           PHASE
         </text>
-        {playing && <line ref={hand} x1={100} y1={7} x2={100} y2={42} stroke="#fff" strokeWidth={1.6} />}
+        {playing && (
+          <line ref={hand} x1={100} y1={7} x2={100} y2={42} stroke="var(--ink)" strokeWidth={1.6} />
+        )}
       </svg>
       <small>
         Drag the ring to rotate all hits. The inner arcs show the gate. One division is{' '}
@@ -374,10 +376,14 @@ function Sliders({ node, set, notify }: Props) {
         }}
       >
         {Array.from({ length: 17 }, (_, i) => (
-          <path key={i} d={'M' + (10 + (i * 220) / 16) + ' 9v94'} stroke={i % 4 ? '#262c31' : '#414952'} />
+          <path
+            key={i}
+            d={'M' + (10 + (i * 220) / 16) + ' 9v94'}
+            stroke={i % 4 ? 'var(--line)' : 'var(--rail)'}
+          />
         ))}
         {[9, 56, 103].map((y) => (
-          <path key={y} d={'M10 ' + y + 'h220'} stroke="#343d43" />
+          <path key={y} d={'M10 ' + y + 'h220'} stroke="var(--line)" />
         ))}
         {dots.map((d, i) => {
           const x = 10 + d.at * 220,
@@ -387,7 +393,7 @@ function Sliders({ node, set, notify }: Props) {
               key={i}
               data-index={i}
               transform={'translate(' + x + ' ' + y + ')'}
-              fill={selected === i ? '#ffd38a' : '#a7ed91'}
+              fill={selected === i ? 'var(--drums)' : 'var(--blue)'}
             >
               <rect x={-1.2} width={2.4} height={Math.max(0, 103 - y)} opacity=".75" />
               <circle r={8} fill="transparent" />

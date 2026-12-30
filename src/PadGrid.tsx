@@ -137,14 +137,14 @@ export function PadGrid({ node, set, play }: Props) {
       <div className="pt-row">
         <button
           aria-pressed={perform}
-          style={perform ? { color: 'var(--mint)' } : {}}
+          style={perform ? { color: 'var(--action)' } : {}}
           onClick={() => mode(true)}
         >
           Play pads
         </button>
         <button
           aria-pressed={!perform}
-          style={!perform ? { color: 'var(--mint)' } : {}}
+          style={!perform ? { color: 'var(--action)' } : {}}
           onClick={() => mode(false)}
         >
           Write steps
@@ -196,13 +196,13 @@ export function PadGrid({ node, set, play }: Props) {
                 fontSize: 9,
                 borderRadius: 4,
                 background: on
-                  ? 'var(--mint)'
+                  ? 'var(--action)'
                   : perform && key % 12 === 0
-                    ? '#395239'
+                    ? 'var(--tint)'
                     : col % 4 === 0
-                      ? '#39424a'
-                      : '#292e34',
-                color: on ? '#121618' : '#a6b0bd',
+                      ? 'var(--rail)'
+                      : 'var(--fill)',
+                color: on ? 'white' : 'var(--secondary)',
                 opacity: selected?.velocity ? 0.45 + 0.55 * selected.velocity : 1,
               }}
               onPointerDown={(e) => {

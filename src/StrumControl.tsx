@@ -135,8 +135,8 @@ export function StrumControl({ node, project, patch, playing, engine, notify }: 
           position: 'relative',
           height: 88,
           borderRadius: 6,
-          border: '1px solid #3b4249',
-          background: '#13161a',
+          border: '1px solid var(--line)',
+          background: 'var(--fill)',
           cursor: 'ew-resize',
           userSelect: 'none',
           touchAction: 'none',
@@ -189,7 +189,7 @@ export function StrumControl({ node, project, patch, playing, engine, notify }: 
               flexDirection: 'column',
               alignItems: 'center',
               gap: 5,
-              color: i === selected ? 'var(--mint)' : '#b3bdc6',
+              color: i === selected ? 'var(--mint)' : 'var(--secondary)',
             }}
           >
             <i style={{ width: i === selected ? 3 : 1, flex: 1, background: 'currentColor' }} />
@@ -206,8 +206,8 @@ export function StrumControl({ node, project, patch, playing, engine, notify }: 
             height: 18,
             width: 11,
             borderRadius: 4,
-            background: '#ffd18a',
-            border: '1px solid #3c3325',
+            background: 'var(--drums)',
+            border: '1px solid var(--line)',
             transform: 'translateX(-50%)',
           }}
         />

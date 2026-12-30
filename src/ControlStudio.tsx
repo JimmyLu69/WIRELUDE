@@ -433,7 +433,7 @@ function GridFaders({ node, set }: ToolProps) {
               aria-label={id + ' ' + Math.round(value * 100) + '%'}
               key={k}
               onClick={() => update(x, y)}
-              style={{ minHeight: 20, background: value <= p[id] ? '#a5d572' : '#32363a' }}
+              style={{ minHeight: 20, background: value <= p[id] ? 'var(--blue)' : 'var(--rail)' }}
             />
           )
         })}
@@ -511,7 +511,7 @@ function DrawCurve({ node, set }: ToolProps) {
       <svg
         aria-label="Loop curve"
         viewBox="0 0 256 112"
-        style={{ background: '#101315', touchAction: 'none', width: '100%' }}
+        style={{ background: 'var(--fill)', touchAction: 'none', width: '100%' }}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId)
           paint(e)
@@ -529,9 +529,9 @@ function DrawCurve({ node, set }: ToolProps) {
           draw(undefined)
         }}
       >
-        <path d="M0 56 H256" stroke="#414447" />
+        <path d="M0 56 H256" stroke="var(--rail)" />
         <polyline
-          stroke="#b6eb7c"
+          stroke="var(--blue)"
           strokeWidth={2}
           fill="none"
           points={(drawing ?? init).map((v, i) => 2 * i + ',' + (56 - v * 54)).join(' ')}

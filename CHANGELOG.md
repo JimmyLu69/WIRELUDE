@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## [0.3.0] - 2026-12-30
+
+**Try the new workspace** · Open **Wirelude.html** in Chrome or Edge. Drag over bars 5–6 in Arrangement and press Play. Open **Notes** to loop one bar, or press **⌘K / Ctrl+K** and search for **Patch**. In Patch, the same search inserts modules.
+
+### Added
+
+- The studio adapts to light and dark system preferences. Override the appearance in the project menu, collapse Agent or resize the editor by dragging the divider. Appearance and split preferences stay in your browser.
+- The command palette searches actions and all 250 modules in Patch. Common studio actions also accept Chinese search terms.
+- Tap quarter notes with **T** or **Tap** to preview tempo. Pausing for 1.15 seconds commits a single undoable edit. Escape cancels the pending tempo.
+- The metronome follows transport, meter and master level. Set click level and downbeat accent with the arrow beside it. The click starts off and stays out of WAV exports and recorded stems.
+- Drag the eight-bar ruler in either direction to loop bars. Double-click to clear the range. The piano roll now shows beat markings and playback position.
+
+### Compatibility
+
+The project format, local MCP connection and CLI are unchanged. Use the local studio for live agents. Arrangement range editing uses eight bars of 4/4 with the internal clock. Use Patch for other meters and lengths. See the [studio guide](docs/modular.md).
+
 ## [0.2.0] - 2026-12-30
 
 **Try it in one minute.** Download **Wirelude.html**, open it in Chrome or Edge, then choose **Patch → Patches → Scale lab · Lead + chords**. Press Play and switch from Minor to Dorian in the inspector. The preset uses your lead notes and replaces the current routing. Undo restores the previous patch.
@@ -37,5 +53,6 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[0.3.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.3.0
 [0.2.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.2.0
 [0.1.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.1.0

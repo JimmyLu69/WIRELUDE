@@ -60,8 +60,8 @@ export function HarmonyTools({ patch, save }: { patch: Patch; save: (p: Patch, l
                     border: 0,
                     fontSize: 10,
                     justifyContent: 'center',
-                    background: h.root === i ? 'var(--mint)' : on ? '#3a524d' : '#23262e',
-                    color: h.root === i ? '#121519' : on ? '#d5ffee' : '#8e939c',
+                    background: h.root === i ? 'var(--action)' : on ? 'var(--tint)' : 'var(--fill)',
+                    color: h.root === i ? 'white' : on ? 'var(--blue)' : 'var(--secondary)',
                   }}
                 >
                   {name}

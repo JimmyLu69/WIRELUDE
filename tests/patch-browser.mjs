@@ -90,6 +90,10 @@ try {
     if (s.type() === 'error') console.log(s.text().slice(0, 100))
   })
   await ready(p, base)
+  if (process.env.PATCH_SHOTS) {
+    await p.evaluate(() => document.fonts.ready)
+    await p.screenshot({ path: resolve('artifacts/Arrangement.png') })
+  }
   await button(p, 'Patch').click()
   const screenshot = async (name) => {
     if (process.env.PATCH_SHOTS) await p.screenshot({ path: resolve('artifacts/' + name + '.png') })

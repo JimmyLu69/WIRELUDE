@@ -448,15 +448,15 @@ export function Recorder({ project, engine, notify, playing }: Props) {
           aria-label="Multitrack recorder"
           role="dialog"
           style={{
-            background: '#151719',
-            color: '#d9dce0',
-            border: '1px solid #40454c',
+            background: 'var(--panel)',
+            color: 'var(--ink)',
+            border: '1px solid var(--line)',
             borderRadius: 14,
             padding: 0,
             width: 'min(560px,94vw)',
             maxHeight: '86vh',
             margin: 'auto',
-            boxShadow: '0 24px 90px #000b',
+            boxShadow: 'var(--shadow)',
           }}
         >
           <div className="pt" style={{ padding: 20, gap: 12 }}>
@@ -493,7 +493,7 @@ export function Recorder({ project, engine, notify, playing }: Props) {
                     gap: 7,
                     alignItems: 'center',
                     padding: '7px 9px',
-                    background: armed.includes(t.id) ? '#293426' : '#202327',
+                    background: armed.includes(t.id) ? 'var(--tint)' : 'var(--fill)',
                     borderRadius: 6,
                     overflow: 'hidden',
                   }}
@@ -578,7 +578,7 @@ export function Recorder({ project, engine, notify, playing }: Props) {
                       <strong>
                         {stem.name} <small>{stem.id}</small>
                       </strong>
-                      <small style={stem.peak > 1 ? { color: '#ff997c' } : undefined}>
+                      <small style={stem.peak > 1 ? { color: 'var(--warning)' } : undefined}>
                         {stem.peak > 1
                           ? 'Clipped'
                           : stem.peak

@@ -50,7 +50,7 @@ export function Scope({ node }: { node: PatchNode }) {
       const [l, r] = meter
       l.getFloatTimeDomainData(a)
       ctx.lineWidth = 2
-      ctx.strokeStyle = ctx.fillStyle = '#a7ed91'
+      ctx.strokeStyle = ctx.fillStyle = '#5acfc5'
       if (node.kind === 'spectrum') {
         l.getByteFrequencyData(s)
         for (let i = 0; i < 64; i++) {
@@ -65,7 +65,7 @@ export function Scope({ node }: { node: PatchNode }) {
         ctx.font = '19px monospace'
         ;[peak, rms].forEach((v, i) => {
           const db = 20 * Math.log10(Math.max(0.0001, v))
-          ctx.fillStyle = v > 1 ? '#ff9064' : '#a7ed91'
+          ctx.fillStyle = v > 1 ? '#ff9064' : '#5acfc5'
           ctx.fillText((i ? 'RMS  ' : 'Peak ') + db.toFixed(1) + ' dB', 4, 21 + 49 * i)
           ctx.fillRect(4, 27 + 49 * i, clamp(db + 64, 0, 64) * 4.8, 11)
         })
@@ -560,7 +560,7 @@ export function ModuleTools(props: ToolProps) {
                 y={50 - (n.pitch % 60) * 0.8}
                 width={Math.max(1, (n.length / span) * 230)}
                 height="2.3"
-                fill="#bcaaff"
+                fill="var(--lead)"
                 opacity={0.2 + 0.8 * n.velocity}
               />
             ))}
@@ -614,7 +614,7 @@ export function ModuleTools(props: ToolProps) {
               >
                 <polyline
                   fill="none"
-                  stroke="#b8f674"
+                  stroke="var(--blue)"
                   points={points
                     .map(
                       (p) =>
@@ -628,7 +628,7 @@ export function ModuleTools(props: ToolProps) {
                   cx={(pos / span) * 230}
                   cy={60 - ((val - param.min) * 60) / (param.max - param.min)}
                   r="3"
-                  fill="#fff"
+                  fill="var(--ink)"
                 />
               </svg>
               <div className="pt-row">

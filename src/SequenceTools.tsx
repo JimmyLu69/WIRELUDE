@@ -123,7 +123,13 @@ function Rings({ node, set }: ToolProps) {
           const radius = 102 - 22 * j
           return (
             <g key={j}>
-              <circle cx={116} cy={116} r={radius} fill="none" stroke={i === j ? '#899da5' : '#3b4046'} />
+              <circle
+                cx={116}
+                cy={116}
+                r={radius}
+                fill="none"
+                stroke={i === j ? 'var(--secondary)' : 'var(--line)'}
+              />
               {r.values.map((value, k) => {
                 const v = i === j && ghost?.j === k ? ghost.v : value
                 const x = (k / r.values.length - r.phase) * Math.PI * 2
@@ -134,8 +140,8 @@ function Rings({ node, set }: ToolProps) {
                     cx={116 + Math.sin(x) * radius}
                     cy={116 - Math.cos(x) * radius}
                     r={3 + v * 5}
-                    fill={v ? (i === j ? '#c4f894' : '#9e89ea') : '#3c4148'}
-                    stroke="#17191c"
+                    fill={v ? (i === j ? 'var(--blue)' : 'var(--lead)') : 'var(--rail)'}
+                    stroke="var(--surface)"
                     onPointerDown={(e) => {
                       select(j)
                       e.currentTarget.setPointerCapture(e.pointerId)
@@ -284,7 +290,7 @@ function Overdub({ node, patch, set, playing, engine, notify }: ToolProps) {
           <button
             key={i}
             disabled={!playing}
-            style={{ background: '#30353b', touchAction: 'none' }}
+            style={{ background: 'var(--fill)', touchAction: 'none' }}
             onPointerDown={(e) => {
               e.currentTarget.setPointerCapture(e.pointerId)
               const off = engine.trigger(node.id, { pitch, step: 0, length: 1, velocity: 0.8 })

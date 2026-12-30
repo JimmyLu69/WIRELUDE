@@ -93,16 +93,16 @@ export function SampleLab({ node: n, set, notify }: Props) {
           })
         }}
       >
-        <rect x={p.start * 224} y="0" width={p.length * 224} height="70" fill="#447158" />
+        <rect x={p.start * 224} y="0" width={p.length * 224} height="70" fill="var(--tint)" />
         {wave.map((h, i) => (
-          <path key={i} d={'M' + i + ' ' + (35 - h * 34) + 'v' + Math.max(1, h * 68)} stroke="#b6ebbd" />
+          <path key={i} d={'M' + i + ' ' + (35 - h * 34) + 'v' + Math.max(1, h * 68)} stroke="var(--blue)" />
         ))}
         {remix &&
           steps(p.count).map((i) => (
             <path
               key={i}
               d={'M' + 224 * (p.start + edges[i] * Math.min(1 - p.start, p.length)) + ' 0v70'}
-              stroke="#fff7"
+              stroke="var(--dim)"
             />
           ))}
       </svg>
@@ -292,8 +292,8 @@ export function FilterResponse({ node }: { node: PatchNode }) {
     <div className="pt-box">
       <b>Filter response</b>
       <svg className="pt-plot" viewBox="0 0 224 96">
-        <path d="M0 32H224 M75 0V96 M150 0V96" stroke="#333941" />
-        <polyline points={curve} stroke="#b7f574" strokeWidth={1.6} fill="none" />
+        <path d="M0 32H224 M75 0V96 M150 0V96" stroke="var(--rail)" />
+        <polyline points={curve} stroke="var(--blue)" strokeWidth={1.6} fill="none" />
       </svg>
       <div className="pt-row">
         <small>20 Hz</small>

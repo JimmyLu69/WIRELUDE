@@ -321,7 +321,10 @@ function Device({ node, set, play }: Props) {
                       session.held?.has(x + ',' + y) ||
                       notes?.some((n) => n.step === x && n.pitch === p.base + y)
                     return (
-                      <i key={j} style={{ aspectRatio: '1', background: lit ? 'var(--mint)' : '#373c43' }} />
+                      <i
+                        key={j}
+                        style={{ aspectRatio: '1', background: lit ? 'var(--mint)' : 'var(--rail)' }}
+                      />
                     )
                   })}
                 </div>

@@ -191,8 +191,8 @@ export function Harmonics({ node, set }: Props) {
                 borderRadius: 2,
                 alignItems: 'end',
                 opacity: i < count ? 1 : 0.5,
-                outline: i === index ? '1px solid #fafbff' : undefined,
-                background: '#24282e',
+                outline: i === index ? '1px solid var(--ink)' : undefined,
+                background: 'var(--fill)',
               }}
               onClick={() => {
                 choose(i)
@@ -201,7 +201,7 @@ export function Harmonics({ node, set }: Props) {
             >
               <i
                 style={{
-                  background: level < 0 ? negative : positive,
+                  background: level < 0 ? 'var(--warning)' : 'var(--pad)',
                   height: 100 * Math.abs(level) + '%',
                   width: '100%',
                 }}

@@ -227,7 +227,7 @@ export function AutomationControl({
         max={p.max}
         step={p.step}
         value={level ?? value}
-        style={{ accentColor: '#ff8a73', touchAction: 'none' }}
+        style={{ accentColor: 'var(--warning)', touchAction: 'none' }}
         onPointerDown={(e) => {
           if (e.button !== 0 || job.current) return
           e.currentTarget.setPointerCapture(e.pointerId)
@@ -247,7 +247,7 @@ export function AutomationControl({
         onBlur={cancel}
         onChange={(e) => change(+e.currentTarget.value)}
       />
-      <small style={{ color: '#ff8a73' }}>
+      <small style={{ color: 'var(--warning)' }}>
         {level === undefined
           ? 'Drag to record · ' + lane.points.length + ' points'
           : 'Writing ' + level + (p.unit ? ' ' + p.unit : '') + ' · Esc cancels'}

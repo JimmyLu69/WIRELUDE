@@ -7,9 +7,12 @@
 
 Build a patch in the browser, lock a track and ask Codex, Claude Code or another MCP client to propose a variation. Audition it against your original, then keep just the notes or settings you like. The editor, synthesis and project history run locally. A model is optional.
 
-![WIRELUDE playing the four-track Modular band patch in a browser](docs/studio.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/arrangement-dark.png">
+  <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
+</picture>
 
-**New in 0.2** · Try **Patch → Patches → Scale lab · Lead + chords**. A single scale controls the keyboard, quantizer and harmony voices. The release also adds five-layer sample editing, 320 editable partials, a vocal filter bank and automatic Send switching. [Release notes](CHANGELOG.md)
+**New in 0.3** · Drag across the ruler to loop bars, tap **T** in time to set tempo, and use the metronome to practice. Press **⌘K / Ctrl+K** to switch views or insert any of 250 modules in Patch. Use the project menu to choose System, Light or Dark. [Release notes](CHANGELOG.md)
 
 ### Quick start
 
@@ -33,7 +36,16 @@ Open [the patch canvas](http://127.0.0.1:4317/#modular) and press Play. In a sec
 
 WIRELUDE 让你和自己的编码 Agent 编辑同一份音乐工程。你可以先调好贝斯，锁住主旋律，请 Agent 提议一版新结尾，再只留下其中一小节鼓或一个滤波器参数。合成器、鼓声、乐句和界面都在本地运行，不需要 Bespoke、外部音源或插件。
 
+## 0.3 版快速上手
+
+- 在时间线上方拖过第 5 和第 6 小节，按空格循环试听。双击标尺清除范围。在 **Notes** 中点 **Loop** 可以单独练习当前小节。
+- 连续按 **T** 或点 **Tap** 输入四分音符的速度。点节拍器旁的小箭头设置音量和首拍重音，节拍声只用于监听。
+- 按 **⌘K / Ctrl+K** 搜“混音”“节拍器”或“深色”。进入 Patch 后搜索 **FM Synth** 就能加模块。
+- 点作品名切换外观。拖动编曲和设备之间的分隔条调整高度，双击复位。**⌘/ 或 Ctrl+/** 显示或收起 Agent。
+
 ## 进入模块化工作站
+
+![Modular band 四轨接线和模块检查器](docs/studio.png)
 
 **试用 0.2 的音阶联动**　进入 **Patch → Patches → Scale lab · Lead + chords**，点播放后在右侧将 Minor 切换到 Dorian，或点根音按钮比较和弦。预设会替换接线，可撤销。原有 Lead 音符保持不变。
 
@@ -55,7 +67,7 @@ npm run build
 npm start
 ```
 
-打开 [本机工作站](http://127.0.0.1:4317)，点击绿色播放键。上述服务只监听本机回环地址。停止服务可在启动它的终端按 Ctrl+C。开发时用 `npm run dev`，默认使用同一端口，一次开一种服务即可。
+打开 [本机工作站](http://127.0.0.1:4317)，点击蓝色播放键。上述服务只监听本机回环地址。停止服务可在启动它的终端按 Ctrl+C。开发时用 `npm run dev`，默认使用同一端口，一次开一种服务即可。
 
 ## 六十秒上手
 

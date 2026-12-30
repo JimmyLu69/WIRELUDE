@@ -82,7 +82,7 @@ function MotionEditor({ node, set }: Props) {
         style={{
           width: '100%',
           height: 125,
-          background: '#111518',
+          background: 'var(--fill)',
           borderRadius: 8,
           touchAction: 'none',
           cursor: 'crosshair',
@@ -109,16 +109,16 @@ function MotionEditor({ node, set }: Props) {
           } else set({ text })
         }}
       >
-        <path d="M0 60H300 M150 0V120 M75 0V120 M225 0V120" stroke="#313a40" fill="none" />
+        <path d="M0 60H300 M150 0V120 M75 0V120 M225 0V120" stroke="var(--rail)" fill="none" />
         <polyline
           points={coords.map((pair) => pair.join(',')).join(' ')}
           fill="none"
-          stroke="#a7ed91"
+          stroke="var(--blue)"
           strokeWidth={2}
           strokeLinejoin="round"
         />
-        <circle cx={coords[0][0]} cy={coords[0][1]} r={4} fill="#ff9968" />
-        <circle cx={coords.at(-1)![0]} cy={coords.at(-1)![1]} r={3} fill="#a7ed91" />
+        <circle cx={coords[0][0]} cy={coords[0][1]} r={4} fill="var(--drums)" />
+        <circle cx={coords.at(-1)![0]} cy={coords.at(-1)![1]} r={3} fill="var(--blue)" />
       </svg>
       <small>
         {xy
@@ -154,7 +154,7 @@ export function TouchPad({ node, set }: Props) {
                   direction: 'rtl',
                   width: 18,
                   height: '100%',
-                  accentColor: current ? '#ff9968' : '#a7ed91',
+                  accentColor: current ? 'var(--drums)' : 'var(--blue)',
                 }}
                 key={v}
                 defaultValue={v}

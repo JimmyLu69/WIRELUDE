@@ -1,9 +1,27 @@
 import { HarmonyTools, LinkScale } from './HarmonyTools.tsx'
 import { followsHarmony, overridden, harmonicNode } from './harmony.ts'
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as Pointer } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as Pointer,
+} from 'react'
 import {
   ArrowLeft,
   AudioLines,
+  AudioWaveform,
+  ChartNoAxesColumn,
+  Drum,
+  Guitar,
+  Layers,
+  Music2,
+  Piano,
+  SlidersHorizontal,
+  Volume2,
+  Waves,
   Box,
   Camera,
   Cable as WireIcon,
@@ -48,6 +66,7 @@ import { Scope, ModuleTools } from './PatchTools.tsx'
 import { clamp, msg, download } from './util.ts'
 import type { Engine } from './audio.ts'
 import './patch.css'
+import './patch-theme.css'
 
 interface Props {
   project: Project
@@ -66,20 +85,89 @@ interface Props {
   back: () => void
   agent: () => void
   restart: () => void
+  registerInsert?: (add?: (kind: string) => void) => void
 }
 type Pt = { x: number; y: number }
 type View = Pt & { z: number }
 type Shelf = { name: string; patch: Patch }
-const color = { audio: '#93eabd', events: '#ba9afa', control: '#ffae61', none: '#8b949e' }
+const color = {
+  audio: 'var(--pt-audio)',
+  events: 'var(--pt-events)',
+  control: 'var(--pt-control)',
+  none: 'var(--secondary)',
+}
 const W = 192
-const OUT = 47
-const portY = (i: number) => OUT + 22 * i
-const height = (kind: string) =>
-  Math.max(110, portY(inputs(kind).length) + 15, specs[kind].group === 'Monitors' ? 144 : 0)
+const OUT = 52
+const portY = (kind: string, i: number) => OUT + (inputs(kind).length >= 8 ? 15 : 22) * i
+const height = (kind: string) => {
+  const count = inputs(kind).length
+  return Math.max(
+    122,
+    portY(kind, count - 1) + (count >= 8 ? 14 : 43),
+    specs[kind].group === 'Monitors' ? 144 : 0,
+  )
+}
+const trackIcons = [Drum, Guitar, Piano, Layers]
+function Glyph({ kind, track }: { kind: string; track?: number }) {
+  const output = outlet(kind)
+  const Icon =
+    track !== undefined && trackIcons[track]
+      ? trackIcons[track]
+      : kind === 'output'
+        ? Volume2
+        : kind === 'bus'
+          ? SlidersHorizontal
+          : specs[kind].group === 'Monitors'
+            ? ChartNoAxesColumn
+            : output === 'events'
+              ? Music2
+              : output === 'control'
+                ? Waves
+                : output === 'audio'
+                  ? AudioWaveform
+                  : Box
+  return <Icon className="pt-glyph" aria-hidden="true" />
+}
+
+// A miniature of the arrangement lane, including rests. Never synthesize decorative audio data.
+function LanePreview({ track }: { track: Project['tracks'][number] }) {
+  const notes = track.notes
+  const lo = Math.min(...notes.map((n) => n.pitch)),
+    hi = Math.max(...notes.map((n) => n.pitch))
+  return (
+    <svg
+      className="pt-lane-preview"
+      viewBox="0 0 256 42"
+      preserveAspectRatio="none"
+      role="img"
+      aria-label={notes.length + ' notes'}
+    >
+      {Array.from({ length: 8 }, (_, bar) => (
+        <path key={bar} d={'M' + bar * 32 + ' 0v42'} stroke="currentColor" opacity=".24" />
+      ))}
+      {notes.map((n, i) => (
+        <rect
+          key={i}
+          x={n.step * 2}
+          y={3 + (30 * (hi - n.pitch)) / Math.max(1, hi - lo)}
+          width={Math.max(2, n.length * 2 - 1)}
+          height="6"
+          rx="1"
+          fill="currentColor"
+          opacity={0.4 + 0.6 * n.velocity}
+        />
+      ))}
+    </svg>
+  )
+}
 const label = (kind: string, k: string) =>
   k.startsWith('@') ? (specs[kind].params[k.slice(1)]?.label ?? k) : k
 const accent = (c: string) => ({ '--port': c }) as CSSProperties
-function curve(a: Pt, b: Pt) {
+function curve(a: Pt, b: Pt, between?: number) {
+  if (between !== undefined) {
+    // Turn around vertically stacked modules through their gap, keeping the wire visible.
+    return `M${a.x},${a.y} C${a.x + 32},${a.y} ${a.x + 32},${between} ${a.x},${between} L${b.x},${between} C${b.x - 32},${between} ${b.x - 32},${b.y} ${b.x},${b.y}`
+  }
   const d = Math.max(46, Math.abs(a.x - b.x) * 0.49)
   return (
     'M' + a.x + ',' + a.y + ' C' + (a.x + d) + ',' + a.y + ' ' + (b.x - d) + ',' + b.y + ' ' + b.x + ',' + b.y
@@ -258,6 +346,11 @@ function Control({
         !p.options && (
           <input
             type="range"
+            style={
+              {
+                '--pt-level': ((val - p.min) / Math.max(0.000001, p.max - p.min)) * 100 + '%',
+              } as CSSProperties
+            }
             aria-label={p.label}
             min={p.min}
             max={p.max}
@@ -347,8 +440,8 @@ export function PatchView(props: Props) {
   const [wireId, choose] = useState<number>(-1)
   const cable = p.cables[wireId]
   const [hover, point] = useState<number>()
-  const [library, open] = useState(innerWidth >= 780)
-  const [inspector, inspect] = useState(innerWidth >= 780)
+  const [library, open] = useState(innerWidth >= 1050)
+  const [inspector, inspect] = useState(innerWidth > 820)
   const [shelf, showShelf] = useState(false)
   const [saved, remember] = useState<Shelf[]>(() => memory('shelf', []))
   const [copy, setCopy] = useState<Patch>()
@@ -407,19 +500,62 @@ export function PatchView(props: Props) {
     z = clamp(z, 0.15, 2)
     position({ z, x: x - ((x - view.x) * z) / view.z, y: y - ((y - view.y) * z) / view.z })
   }
-  function fit(list = p.nodes) {
+  function fit(list = p.nodes, readable = false) {
     if (!list.length || !canvas.current) return
     const x = Math.min(...list.map((n) => n.x)),
       y = Math.min(...list.map((n) => n.y))
     const width = Math.max(...list.map((n) => n.x + W)) - x + 70,
       h = Math.max(...list.map((n) => n.y + height(n.kind))) - y + 70
     const r = bounds(),
-      z = clamp(Math.min(r.width / width, r.height / h), 0.15, 1.1)
-    position({ x: (r.width - width * z) / 2 - (x - 35) * z, y: (r.height - h * z) / 2 - (y - 35) * z, z })
+      available = r.height - 43,
+      z = clamp(Math.min(r.width / width, available / h), 0.15, 1.1)
+    if (readable && r.width < 530 && z < 0.66) {
+      const mobile = clamp(Math.min(r.width / 524, available / h), 0.62, 0.82)
+      position({
+        x: 20 - x * mobile,
+        y: Math.max(16, (available - (h - 70) * mobile) / 2) - y * mobile,
+        z: mobile,
+      })
+      return
+    }
+    position({ x: (r.width - width * z) / 2 - (x - 35) * z, y: (available - h * z) / 2 - (y - 35) * z, z })
   }
-  useEffect(() => {
-    fit()
+  useLayoutEffect(() => {
+    if (innerWidth > 820) fit(p.nodes, true)
   }, [library, inspector])
+  useLayoutEffect(() => {
+    if (innerWidth <= 820) fit(p.nodes, true)
+  }, [])
+  useLayoutEffect(() => {
+    props.registerInsert?.((kind) => {
+      if (Object.hasOwn(specs, kind)) add(kind)
+    })
+    return () => props.registerInsert?.()
+  })
+  useEffect(() => {
+    let width = innerWidth
+    function resize() {
+      if (innerWidth === width) return
+      width = innerWidth
+      if (innerWidth <= 820) {
+        open(false)
+        inspect(false)
+      } else if (innerWidth < 1050) open(false)
+      requestAnimationFrame(() => {
+        if (canvas.current) fit(p.nodes, true)
+      })
+    }
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  }, [p])
+  function toggleLibrary(next: boolean) {
+    if (next && innerWidth <= 820) inspect(false)
+    open(next)
+  }
+  function toggleInspector(next: boolean) {
+    if (next && innerWidth <= 820) open(false)
+    inspect(next)
+  }
   function save(next: Patch, reason: string, bpm?: number, key?: string) {
     if (preview) {
       notify('Return to A or keep the draft before editing')
@@ -437,7 +573,7 @@ export function PatchView(props: Props) {
     select(q.nodes.length ? [q.nodes[0].id] : [])
     from(undefined)
     showShelf(false)
-    requestAnimationFrame(() => fit(q.nodes))
+    requestAnimationFrame(() => fit(q.nodes, true))
   }
   function set(change: Partial<PatchNode>, reason = 'Edit module') {
     if (node) save({ ...p, nodes: p.nodes.map((n) => (n.id === node.id ? { ...n, ...change } : n)) }, reason)
@@ -508,6 +644,7 @@ export function PatchView(props: Props) {
     showShelf(false)
   }
   function add(kind: string, pt?: Pt) {
+    if (innerWidth <= 820) open(false)
     menu(undefined)
     const spec = specs[kind]
     const id = fresh(kind)
@@ -542,7 +679,7 @@ export function PatchView(props: Props) {
     save(next, 'Add ' + spec.name)
     pick(id)
     search('')
-    if (!pt) requestAnimationFrame(() => fit(next.nodes))
+    if (!pt) requestAnimationFrame(() => (innerWidth <= 820 ? fit([n]) : fit(next.nodes, true)))
   }
   function finish(id: string, port: string) {
     if (!connect) {
@@ -634,9 +771,9 @@ export function PatchView(props: Props) {
         e.preventDefault()
         remove()
       }
-      if (e.key === '/' || (e.key === 'Tab' && !e.shiftKey && e.target === document.body)) {
+      if ((e.key === '/' && !ctrl) || (e.key === 'Tab' && !e.shiftKey && e.target === document.body)) {
         e.preventDefault()
-        open(true)
+        toggleLibrary(true)
         requestAnimationFrame(() => searchBox.current?.focus())
       }
       if (e.key === '0' && !ctrl) fit()
@@ -687,7 +824,7 @@ export function PatchView(props: Props) {
   return (
     <section className="pt">
       <div className="pt-top">
-        <button className="pt-back" onClick={props.back}>
+        <button className="pt-back" aria-label="Arrangement" title="Arrangement" onClick={props.back}>
           <ArrowLeft />
           Arrangement
         </button>
@@ -703,12 +840,24 @@ export function PatchView(props: Props) {
           </button>
         )}
         <span />
-        <button className={library ? 'on' : ''} onClick={() => open(!library)} title="Module library">
+        <button
+          className={library ? 'on' : ''}
+          aria-label="Library"
+          aria-pressed={library}
+          onClick={() => toggleLibrary(!library)}
+          title="Module library"
+        >
           <Box />
           Library
         </button>
         <Recorder {...{ project, engine, playing, notify }} />
-        <button className={shelf ? 'on' : ''} onClick={() => showShelf(!shelf)}>
+        <button
+          className={shelf ? 'on' : ''}
+          aria-label="Patches"
+          title="Patches"
+          aria-expanded={shelf}
+          onClick={() => showShelf(!shelf)}
+        >
           <Camera />
           Patches
           <ChevronDown />
@@ -720,11 +869,17 @@ export function PatchView(props: Props) {
         <button title="Redo" aria-label="Redo" disabled={!s.canRedo} onClick={props.redo}>
           <Redo2 />
         </button>
-        <button className={inspector ? 'on' : ''} onClick={() => inspect(!inspector)}>
+        <button
+          className={inspector ? 'on' : ''}
+          aria-label="Inspector"
+          title="Inspector"
+          aria-pressed={inspector}
+          onClick={() => toggleInspector(!inspector)}
+        >
           <AudioLines />
           Inspector
         </button>
-        <button onClick={props.agent}>
+        <button aria-label="Agent" title="Agent" onClick={props.agent}>
           <Sparkles />
           Agent
         </button>
@@ -733,7 +888,7 @@ export function PatchView(props: Props) {
         <div className="pt-shelf">
           <div className="pt-row">
             <b>Routing presets</b>
-            <button onClick={() => showShelf(false)}>
+            <button aria-label="Close patches" onClick={() => showShelf(false)}>
               <X />
             </button>
           </div>
@@ -750,7 +905,7 @@ export function PatchView(props: Props) {
             onClick={() => {
               replacePatch(harmonyPatch(), 'Load scale lab')
               deselect()
-              inspect(true)
+              toggleInspector(true)
             }}
           >
             Scale lab · Lead + chords
@@ -758,7 +913,7 @@ export function PatchView(props: Props) {
           <button
             onClick={() => {
               deselect()
-              inspect(true)
+              toggleInspector(true)
               showShelf(false)
             }}
           >
@@ -803,10 +958,16 @@ export function PatchView(props: Props) {
       <div className="pt-body">
         {library && (
           <div className="pt-library">
+            <div className="pt-row pt-heading">
+              <b>Module library</b>
+              <button aria-label="Close library" onClick={() => open(false)}>
+                <X />
+              </button>
+            </div>
             <div className="pt-search">
               <Search />
               <input
-                placeholder="Find module   /"
+                placeholder="Find module"
                 aria-label="Find module"
                 ref={searchBox}
                 value={query}
@@ -816,10 +977,11 @@ export function PatchView(props: Props) {
                 onChange={(e) => search(e.target.value)}
               />
               {query && (
-                <button onClick={() => search('')}>
+                <button aria-label="Clear search" onClick={() => search('')}>
                   <X />
                 </button>
               )}
+              {!query && <kbd>/</kbd>}
             </div>
             <select aria-label="Module category" value={group} onChange={(e) => filter(e.target.value)}>
               <option value="">All modules · {Object.keys(specs).length}</option>
@@ -839,9 +1001,9 @@ export function PatchView(props: Props) {
                   onClick={() => add(k)}
                   style={accent(color[outlet(k) ?? 'none'])}
                 >
-                  <i />
-                  {m.name}
-                  <Plus size={13} />
+                  <Glyph kind={k} />
+                  <span>{m.name}</span>
+                  <Plus className="pt-add" size={13} />
                 </button>
               ))}
               {!visible.length && <small>No matches</small>}
@@ -858,7 +1020,7 @@ export function PatchView(props: Props) {
                 <>
                   <b>Build your patch</b>
                   <p>
-                    Drag a module here or click to add. Select a cable before adding an effect to insert it.
+                    Drag a module onto the canvas or click to add. Select a cable first to insert an effect.
                   </p>
                 </>
               )}
@@ -887,7 +1049,7 @@ export function PatchView(props: Props) {
           }}
           onDoubleClick={(e) => {
             if (e.target === e.currentTarget) {
-              open(true)
+              toggleLibrary(true)
               requestAnimationFrame(() => searchBox.current?.focus())
             }
           }}
@@ -913,7 +1075,16 @@ export function PatchView(props: Props) {
               {p.cables.map((c, i) => {
                 const a = nodes.get(c.from)!,
                   b = nodes.get(c.to)!
-                const d = curve(outletPt(a), { x: b.x, y: b.y + portY(inputs(b.kind).indexOf(c.port)) })
+                const topNode = a.y < b.y ? a : b,
+                  lowerNode = topNode === a ? b : a
+                const end = topNode.y + height(topNode.kind)
+                const between =
+                  Math.abs(a.x - b.x) < W * 0.4 && lowerNode.y > end + 4 ? (end + lowerNode.y) / 2 : undefined
+                const d = curve(
+                  outletPt(a),
+                  { x: b.x, y: b.y + portY(b.kind, inputs(b.kind).indexOf(c.port)) },
+                  between,
+                )
                 const selected = i === wireId || hover === i
                 return (
                   <g
@@ -926,7 +1097,10 @@ export function PatchView(props: Props) {
                     {c.tap && (
                       <text
                         x={(a.x + W + b.x) / 2}
-                        y={(a.y + OUT + b.y + portY(inputs(b.kind).indexOf(c.port))) / 2 - 6}
+                        y={
+                          (between ?? (a.y + OUT + b.y + portY(b.kind, inputs(b.kind).indexOf(c.port))) / 2) -
+                          6
+                        }
                         className="pt-tap"
                         textAnchor="middle"
                       >
@@ -975,16 +1149,22 @@ export function PatchView(props: Props) {
                     top: n.y,
                     height: height(n.kind),
                   }}
-                  className={'pt-node' + (selected ? ' selected' : '') + (n.bypass ? ' bypass' : '')}
+                  className={
+                    'pt-node' +
+                    (selected ? ' selected' : '') +
+                    (n.bypass ? ' bypass' : '') +
+                    (ports.length >= 8 ? ' pt-dense' : '')
+                  }
                   onPointerDown={(e) => down(e, n.id)}
-                  onDoubleClick={() => inspect(true)}
+                  onDoubleClick={() => toggleInspector(true)}
                 >
                   <div className="pt-node-title">
-                    <i />
-                    <b>{n.name ?? m.name}</b>
+                    <Glyph kind={n.kind} track={n.params.track} />
+                    <b title={n.name ?? m.name}>{n.name ?? m.name}</b>
                     <button
                       title={n.bypass ? 'Enable' : 'Bypass'}
                       aria-label={'Bypass ' + n.id}
+                      aria-pressed={!!n.bypass}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={() =>
                         save(
@@ -999,34 +1179,38 @@ export function PatchView(props: Props) {
                       <Power />
                     </button>
                   </div>
-                  <div className="pt-summary">
-                    {n.kind === 'timerDisplay' ? (
-                      <Timer engine={engine} project={project} session={n.params.mode === 1} />
-                    ) : m.group === 'Monitors' ? (
-                      <Scope node={n} />
-                    ) : n.kind === 'label' || n.kind === 'comment' ? (
-                      <p>{n.text}</p>
-                    ) : (
-                      <>
-                        {Object.entries(harmonicNode(n, p).params)
-                          .slice(0, ports.length > 1 ? 1 : 2)
-                          .map(([k, v]) => (
-                            <span key={k}>
-                              {m.params[k].label}
-                              <b>{m.params[k].options?.[v] ?? Number(v.toFixed(3))}</b>
-                            </span>
-                          ))}
-                        {!Object.keys(n.params).length && (
-                          <small>{n.pattern?.length ? n.pattern.length + ' notes' : m.group}</small>
-                        )}
-                      </>
-                    )}
-                  </div>
+                  {ports.length < 8 && (
+                    <div className="pt-summary">
+                      {n.kind === 'timerDisplay' ? (
+                        <Timer engine={engine} project={project} session={n.params.mode === 1} />
+                      ) : m.group === 'Monitors' ? (
+                        <Scope node={n} />
+                      ) : n.kind === 'trackIn' && project.tracks[n.params.track] ? (
+                        <LanePreview track={project.tracks[n.params.track]} />
+                      ) : n.kind === 'label' || n.kind === 'comment' ? (
+                        <p>{n.text}</p>
+                      ) : (
+                        <>
+                          {Object.entries(harmonicNode(n, p).params)
+                            .slice(0, ports.length > 1 ? 1 : 2)
+                            .map(([k, v]) => (
+                              <span key={k}>
+                                {m.params[k].label}
+                                <b>{m.params[k].options?.[v] ?? Number(v.toFixed(3))}</b>
+                              </span>
+                            ))}
+                          {!Object.keys(n.params).length && (
+                            <small>{n.pattern?.length ? n.pattern.length + ' notes' : m.group}</small>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
                   {ports.map((port, i) => (
                     <button
                       type="button"
                       key={port}
-                      style={{ ...accent(color[inlet(n.kind, port)]), top: portY(i) }}
+                      style={{ ...accent(color[inlet(n.kind, port)]), top: portY(n.kind, i) - 1 }}
                       className={
                         'pt-port in' +
                         (lead && accepts(n.kind, port, cableSignal(lead.kind, n.kind, port))
@@ -1051,7 +1235,7 @@ export function PatchView(props: Props) {
                       className={'pt-port out' + (connect === n.id ? ' compatible' : '')}
                       aria-label={n.id + ' output'}
                       title="Drag or click to connect"
-                      style={{ top: OUT }}
+                      style={{ top: OUT - 1 }}
                       onPointerDown={(e) => {
                         e.stopPropagation()
                         from(n.id)
@@ -1117,8 +1301,8 @@ export function PatchView(props: Props) {
                   y={-view.y / view.z}
                   width={bounds().width / view.z}
                   height={bounds().height / view.z}
-                  fill="#fff1"
-                  stroke="white"
+                  fill="var(--pt-tint)"
+                  stroke="var(--blue)"
                   strokeWidth={4}
                 />
               </svg>
@@ -1195,8 +1379,8 @@ export function PatchView(props: Props) {
         {inspector && (
           <div className="pt-inspector" key={node?.id ?? (cable ? 'wire:' + wireId : 'patch:settings')}>
             <div className="pt-row pt-heading">
-              <b>INSPECTOR</b>
-              <button onClick={() => inspect(false)}>
+              <b>Inspector</b>
+              <button aria-label="Close inspector" onClick={() => inspect(false)}>
                 <X />
               </button>
             </div>
@@ -1262,7 +1446,8 @@ export function PatchView(props: Props) {
               </>
             ) : node ? (
               <div key={node.id} className="pt-settings">
-                <div className="pt-row">
+                <div className="pt-row pt-name" style={accent(color[outlet(node.kind) ?? 'none'])}>
+                  <Glyph kind={node.kind} track={node.params.track} />
                   <h3>{specs[node.kind].name}</h3>
                   <button title="Duplicate" onClick={() => paste(extract())}>
                     <Copy />

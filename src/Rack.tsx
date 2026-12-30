@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef, type CSSProperties, type ReactNode } from 'react'
 import {
   Cable,
+  Repeat2,
   ChevronLeft,
   ChevronRight,
   Lock,
@@ -23,7 +24,7 @@ const waveNames = { sine: 'Sine', triangle: 'Triangle', square: 'Square', sawtoo
 const units = (n: number) => (n >= 1000 ? +(n / 1000).toFixed(2) + ' kHz' : Math.round(n) + ' Hz')
 const percent = (n: number) => Math.round(100 * n) + '%'
 const seconds = (n: number) => (n < 1 ? Math.round(n * 1000) + ' ms' : n + ' s')
-const col = ['#b6ee74', '#6adbe2', '#c4a8ff', '#ffab76']
+const col = [colors.bass, colors.pad, colors.lead, colors.drums]
 export function Signal({ form, rate = 2, depth = 1 }: { form: Wave; rate?: number; depth?: number }) {
   const count = rate
   const points = steps(241).map((i) => {
@@ -444,7 +445,9 @@ function PianoRoll({
   setBar,
   apply,
   disabled,
-}: {
+  looping,
+  setBarLoop,
+}: Pick<RackProps, 'looping' | 'setBarLoop'> & {
   track: Track
   bar: number
   setBar: (i: number) => void
@@ -482,6 +485,18 @@ function PianoRoll({
         <button aria-label="Next bar" onClick={() => setBar((bar + 1) % 8)}>
           <ChevronRight size={16} />
         </button>
+        {setBarLoop && (
+          <button
+            className="roll-loop"
+            title="Loop this bar"
+            aria-label="Loop this bar"
+            aria-pressed={looping}
+            onClick={() => setBarLoop(looping ? undefined : [bar, bar + 1])}
+          >
+            <Repeat2 size={16} />
+            Loop
+          </button>
+        )}
         <i className="divider" />
         {!drum && (
           <>
@@ -521,7 +536,17 @@ function PianoRoll({
           Clear bar
         </button>
       </div>
-      <div className="piano" style={{ gridTemplateRows: 'repeat(' + rows.length + ',1fr)' }}>
+      <div
+        className="piano"
+        data-bar={bar}
+        style={{ gridTemplateRows: '22px repeat(' + rows.length + ',1fr)' }}
+      >
+        <div className="keyrow beat-line" aria-hidden="true">
+          <label>{drum ? 'Drums' : 'Pitch'}</label>
+          {steps(16).map((i) => (
+            <span key={i}>{i % 4 === 0 ? i / 4 + 1 : '·'}</span>
+          ))}
+        </div>
         {rows.map((p) => (
           <div key={p} className={'keyrow' + (draw(p).includes('#') ? ' sharp' : '')}>
             <label>{draw(p)}</label>
@@ -553,36 +578,50 @@ function PianoRoll({
 function Mixer({ project, patch, preview }: { project: Project; patch: Patch; preview: boolean }) {
   return (
     <div className="mix-grid">
-      {project.tracks.map((t) => (
-        <div className="channel" key={t.id} style={{ '--accent': colors[t.id] } as CSSProperties}>
-          <div className="lineup">
-            <span className="dot" />
-            <strong>{t.name}</strong>
-            {t.locked && <Lock size={14} />}
-          </div>
-          {(['volume', 'pan', 'delay'] as const).map((k) => (
-            <div className="mix-slide" key={k}>
-              <div>
-                {k}
-                <small>{k === 'volume' ? db(t[k]) + ' dB' : percent(t[k])}</small>
-              </div>
-              <Slider
-                disabled={t.locked || preview}
-                label={t.name + ' ' + k}
-                min={k === 'pan' ? -1 : 0}
-                max={1}
-                value={t[k]}
-                set={(v, c) => patch(t.id, { [k]: v }, c)}
-              />
+      {project.tracks.map((t) => {
+        const Instrument = instruments[t.id]
+        return (
+          <div className="channel" key={t.id} style={{ '--accent': colors[t.id] } as CSSProperties}>
+            <div className="lineup">
+              <span className="mix-icon">
+                <Instrument size={17} />
+              </span>
+              <strong>{t.name}</strong>
+              {t.locked && <Lock size={14} />}
             </div>
-          ))}
-        </div>
-      ))}
+            {(['volume', 'pan', 'delay'] as const).map((k) => (
+              <div className="mix-slide" key={k}>
+                <div>
+                  {k}
+                  <small>
+                    {k === 'volume'
+                      ? db(t[k]) + ' dB'
+                      : k === 'pan'
+                        ? t.pan === 0
+                          ? 'Center'
+                          : percent(Math.abs(t.pan)) + (t.pan < 0 ? ' L' : ' R')
+                        : percent(t[k])}
+                  </small>
+                </div>
+                <Slider
+                  disabled={t.locked || preview}
+                  label={t.name + ' ' + k}
+                  min={k === 'pan' ? -1 : 0}
+                  max={1}
+                  value={t[k]}
+                  set={(v, c) => patch(t.id, { [k]: v }, c)}
+                />
+              </div>
+            ))}
+          </div>
+        )
+      })}
     </div>
   )
 }
-
 type RackProps = {
+  looping: boolean
+  setBarLoop?: (region?: [number, number]) => void
   project: Project
   track: Track
   patch: Patch
@@ -593,7 +632,19 @@ type RackProps = {
   bar: number
   setBar: (v: number) => void
 }
-export function Rack({ project, track, patch, apply, page, setPage, preview, bar, setBar }: RackProps) {
+export function Rack({
+  project,
+  track,
+  patch,
+  apply,
+  page,
+  setPage,
+  preview,
+  bar,
+  setBar,
+  looping,
+  setBarLoop,
+}: RackProps) {
   const Icon = instruments[track.id]
   return (
     <div className="rack" style={{ '--accent': colors[track.id] } as CSSProperties}>
@@ -605,15 +656,22 @@ export function Rack({ project, track, patch, apply, page, setPage, preview, bar
             {track.locked && page !== 'Mixer' && <Lock size={12} />}
           </div>
           <i className="divider" />
-          {(['Devices', 'Notes', 'Mixer'] as Page[]).map((p, i) => {
-            const TabIcon = [Workflow, Piano, SlidersVertical][i]
-            return (
-              <button key={p} className={p === page ? 'active' : ''} onClick={() => setPage(p)}>
-                <TabIcon size={15} />
-                {p}
-              </button>
-            )
-          })}
+          <div className="segment tabs" role="group" aria-label="Track editor">
+            {(['Devices', 'Notes', 'Mixer'] as Page[]).map((p, i) => {
+              const TabIcon = [Workflow, Piano, SlidersVertical][i]
+              return (
+                <button
+                  key={p}
+                  aria-pressed={p === page}
+                  className={p === page ? 'active' : ''}
+                  onClick={() => setPage(p)}
+                >
+                  <TabIcon size={15} />
+                  {p}
+                </button>
+              )
+            })}
+          </div>
         </div>
         <div className="lineup rack-output" title="Monitor output">
           <Volume2 size={15} />
@@ -627,7 +685,15 @@ export function Rack({ project, track, patch, apply, page, setPage, preview, bar
       {page === 'Devices' ? (
         <Devices track={track} patch={patch} disabled={track.locked || preview} />
       ) : page === 'Notes' ? (
-        <PianoRoll track={track} bar={bar} setBar={setBar} apply={apply} disabled={track.locked || preview} />
+        <PianoRoll
+          looping={looping}
+          setBarLoop={setBarLoop}
+          track={track}
+          bar={bar}
+          setBar={setBar}
+          apply={apply}
+          disabled={track.locked || preview}
+        />
       ) : (
         <Mixer project={project} patch={patch} preview={preview} />
       )}

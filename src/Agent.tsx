@@ -46,11 +46,11 @@ function Artwork() {
     <svg className="agent-art" viewBox="0 0 320 100" preserveAspectRatio="none" aria-hidden>
       <defs>
         <linearGradient id="sound-glow">
-          <stop offset="0" stopColor="#bbfc78" stopOpacity="0" />
-          <stop offset=".18" stopColor="#b8fa71" />
-          <stop offset=".63" stopColor="#a0ef85" />
-          <stop offset=".89" stopColor="#7be4ba" />
-          <stop offset="1" stopColor="#7be4ba" stopOpacity="0" />
+          <stop offset="0" stopColor="#329dff" stopOpacity="0" />
+          <stop offset=".18" stopColor="#008fff" />
+          <stop offset=".63" stopColor="#8258ff" />
+          <stop offset=".89" stopColor="#f056a3" />
+          <stop offset="1" stopColor="#f056a3" stopOpacity="0" />
         </linearGradient>
       </defs>
       {art.map((d, i) => (
@@ -58,7 +58,7 @@ function Artwork() {
           key={i}
           d={d}
           stroke="url(#sound-glow)"
-          strokeWidth=".98"
+          strokeWidth="1.25"
           fill="none"
           opacity={0.2 + (0.58 * i) / 20}
         />
@@ -363,7 +363,7 @@ export function Agent({
             <Artwork />
             <div className="welcome-text">
               <h3>Shape your sound</h3>
-              <p>Try a variation, then keep just the bars and settings you like.</p>
+              <p>Audition a change, then keep the parts you like.</p>
             </div>
             <div className="quick">
               <div className="overline">Quick edits</div>
