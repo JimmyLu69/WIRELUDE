@@ -1,6 +1,6 @@
 {
   "name": "wirelude",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -20,7 +20,7 @@
     "test:patch": "node tests/patch-browser.mjs",
     "test:audio": "node tests/effects-browser.mjs && node tests/voices.browser.mjs && node tests/recorder.browser.mjs && node tests/controllers.browser.mjs && node tests/extra-browser.mjs",
     "test:modules": "node tests/taps-browser.mjs && node tests/formula-browser.mjs && node tests/fm-browser.mjs && node tests/thresholdCapture.browser.mjs && node tests/sequencer-browser.mjs && node tests/clip-timeline-browser.mjs && node tests/clips-browser.mjs && node tests/samplePads.browser.mjs && node tests/automationControl.browser.mjs && node tests/strummer-browser.mjs",
-    "test:parity": "node tests/studio-routing.mjs && node tests/performance-browser.mjs && node tests/media-browser.mjs && node tests/effects-parity.mjs",
+    "test:parity": "node tests/studio-routing.mjs && node tests/performance-browser.mjs && node tests/media-browser.mjs && node tests/beat-analysis.browser.mjs && node tests/effects-parity.mjs",
     "test:reference": "node scripts/verify-source.mjs && node tests/media-reference.mjs && node tests/control-reference.mjs",
     "test:studio": "npm test && npm run build && npm run test:ui && npm run test:patch && npm run test:audio && npm run test:modules && npm run test:parity && node scripts/parity.mjs --check",
     "release:check": "node scripts/release.mjs"

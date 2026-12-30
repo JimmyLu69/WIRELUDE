@@ -1,96 +1,15 @@
 import { useEffect, useState } from 'react'
 import type { Patch, PatchNode } from './patchTypes.ts'
 import type { Project } from './types.ts'
+import { Harmonics } from './RazorPanel.tsx'
 import { decodeSample } from './samples.ts'
-import {
-  editPlan,
-  extraSampleKinds,
-  leaderFor,
-  manualPartials,
-  partialDetunes,
-  stemFile,
-  progression,
-  stemPlan,
-} from './extra-events.ts'
+import { editPlan, extraSampleKinds, leaderFor, stemFile, progression, stemPlan } from './extra-events.ts'
 
 type Props = {
   node: PatchNode
   patch: Patch
   project: Project
   set: (change: Partial<PatchNode>, label?: string) => void
-}
-
-function Harmonics({ node, set }: Props) {
-  const weights = manualPartials(node.text)
-  const [partial, choose] = useState(0)
-  const cents = partialDetunes(node.text)
-  return (
-    <div className="pt-box">
-      <div className="pt-row">
-        <b>Harmonic levels</b>
-        <button onClick={() => set({ text: '' }, 'Reset harmonics')}>Reset</button>
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(16,1fr)', gap: 2 }}>
-        {weights.map((weight, i) => (
-          <button
-            key={i}
-            aria-label={'Partial ' + (i + 1) + ' · ' + Math.round(weight * 100) + '%'}
-            title={'Partial ' + (i + 1) + ' · ' + Math.round(weight * 100) + '%'}
-            disabled={i >= node.params.partials}
-            style={{
-              display: 'flex',
-              padding: 0,
-              height: 64,
-              minWidth: 0,
-              borderRadius: 2,
-              alignItems: 'end',
-              background: '#24282e',
-            }}
-            onClick={() => {
-              const next = weights.slice()
-              next[i] = weight <= 0 ? 1 : Math.max(0, weight - 0.25)
-              choose(i)
-              set({ text: [...next, ...cents].join(' ') }, 'Shape partial ' + (i + 1))
-            }}
-          >
-            <i style={{ background: 'var(--mint)', height: 100 * weight + '%', width: '100%' }} />
-          </button>
-        ))}
-      </div>
-      <label>
-        Detune partial
-        <select aria-label="Detune partial" value={partial} onChange={(e) => choose(+e.target.value)}>
-          {cents.map((_, i) => (
-            <option key={i} value={i}>
-              {i + 1}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Cents
-        <input
-          aria-label="Harmonic cents"
-          key={partial + '-' + cents[partial]}
-          type="number"
-          min={-100}
-          max={100}
-          step={0.1}
-          defaultValue={cents[partial]}
-          onBlur={(e) => {
-            const value = Math.max(-100, Math.min(100, +e.target.value))
-            const next = cents.map((v, i) => (i === partial ? value : v))
-            if (value !== cents[partial]) set({ text: [...weights, ...next].join(' ') }, 'Detune partial')
-          }}
-        />
-      </label>
-      <button onClick={() => set({ text: weights.join(' ') }, 'Reset partial tuning')}>Reset detuning</button>
-      <small>
-        Tap to trim a partial by 25%. Tap a silent partial to restore it. Higher harmonics follow the peak
-        controls.
-      </small>
-    </div>
-  )
 }
 
 type Wave = { id: string; duration: number; levels: number[] }
@@ -244,7 +163,7 @@ function Recording({ node, patch, project, set }: Props) {
 
 export function ExtraPanel(props: Props) {
   const { node } = props
-  if (node.kind === 'razor') return <Harmonics {...props} />
+  if (node.kind === 'razor') return <Harmonics key={node.id} {...props} />
   if (node.kind === 'audioClipLauncher') return null
   if (extraSampleKinds.includes(node.kind)) return <Recording key={node.id} {...props} />
   if (node.kind !== 'chaosEngine') return null

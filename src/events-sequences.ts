@@ -2,6 +2,7 @@ import type { Note } from './types'
 import { gridEvents, keyboardParams } from './gridLayouts.ts'
 import { ringNotes, stages, performPattern } from './studioSequences.ts'
 import { vocalPitch } from './detection.ts'
+import { vocalModes } from './harmony.ts'
 import {
   amount,
   both,
@@ -122,7 +123,8 @@ export const sequenceModules = {
       transpose: value('Transpose', -48, 48, 0, 1, 'st'),
       octave: value('Octave', -2, 2, 0),
       root: value('Root C–B', 0, 11, 0),
-      scale: option('Scale', ['Chromatic', 'Major', 'Minor', 'Major pentatonic', 'Minor pentatonic']),
+      scale: option('Scale', vocalModes),
+      analysis: option('Detector', ['Pitch tracker', 'Scale filter bank']),
       threshold: value('Live gate', 0, 1, 0.008, 0.001),
     },
     ({ node, p }) => (node.pattern ?? []).map((n) => ({ ...n, pitch: vocalPitch(n.pitch, p) })),

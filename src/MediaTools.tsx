@@ -75,6 +75,30 @@ function Reading({ node }: { node: PatchNode }) {
         value={Math.min(1, read?.peak ?? 0)}
         style={{ width: '100%' }}
       />
+      {read?.bands && (
+        <svg viewBox="0 0 240 58" role="img" aria-label="Pitch filter bank">
+          {read.bands.map((bin, i, list) => {
+            const w = 240 / list.length,
+              h = Math.max(1, 54 * Math.min(1, Math.sqrt(bin.peak)))
+            return (
+              <rect
+                key={i}
+                x={i * w}
+                width={w - 1}
+                height={h}
+                y={56 - h}
+                fill={
+                  bin.pitch + 12 * node.params.octave + node.params.transpose === pitch
+                    ? 'var(--mint)'
+                    : '#a691e9'
+                }
+              >
+                <title>{noteName(bin.pitch) + ' · ' + bin.peak.toFixed(3)}</title>
+              </rect>
+            )
+          })}
+        </svg>
+      )}
       {node.kind === 'audioToPulse' && (
         <small>
           Threshold 0 detects attacks automatically. A positive value waits for the level to fall below it

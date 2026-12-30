@@ -1,11 +1,13 @@
 import { createPlugin, preparePlugin } from './plugin.ts'
 import { liveDetector } from './liveDetection.ts'
+import { harmonicNode, overridden } from './harmony.ts'
 import { createExtraAudio } from './extra-events.ts'
 import { controllerSpecs, createController } from './controllers.ts'
 import { sliceUnit } from './slices.ts'
 import { miscUnit } from './sections.ts'
 import { createHardware, hardwareSpecs } from './hardware.ts'
 import { prepareEffects, createEffect } from './effects.ts'
+import { connectRewriteSends } from './effects-loop-control.ts'
 import { createVoice } from './voices.ts'
 import { decodeSample, sampleIds } from './samples.ts'
 import { clipUnit } from './clipAudio.ts'
@@ -134,7 +136,7 @@ export function buildGraph(
       !offline &&
       patch.cables.some((c) => c.to === n.id && c.port === 'audio')
     )
-      return liveDetector(ctx, n, project.bpm, keys)
+      return liveDetector(ctx, n, project.bpm, keys, patch.tuning)
     if (kind === 'plugin') return createPlugin(ctx, n)
     if (kind === 'vinylControl' && n.params.deck) return vinylUnit(ctx, n, offline)
     if (kind === 'dataProvider')
@@ -458,7 +460,7 @@ export function buildGraph(
     const timelines = commandTimeline(patch, count)
     for (const n of patch.nodes) {
       const active = controlled.has(n.id)
-      const state = active ? { ...n, bypass: false } : n
+      const state = harmonicNode(active ? { ...n, bypass: false } : n, patch)
       let u = spawn(state)
       const events = timelines.get(n.id)
       if (
@@ -483,7 +485,11 @@ export function buildGraph(
           ctx,
           state,
           u,
-          events.filter((c) => c.step < count),
+          events.filter(
+            (c) =>
+              c.step < count &&
+              (!patch.harmony || n.localScale || n.kind !== 'autoTalent' || !overridden(n.kind, c.key)),
+          ),
           dt,
           spawn,
           mirrors,
@@ -498,6 +504,7 @@ export function buildGraph(
       units.set(n.id, u)
       if (u.output) outputs.set(n.id, u.output)
     }
+    connectRewriteSends(ctx, patch, units)
     for (const c of patch.cables) {
       if (c.port === 'events') continue
       const origin = units.get(c.from)!

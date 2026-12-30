@@ -13,6 +13,7 @@ import {makeNode,patchSchema} from './src/patch.ts'
 import {encodeWav} from './src/audio.ts'
 import {sampleUnit} from './src/voices-samples.ts'
 import {createExtraAudio,editPlan,retainedAudio} from './src/extra-events.ts'
+import {writeHarmonics,manualPartials,partialDetunes,spectra,spectrumBin} from './src/razor.ts'
 import {sliceUnit,analyzeBlocks,remap} from './src/slices.ts'
 import {detectRoot,takeAudio,livePlayers,sampleCommand,playerWheel,hoveredCue} from './src/media-kit.ts'
 import {performanceIO} from './src/patchAudio.ts'
@@ -101,10 +102,64 @@ window.dsp=async()=>{
  let peaks=0
  for(let i=1;i<.9*rate;i++)if(detuned[i-1]<0&&detuned[i]>=0)peaks++
  check(Math.abs(peaks/.9-466.164)<2,'additive detune '+peaks/.9)
- return {root:64,attacks:cuts.map(c=>c.step),detunedHz:peaks/.9}
+ const signed=Array(320).fill(0),cents=Array(320).fill(0)
+ signed[319]=-.5;cents[319]=-50
+ const last={...node('razor',{partials:320,manual:1,level:1,attack:.003,sustain:1}),text:writeHarmonics(signed,cents)}
+ const [hi]=await render(last,u=>u.trigger(0,.96,21,1,{pan:-1}))
+ const target=27.5*320*2**(-50/1200)
+ let sine=0,cosine=0
+ for(let i=.2*rate;i<.8*rate;i++){
+   const theta=i*2*Math.PI*target/rate
+   sine+=hi[i]*Math.sin(theta)
+   cosine+=hi[i]*Math.cos(theta)
+ }
+ sine*=2/(.6*rate);cosine*=2/(.6*rate)
+ approx(sine,-.5,'harmonic 320 signed gain')
+ approx(cosine,0,'harmonic 320 phase')
+ const [taper]=await render({...last,params:{...last.params,harshnessCut:20000}},u=>u.trigger(0,.96,21,1,{pan:-1}))
+ const taperRatio=peak(taper,.2,.8)/peak(hi,.2,.8)
+ approx(taperRatio,(24000-target)/20000,'high-frequency attenuation')
+ const fixed=node('razor',{partials:8,level:1,even:1,sustain:1,rolloff:1,peakHz1:1760,width1:.2,gain1:1,gain2:0,gain3:0})
+ const [color]=await render(fixed,u=>{u.trigger(0,.25,69,1,{pan:-1});u.trigger(.5,.3,81,1,{pan:-1})})
+ function sineLevel(t,f){
+   let sum=0
+   for(let i=0;i<4800;i++)sum+=color[Math.round(t*rate)+i]*Math.sin(2*Math.PI*f*i/rate)
+   return sum/2400
+ }
+ const boost=1/(1+Math.exp(-Math.PI))
+ approx(sineLevel(.1,1760)/sineLevel(.1,440),.25+boost,'Hz peak fourth harmonic')
+ approx(sineLevel(.6,1760)/sineLevel(.6,880),.5+boost,'Hz peak second harmonic')
+ const [ultrasonic]=await render(last,u=>u.trigger(0,.96,69,1))
+ check(!peak(ultrasonic,0,1),'no folded ultrasonic harmonic')
+ const [short]=await render(node('razor',{partials:1,level:1,attack:.1,decay:.2,sustain:.2,release:.1}),u=>{
+   u.trigger(0,.05,69,1,{pan:-1})
+   u.trigger(.3,.2,69,1,{pan:-1})
+ })
+ check(Math.abs(peak(short,.04,.055)-.5)<.02&&peak(short,.16,.29)===0,'release during attack')
+ check(Math.abs(peak(short,.5,.51)-.6)<.02&&peak(short,.61,.9)===0,'release during decay')
+ return {root:64,attacks:cuts.map(c=>c.step),detunedHz:peaks/.9,lastHz:target,lastGain:sine,taperRatio}
 }
 const root=createRoot(document.getElementById('root'))
 let loop,sourceId,activeCtx
+window.inspectHarmonics=()=>{
+ const n=patchSchema.parse({nodes:[window.node],cables:[]}).nodes[0]
+ return [n.params.partials,manualPartials(n.text)[319],partialDetunes(n.text)[319]]
+}
+window.liveHarmonics=()=>{
+ const n=node('razor',{partials:1,level:1,sustain:1,attack:.005,release:.04})
+ const synth=createExtraAudio(activeCtx,n,undefined,120,0,0,{nodes:[n],cables:[]})
+ const mute=activeCtx.createGain();mute.gain.value=0
+ synth.output.connect(mute).connect(activeCtx.destination)
+ const off=synth.perform({pitch:69,step:0,length:1,velocity:.8})
+ window.spectrumAt=hz=>{
+   const bins=new Float32Array(1000)
+   spectra.get(n.id).read(bins)
+   return bins[spectrumBin(hz,activeCtx.sampleRate/2,1000)]
+ }
+ window.bendOctave=()=>synth.expression(undefined,undefined,12)
+ window.stopHarmonics=off
+ window.disposeHarmonics=()=>{synth.dispose();mute.disconnect();return spectra.has(n.id)}
+}
 window.prepare=async()=>{
  const ctx=new OfflineAudioContext(1,rate,rate)
  sourceId=await storeSample('Probe.wav',encodeWav(buffer(ctx,i=>.25*Math.cos(Math.PI*2*440*i/rate))))
@@ -127,8 +182,8 @@ window.prepare=async()=>{
  window.command=(address,value)=>sampleCommand({id:'samplePlayer',address,value})
  window.closeDeck=()=>{deck.dispose();return livePlayers.size}
 }
-window.track=()=>{
- const n=node('noteSinger',{octave:1})
+window.track=(analysis=0)=>{
+ const n=node('noteSinger',{octave:1,analysis,scale:1})
  const log=window.vocal={notes:[],off:0}
  const u=liveDetector(activeCtx,n,120,(id,note)=>{
    log.notes.push(note.pitch)
@@ -136,6 +191,8 @@ window.track=()=>{
  })
  performanceIO.outputs.get('origin').connect(u.input)
  window.unplug=()=>performanceIO.outputs.get('origin').disconnect(u.input)
+ window.sweep=()=>{loop.frequency.value=440;return detectorLevels.get(n.id)?.bands?.length}
+ window.resetTone=()=>{loop.frequency.value=330}
  window.finish=()=>{u.dispose();return detectorLevels.size}
 }
 function Test({kind}){
@@ -190,6 +247,19 @@ try {
   await page.waitForFunction(() => window.vocal.off > 0)
   assert.deepEqual(await page.evaluate(() => window.vocal), { notes: [76], off: 1 })
   assert.equal(await page.evaluate(() => window.finish()), 0)
+  await page.evaluate(() => window.track(1))
+  await page.waitForFunction(() => window.vocal.notes.at(-1) === 76)
+  assert.equal(await page.evaluate(() => window.sweep()), 28)
+  await page.waitForFunction(() => window.vocal.notes.at(-1) === 81)
+  await page.evaluate(() => window.unplug())
+  await page.waitForFunction(() => window.vocal.off === window.vocal.notes.length)
+  assert.equal(
+    await page.evaluate(() => {
+      window.resetTone()
+      return window.finish()
+    }),
+    0,
+  )
   const open = async (kind) => {
     await page.evaluate((k) => window.openModule(k), kind)
     await page.waitForFunction((k) => window.node?.kind === k, kind)
@@ -291,6 +361,36 @@ try {
   assert.equal((await model()).text.split(' ')[18], '45')
   await button('Reset detuning').click()
   assert.equal((await model()).text.split(' ').length, 16)
+  await label('Detune partial').selectOption({ value: '319' })
+  await button('Enable through 320 · 48 active').click()
+  await label('Harmonic level').fill('-50')
+  await label('Harmonic level').press('Enter')
+  await label('Harmonic cents').fill('-37.5')
+  await label('Harmonic cents').press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.inspectHarmonics()), [320, -0.5, -37.5])
+  await button('Previous harmonics').click()
+  await button('Next harmonics').click()
+  assert.equal(await label('Harmonic level').inputValue(), '-50')
+  await button('Reset detuning').click()
+  assert.deepEqual(await page.evaluate(() => window.inspectHarmonics()), [320, -0.5, 0])
+  await page.evaluate(() => window.liveHarmonics())
+  const history = label('Harmonic spectrum history')
+  await page.waitForFunction(() => +document.querySelector('canvas[data-frames]').dataset.frames >= 3)
+  assert.ok(await page.evaluate(() => window.spectrumAt(440) > 0.79))
+  await button('Freeze spectrum history').click()
+  const frozen = await history.evaluate((c) => c.toDataURL())
+  await page.evaluate(() => window.bendOctave())
+  await page.waitForTimeout(100)
+  assert.equal(await history.evaluate((c) => c.toDataURL()), frozen)
+  assert.ok(await page.evaluate(() => window.spectrumAt(880) > 0.79 && !window.spectrumAt(440)))
+  await button('Freeze spectrum history').click()
+  await page.waitForFunction(
+    (old) => document.querySelector('canvas[data-frames]').toDataURL() !== old,
+    frozen,
+  )
+  await page.evaluate(() => window.stopHarmonics())
+  await page.waitForFunction(() => !window.spectrumAt(880))
+  assert.equal(await page.evaluate(() => window.disposeHarmonics()), false)
   assert.deepEqual(errors, [])
   console.log(
     'Passed silent real-time detection, live sampler recording, local cue, stem, progression, block, clip and partial controls.',

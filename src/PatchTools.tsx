@@ -25,6 +25,7 @@ import { TouchPad } from './TouchPad.tsx'
 import { FormulaPanel } from './FormulaPanel.tsx'
 import { eventMonitor, eventTextExamples } from './events.ts'
 import { detectEvents } from './detection.ts'
+import { harmonicNode } from './harmony.ts'
 import { makeMidi, readMidi } from './midi.ts'
 import { clamp, steps, msg, download, noteName } from './util.ts'
 import type { Engine } from './audio.ts'
@@ -512,7 +513,8 @@ export function ModuleTools(props: ToolProps) {
                     .subarray(0, Math.min(120, (span * 15) / project.bpm) * buf.sampleRate),
                   buf.sampleRate,
                   project.bpm,
-                  node.params,
+                  harmonicNode(node, patch).params,
+                  patch.tuning,
                 ).filter((n) => n.step < span)
                 if (!pattern.length) throw Error('No events detected')
                 set({ pattern }, 'Extract ' + pattern.length + ' events')

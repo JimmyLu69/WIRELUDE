@@ -1,5 +1,15 @@
 # WIRELUDE 本机 Agent 接入指南
 
+## 只改全局调式
+
+先用 `wirelude_read` 检查工程是否有 Patch。已有接线时可通过 `wirelude_propose` 提议下列操作。用 `wirelude_modules` 查询 `{"kind":"scale"}` 可获取全部调式。传入 `{"template":"harmony"}` 可查看 Scale lab 预设。
+
+```json
+[{"op":"harmony","value":{"root":2,"mode":"Dorian"}}]
+```
+
+根音 0–11 表示 C 到 B。全局音阶只覆盖支持该功能且未设 `localScale: true` 的模块，工程标题栏中的调名和四轨原始音符独立保留。传入 `{"op":"harmony","value":null}` 可恢复各模块的本地音阶。接线不变时，审阅界面可以单独保留换调，其他改动仍可丢弃。用 `wirelude_review` 返回的实际 ID 提交。
+
 浏览器、Codex、Claude Code 和命令行共用同一份本地工程。第一次可以先试一句「只把铺底的滤波器调暗，留一份草案让我比较」。在网页决定是否保留，也可以在 Agent 会话里继续修改。
 
 ## 启动工作站

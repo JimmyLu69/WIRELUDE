@@ -1,7 +1,15 @@
 import { useState } from 'react'
 import type { Project } from './types.ts'
 import type { Patch, PatchNode } from './patchTypes.ts'
-import { isLoop, loopAction, loopWav } from './effects-loop-control.ts'
+import {
+  isLoop,
+  loopAction,
+  loopWav,
+  loopLinks,
+  rewriteRoutes,
+  rewriteSends,
+  type SendChoice,
+} from './effects-loop-control.ts'
 import { loopTempo, retimeLoop, type LoopTempo } from './effects-sync.ts'
 import { storeSample } from './samples.ts'
 import { download, msg } from './util.ts'
@@ -63,7 +71,10 @@ async function saveNode(n: PatchNode, plan?: LoopTempo) {
 function Controls({ node, patch, project, playing, set, save, notify }: Props) {
   const bank = node.kind === 'loopStorer',
     loop = node.kind === 'looper'
-  const linked = (node.text || '').split(',').filter(Boolean)
+  const rewrite = node.kind === 'looperRewriter'
+  const links = loopLinks(node.text)
+  const linked = links.targets
+  const [sendMode, chooseSend] = useState(links.choices)
   const [targets, select] = useState<string[]>(
     linked.filter((id) => patch.nodes.some((n) => n.id === id && n.kind === 'looper')),
   )
@@ -79,21 +90,41 @@ function Controls({ node, patch, project, playing, set, save, notify }: Props) {
   const raw = loopTempo(base, desired, project?.key ?? '', false)
   const choices = patch.nodes.filter((n) => n.kind === 'looper' && n.id !== node.id && !n.bypass)
   const target = targets[0]
-  const changed = targets.join(',') !== linked.join(',')
+  const sends = rewrite ? rewriteSends(patch) : []
+  const routes = rewrite ? rewriteRoutes(patch, targets, sendMode) : []
+  const text = [
+    targets.join(','),
+    ...sends.filter((s) => sendMode[s.id]).map((s) => s.id + ':' + sendMode[s.id]),
+  ].join('|')
+  const changed = text !== (node.text || '')
+  function saveBefore() {
+    const nodes = patch.nodes.map((n) => {
+      if (n.id === node.id) return { ...n, text }
+      const route = routes.find((r) => r.id === n.id)
+      return route ? { ...n, params: { ...n.params, level: route.before } } : n
+    })
+    save({ ...patch, nodes }, 'Set sends before rewrite')
+  }
+  async function storeLoops(plan?: LoopTempo, levels?: Record<string, number>) {
+    const resample = new Set([node.id, ...targets])
+    return Promise.all(
+      patch.nodes.map(async (n) => {
+        if (n.bypass) return n
+        if (n.kind === 'send' && levels?.[n.id] != null)
+          return { ...n, params: { ...n.params, level: levels[n.id] } }
+        if (!isLoop(n.kind)) return n
+        const updated = await saveNode(n, resample.has(n.id) ? plan : undefined)
+        return n.id === node.id && !loop ? { ...updated, text } : updated
+      }),
+    )
+  }
   async function run(action: string, bars?: number, plan?: LoopTempo) {
     wait(true)
     try {
       if (action === 'save' || action === 'sync' || plan) {
-        const resample = new Set([node.id, ...targets])
-        const nodes = await Promise.all(
-          patch.nodes.map(async (n) => {
-            if (n.bypass || !isLoop(n.kind)) return n
-            const updated = await saveNode(n, resample.has(n.id) ? plan : undefined)
-            return n.id === node.id && !loop ? { ...updated, text: targets.join(',') } : updated
-          }),
-        )
+        const nodes = await storeLoops(plan)
         if (plan) {
-          if (!nodes.some((n) => !n.bypass && resample.has(n.id) && n.sample))
+          if (!nodes.some((n) => !n.bypass && (n.id === node.id || targets.includes(n.id)) && n.sample))
             throw Error('No recording here yet.')
           save({ ...patch, nodes }, 'Resample recorded loops', plan.bpm, plan.key)
         } else {
@@ -101,7 +132,18 @@ function Controls({ node, patch, project, playing, set, save, notify }: Props) {
         }
         show('Loop recordings saved in this project.')
       } else {
-        const result = await loopAction(node.id, action, { target, targets: loop ? [] : targets, bars })
+        const monitor = action === 'before' || action === 'after'
+        const switching = rewrite && routes.length > 0 && ['match', 'finish', 'commit'].includes(action)
+        if (switching && node.params.quantize && action !== 'finish')
+          show('Waiting for the next capture boundary…')
+        const result = await loopAction(node.id, monitor ? 'monitor' : action, {
+          target,
+          targets: loop ? [] : targets,
+          bars,
+          routes,
+          before: action === 'before',
+          wait: switching,
+        })
         if (action === 'snapshot') {
           if (!result.audio) throw Error('No recording here yet.')
           download(loopWav(result.audio), (node.name || node.id) + '.wav')
@@ -126,7 +168,11 @@ function Controls({ node, patch, project, playing, set, save, notify }: Props) {
             },
             'Apply loop ' + action,
           )
-        show(result.message)
+        if (switching && result.sends && Object.keys(result.sends).length) {
+          const nodes = await storeLoops(undefined, result.sends)
+          save({ ...patch, nodes }, 'Rewrite loops and switch sends')
+          show(result.message + ' · Saved loops and sends together.')
+        } else show(result.message)
       }
     } catch (error) {
       notify(msg(error))
@@ -161,6 +207,7 @@ function Controls({ node, patch, project, playing, set, save, notify }: Props) {
               {n.name || n.id}
               <input
                 type="checkbox"
+                disabled={busy}
                 checked={targets.includes(n.id)}
                 onChange={(e) =>
                   select(
@@ -175,7 +222,7 @@ function Controls({ node, patch, project, playing, set, save, notify }: Props) {
             </label>
           ))}
           {!loop && changed && !playing && (
-            <button type="button" onClick={() => set({ text: targets.join(',') }, 'Link loops')}>
+            <button type="button" onClick={() => set({ text }, 'Link loops')}>
               Save links
             </button>
           )}
@@ -183,6 +230,59 @@ function Controls({ node, patch, project, playing, set, save, notify }: Props) {
             <small>Buttons use your selection now. Save the project loops for automated links.</small>
           )}
         </>
+      )}
+      {rewrite && (
+        <div className="pt-box">
+          <b>Rewrite sends</b>
+          <small>
+            Direct sends open when their loop is rewritten. Choose a before or after route for every rewrite.
+            Switching saves all takes and send levels together.
+          </small>
+          {sends.map((s) => {
+            const direct = patch.cables.some(
+              (c) => c.to === s.id && c.port === 'audio' && targets.includes(c.from),
+            )
+            const label = s.name ? s.name + ' · ' + s.id : s.id
+            return (
+              <label key={s.id}>
+                {label}
+                <select
+                  disabled={busy}
+                  aria-label={'Rewrite send ' + s.id}
+                  value={sendMode[s.id] || 'auto'}
+                  onChange={(e) => {
+                    const next = { ...sendMode }
+                    if (e.target.value === 'auto') delete next[s.id]
+                    else next[s.id] = e.target.value as SendChoice
+                    chooseSend(next)
+                  }}
+                >
+                  <option value="auto">
+                    {direct ? 'Direct · ' + s.params.level + ' → 1' : 'Auto · unchanged'}
+                  </option>
+                  <option value="before">Before only · 1 → 0</option>
+                  <option value="after">After only · 0 → 1</option>
+                  <option value="keep">Keep level</option>
+                </select>
+              </label>
+            )
+          })}
+          {!sends.length && <small>Connect a Loop capture to an active Send with a manual level.</small>}
+          {sends.length > 0 && (
+            <small>Preview levels during playback. Automation and level CV sends are excluded.</small>
+          )}
+          {!playing && routes.length > 0 && target && (
+            <button type="button" onClick={saveBefore}>
+              Save before levels &amp; links
+            </button>
+          )}
+          {playing && routes.length > 0 && (
+            <div className="pt-row">
+              {action('before', 'Hear before', true)}
+              {action('after', 'Hear after', true)}
+            </div>
+          )}
+        </div>
       )}
       <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
         {loop ? (

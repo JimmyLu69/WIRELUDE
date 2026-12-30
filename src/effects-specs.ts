@@ -677,7 +677,7 @@ export const effectSpecs: Record<string, ModuleSpec> = {
   looperRewriter: fx(
     'Loop rewrite',
     'Loops',
-    'Resample the side input or main signal. Commit the most recent take to a linked loop.',
+    'Write the recent side or main input to a linked loop. Direct sends open after capture. Choose before and after sends in Rewrite sends.',
     {
       beats: loopLength(),
       amount: n('Replace', 0, 1, 0.82),

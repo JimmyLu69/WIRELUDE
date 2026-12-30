@@ -32,6 +32,7 @@ export type Ring = { pitch: number; phase: number; values: number[] }
 export type Command = { target: string; key: string; value: number; step: number }
 export type Scene = { name: string; values: Command[]; duration?: number }
 export type PatchNode = {
+  localScale?: boolean
   id: string
   kind: string
   x: number
@@ -76,7 +77,9 @@ export type Cable = {
   port: string
   amount?: number
 }
+export type Harmony = { root: number; mode: string }
 export type Patch = {
+  harmony?: Harmony
   nodes: PatchNode[]
   cables: Cable[]
   bars?: number

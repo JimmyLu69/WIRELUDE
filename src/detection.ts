@@ -1,4 +1,6 @@
 import type { Note } from './types'
+import { degrees, vocalModes } from './harmony.ts'
+import { scaleMelody } from './scaleBank.ts'
 import { clamp, LIMIT, note } from './events-kit'
 
 // Analyze the user's mono sample once. Patterns stay editable and never require a live microphone.
@@ -8,6 +10,7 @@ export function detectEvents(
   rate: number,
   bpm: number,
   options?: Record<string, number>,
+  tuning = 440,
 ): Note[] {
   if (
     !buf.length ||
@@ -30,7 +33,10 @@ export function detectEvents(
     }
     return attacks(buf, rate, bpm / 15, options?.release)
   }
-  if (kind === 'noteSinger') return melody(buf, rate, bpm / 15)
+  if (kind === 'noteSinger')
+    return options?.analysis === 1
+      ? scaleMelody(buf, rate, bpm, options, tuning)
+      : melody(buf, rate, bpm / 15)
   return []
 }
 
@@ -64,13 +70,7 @@ export function makePeakGate(threshold: number, release = 50) {
     },
   }
 }
-const vocalScales = [
-  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
-  [0, 2, 4, 5, 7, 9, 11],
-  [0, 2, 3, 5, 7, 8, 10],
-  [0, 2, 4, 7, 9],
-  [0, 3, 5, 7, 10],
-]
+const vocalScales = vocalModes.map(degrees)
 export function vocalPitch(pitch: number, p: Record<string, number>) {
   const scale = vocalScales[p.scale] ?? vocalScales[0]
   const root = p.root ?? 0

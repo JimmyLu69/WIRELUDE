@@ -2,6 +2,37 @@
 // renders of the same module IDs. No sample data is written without a user save.
 export const loopWorklet = String.raw`
 const loopSpaces = new Map()
+registerProcessor('wirelude-rewrite-send', class extends AudioWorkletProcessor {
+  static get parameterDescriptors() {
+    return [{name:'level', defaultValue:1}]
+  }
+  constructor(options) {
+    super()
+    this.id = options.processorOptions.id
+    this.graph = options.processorOptions.graph
+    this.port.onmessage = () => { this.done = true }
+  }
+  process(inputs, outputs, values) {
+    if (this.done) return false
+    const event = loopSpaces.get(this.graph)?.sends?.get(this.id)
+    const out = outputs[0][0], levels = values.level
+    for (let i = 0; i < out.length; i++) {
+      const base = levels.length === 1 ? levels[0] : levels[i]
+      if (this.last !== base) this.target = undefined
+      this.last = base
+      if (event && event !== this.event && currentFrame + i >= event.frame) {
+        this.event = event
+        this.target = event.value
+        this.value = this.value ?? base
+        this.remaining = Math.round(sr * 0.005)
+      }
+      if (this.target === undefined) this.value = base
+      else if (this.remaining > 0) this.value += (this.target - this.value) / this.remaining--
+      out[i] = this.value
+    }
+    return true
+  }
+})
 function emptyLoop(n) {
   n = clamp(Math.round(n), 64, Math.min(4700000, sr * 96))
   return { l: new Float32Array(n), r: new Float32Array(n), n, pos: 0, count: 0 }
@@ -41,6 +72,7 @@ class LoopKernel extends SignalKernel {
     this.id = id
     this.space.set(id, this)
     this.targets = targets
+    this.routes = options.processorOptions.routes
     this.targetIndex = 0
     this.start = Math.round(sr * start)
     this.elapsed = Math.round(sr * offsetSeconds)
@@ -77,7 +109,7 @@ class LoopKernel extends SignalKernel {
       }
       try {
         const result = this.command(m)
-        this.port.postMessage({ token: m.token, ...result })
+        if (result) this.port.postMessage({ token: m.token, ...result })
       } catch (e) {
         this.port.postMessage({ token: m.token, error: e.message })
       }
@@ -107,7 +139,19 @@ class LoopKernel extends SignalKernel {
     out.count = out.n
     return out
   }
-  send(m) {
+  switchSends(m, selected, frame) {
+    if (!this.rewrite || !selected.length) return
+    const sends = {}
+    if (!this.space.sends) this.space.sends = new Map()
+    for (const route of m.routes || this.routes) {
+      if (route.targets && !route.targets.some(id => selected.includes(id))) continue
+      const value = m.before ? route.before : route.after
+      sends[route.id] = value
+      this.space.sends.set(route.id, { value, frame })
+    }
+    return sends
+  }
+  send(m, frame = currentFrame) {
     const ids = m.targets || this.targets
     const selected = ids.length
       ? m.all || this.p.all >= 0.5
@@ -120,7 +164,7 @@ class LoopKernel extends SignalKernel {
       const takes = receivers.map((dest) => this.capture(dest.current.n))
       receivers.forEach((dest, i) => dest.install(takes[i]))
       if (this.p.advance >= 0.5) this.targetIndex = (this.targetIndex + 1) % ids.length
-      return { message: 'Rewritten at existing length → ' + selected.join(', ') }
+      return { message: 'Rewritten at existing length → ' + selected.join(', '), sends: this.switchSends(m, selected, frame) }
     }
     const take = this.capture(frames)
     if (receivers.length) {
@@ -131,6 +175,7 @@ class LoopKernel extends SignalKernel {
       message: 'Captured ' + (take.n / sr).toFixed(2) + ' s → ' + (selected.join(', ') || this.id),
       frames: take.n,
       seconds: take.n / sr,
+      sends: this.switchSends(m, selected, frame),
     }
   }
   command(m) {
@@ -143,13 +188,19 @@ class LoopKernel extends SignalKernel {
       const audio = { left: take.l.slice(0, take.count), right: take.r.slice(0, take.count), rate: sr }
       return { message: 'Loop ready', slot: ix, audio }
     }
+    if (m.action === 'monitor') {
+      return { message: m.before ? 'Monitoring before rewrite.' : 'Monitoring after rewrite.',
+        sends: this.switchSends(m, m.targets || this.targets, currentFrame) }
+    }
     if (m.action === 'commit' || m.action === 'match') {
       m.match = m.action === 'match'
       const at = this.due(this.elapsed)
       if (at === this.elapsed) return this.send(m)
       for (const id of m.targets || this.targets) this.find(id)
+      if (this.request?.wait) throw Error('A rewrite is already queued.')
       this.request = m
       this.commitAt = at
+      if (m.wait) return null
       return {
         message: 'Capture queued on the next ' + (Math.round(this.p.quantize) === 2 ? 'bar.' : 'beat.'),
       }
@@ -287,9 +338,10 @@ class LoopKernel extends SignalKernel {
       }
       if (this.elapsed >= this.commitAt) {
         try {
-          this.send(this.request || {})
+          const result = this.send(this.request || {}, currentFrame + i)
+          if (this.request?.wait) this.port.postMessage({ token: this.request.token, ...result })
         } catch (e) {
-          this.port.postMessage({ error: e.message })
+          this.port.postMessage({ token: this.request?.token, error: e.message })
         }
         this.request = undefined
         this.commitAt = undefined

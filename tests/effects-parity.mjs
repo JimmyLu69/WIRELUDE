@@ -24,7 +24,29 @@ const script = await build({
    window.root ||= createRoot(document.body.appendChild(document.createElement('main')))
    window.root.render(
     <LoopTools {...{node,patch,project:{bpm:120,key:'F# min'},playing:true,notify:message=>window.problem=message,
-      save:(p,label,bpm,key)=>window.project={patch:p,bpm,key},set:()=>{}}}/>)
+      save:(p,label,bpm,key)=>{window.savedLabels?.push(label); window.project={patch:p,bpm,key}},set:()=>{}}}/>)
+ }
+ window.rewriteGraph=async(ctx,text,offline)=>{
+   const mod=(kind,id,params={})=>{
+     const item=makeNode(kind,id,0,0)
+     return {...item,params:{...item.params,...params}}
+   }
+   const rewrite={...mod('looperRewriter','rewrite',{beats:0.25,bars:1,quantize:2,mode:2}),text}
+   if(offline) rewrite.automation={commit:[{step:0,value:0},{step:2,value:1},{step:3,value:0}]}
+   const nodes=[mod('trackIn','inputA'),mod('trackIn','inputB',{track:1}),mod('looper','capture',{mix:1,beats:0.25}),
+     rewrite,mod('send','early',{level:0}),mod('send','late',{level:0.25}),mod('output','out')]
+   const cables=[['inputA','capture'],['inputB','rewrite'],['capture','late'],['inputA','early'],
+     ['late','out'],['early','out']].map(([from,to])=>({from,to,port:'audio'}))
+   const patch=patchSchema.parse({nodes,cables,bars:8,beats:1})
+   const doc={tracks:[{notes:[]},{notes:[]}],bpm:120,patch}
+   const graph=buildGraph(ctx,doc,ctx.destination,await prepareGraph(ctx,doc),ctx.currentTime,0,offline)
+   for(const [i,level] of [0.22,-0.35].entries()){
+     const source=ctx.createConstantSource()
+     source.offset.value=level
+     source.connect(graph.tracks[i])
+     source.start()
+   }
+   return {graph,patch,rewrite}
  }
 `,
   },
@@ -50,6 +72,7 @@ try {
     await page.addScriptTag({ content: script.outputFiles[0].text })
   }
   await load()
+  assert.deepEqual(errors, [])
   const stats = await page.evaluate(async () => {
     const { node, createEffect, prepareEffects } = window.fx
     const sr = 24000,
@@ -322,6 +345,23 @@ try {
     )
     report.slowlayers = layers
     {
+      const rendered = []
+      for (const [links, after] of [
+        ['capture', -0.35],
+        ['capture|early:before|late:after', -0.35],
+        ['capture|late:keep', -0.0875],
+      ]) {
+        const ctx = await context(1)
+        const { graph } = await window.rewriteGraph(ctx, links, true)
+        const x = (await ctx.startRendering()).getChannelData(0)
+        near(x[0.42 * sr], 0.055, 0.0001, 'before quantized rewrite')
+        near(x[0.72 * sr], after, 0.0001, 'after quantized rewrite ' + links)
+        rendered.push(x[0.72 * sr])
+        graph.stop(0)
+      }
+      report.rewriteSends = rendered
+    }
+    {
       const { loopTempo, retimeLoop } = window.fx
       const snapped = loopTempo(120, 128, 'F# min')
       const raw = loopTempo(120, 128, 'F# min', false)
@@ -551,6 +591,61 @@ try {
     console.log('Resample only linked target', write)
   }
   await page.evaluate(() => window.finish())
+  await page.evaluate(async () => {
+    const ctx = new AudioContext({ sampleRate: 24000 })
+    await ctx.resume()
+    const { graph, patch, rewrite } = await window.rewriteGraph(ctx, 'capture', false)
+    const meters = ['early', 'late'].map((id) => {
+      const meter = ctx.createAnalyser()
+      meter.fftSize = 512
+      graph.outputs.get(id).connect(meter)
+      return meter
+    })
+    window.levels = () =>
+      meters.map((meter) => {
+        const x = new Float32Array(512)
+        meter.getFloatTimeDomainData(x)
+        return Math.max(...x.map(Math.abs))
+      })
+    window.savedLabels = []
+    window.tools(rewrite, patch)
+    window.endRewrite = async () => {
+      graph.stop(ctx.currentTime)
+      await ctx.close()
+    }
+  })
+  const picker = (id) => page.getByRole('combobox', { name: 'Rewrite send ' + id })
+  await picker('early').selectOption('before')
+  await picker('late').selectOption('after')
+  await page.getByRole('button', { name: 'Hear after' }).click()
+  await page.waitForFunction(() => window.levels()[1] > 0.2, null, { timeout: 3000 })
+  await page.getByRole('button', { name: 'Hear before' }).click()
+  await page.waitForFunction(() => window.levels()[0] > 0.1 && window.levels()[1] < 0.001, null, {
+    timeout: 3000,
+  })
+  await page.getByRole('button', { name: 'Rewrite at target length' }).click()
+  await page.waitForFunction(() => window.savedLabels.length || window.problem, null, { timeout: 5000 })
+  await page.waitForFunction(() => window.levels()[1] > 0.34 && window.levels()[0] < 0.001, null, {
+    timeout: 3000,
+  })
+  const switched = await page.evaluate(async () => {
+    if (window.problem) throw Error(window.problem)
+    const { nodes } = window.graph.patchSchema.parse(window.project.patch)
+    const audio = await window.fx.decodeSample(new OfflineAudioContext(2, 1, 48000), nodes[2].sample)
+    const result = {
+      labels: window.savedLabels,
+      levels: nodes.slice(4, 6).map((n) => n.params.level),
+      links: nodes[3].text,
+      take: audio.getChannelData(0)[3000],
+    }
+    await window.endRewrite()
+    return result
+  })
+  assert.deepEqual(switched.labels, ['Rewrite loops and switch sends'])
+  assert.deepEqual(switched.levels, [0, 1])
+  assert.equal(switched.links, 'capture|early:before|late:after')
+  assert.ok(Math.abs(switched.take + 0.35) < 0.0001)
+  console.log('Live rewrite, before/after monitoring, single save', switched)
   await page.reload()
   await page.addScriptTag({ content: script.outputFiles[0].text })
   const saved = await page.evaluate(async (project) => {

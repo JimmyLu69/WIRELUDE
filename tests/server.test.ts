@@ -149,6 +149,7 @@ test('stdio MCP, CLI and SSE share one live session', { timeout: 20_000 }, async
   const info = await call('modules', { kind: 'oscillator' })
   assert.match(JSON.stringify(info.content), /@cutoff/)
   assert.match(JSON.stringify((await call('modules', { template: 'band' })).content), /drumSynth/)
+  assert.match(JSON.stringify((await call('modules', { template: 'harmony' })).content), /diatonicChord/)
   const initial = await call('read', { summary: true })
   assert.match(JSON.stringify(initial.content), /totalNotes/)
   assert(!(await call('propose', { revision: 1, edits })).isError)
@@ -185,6 +186,18 @@ test('stdio MCP, CLI and SSE share one live session', { timeout: 20_000 }, async
   const voice = (await cli('read')).project.patch.nodes.find((n: { id: string }) => n.id === 'voice')
   assert.equal(voice.params.cutoff, 1190)
   assert.equal(voice.params.level, value.nodes[1].params.level)
+  const harmony = { root: 5, mode: 'Mixolydian' }
+  const current = await cli('read')
+  assert.match(JSON.stringify((await call('modules', { kind: 'noteSinger' })).content), /Mixolydian/)
+  assert.ok(
+    !(await call('propose', { revision: current.revision, edits: [{ op: 'harmony', value: harmony }] }))
+      .isError,
+  )
+  const preview = await cli('read')
+  assert.equal(preview.project.patch.harmony, undefined)
+  assert.deepEqual(preview.draft.project.patch.harmony, harmony)
+  assert.ok(!(await call('keep', { revision: preview.revision, ids: ['project:harmony'] })).isError)
+  assert.deepEqual((await cli('read')).project.patch.harmony, harmony)
 })
 
 test(

@@ -1,5 +1,23 @@
 # WIRELUDE 模块化创作指南
 
+## 0.2 版试听
+
+**Scale lab**　打开 Patch，选择 **Patches → Scale lab · Lead + chords**，点 Play。Lead 送入 Scale，Diatonic stack 为每个音加入同调三度和五度，Harmonic bank 合成后通过混响输出。点击空白处或按 Esc，在右侧 Inspector 里改变 Patch scale 和根音。预设替换当前接线，可用 Undo 恢复。Lead 为空时可在 Grid keyboard 上演奏。
+
+![Scale lab 接线与右侧全局音阶面板](scale-lab.png)
+
+**全局调式**　Scale、Scale degree、White keys、Diatonic stack、Grid keyboard、Chord progression、Pitch to notes、AutoTalent 共用 15 种调式。取消模块里的 Follow 可保留它的独立音阶，选择 Local scales 可恢复所有本地设置。音符、原工程的调名标签和已录音频不会被重写。Scale detector 按最近的有效音确定根音，选好候选调式后可以点 Apply to patch，也可以只应用到一台键盘。
+
+**声音转音符**　Pitch to notes 的 Detector 选择 Scale filter bank 后，每个音级可在四个八度内参与检测，最多 40 个频带。当一个八度泛音的峰值不到基频的两倍时保留基频。可从实时音频接线观察，也可用 Analyze audio 分析本地录音。人声以单音为宜。
+
+**Harmonic bank**　选中 harmonics，在频谱面板点 Freeze 查看最近 100 帧的分音峰值估计。按页编辑最多 320 个分音。高于当前 Partials 数量的分音要先启用才会发声。Center 1–3 为 0 时按谐波序号定位，设为正数后按频率定位；HF roll-off 可衰减最高频段。旧工程保留原设置。
+
+**Beat blocks**　导入本地音频并设好小节数及拍号。Sections、Bars、Beats、Tatums、Segments 从大段到起音区块提供五种取样方式。放大波形、拖选、试听，将选区拖入重混序列即可按原长播放，也能固定后多次复用。曲段与起音由本机估算，必要时手动调整边界。
+
+**Loop rewrite**　设置回写目标后，默认在成功写入时将目标直连 Send 打开。可以分别选择 Before only、After only 或 Keep level。带电平自动化或 CV 的 Send 保持独立控制，自动化触发只在播放过程中切换。
+
+**Note expression**　五条规则 A–E 支持独立判断。同一音可以通过多路。例如 `inrange(48,p,72) and vel >= 90` 选择 MIDI 音高 48–72 且力度不低于 90 的音。表达式只读，每条最多 256 个字符、96 个词元。
+
 ## 听到第一条信号链
 
 先启动工作站，打开 [Patch](http://127.0.0.1:4317/#modular)。原有四轨编曲保持原声播放。选择 **Enable routing** 开始通过画布播放，或直接选预设。第一次改线或加节点也会启用画布。**Patches → Restore direct playback** 会清除当前画布并恢复编曲直通，可撤销。

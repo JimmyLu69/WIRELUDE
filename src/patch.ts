@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { modes, harmonicNode, overridden } from './harmony.ts'
 import { taps, streamId, eventsAtTap } from './taps.ts'
 import { formulaError } from './formula.ts'
 import { commandTimeline, watchedEdges } from './commands.ts'
@@ -235,6 +236,37 @@ export function synthPatch(): Patch {
     ],
   }
 }
+// This patch uses the current lead lane and playable grid, never stored music.
+export function harmonyPatch(): Patch {
+  const event = (from: string, to: string) => ({ from, to, port: 'events' })
+  const audio = (from: string, to: string) => ({ from, to, port: 'audio' })
+  return {
+    harmony: { root: 6, mode: 'Minor' },
+    nodes: [
+      makeNode('trackNotes', 'melody', 28, 30, { track: 2 }),
+      makeNode('gridKeyboard', 'keys', 28, 234, { layout: 2, root: 48 }),
+      makeNode('scaleDetect', 'detect', 282, 234),
+      makeNode('scale', 'snap', 282, 30),
+      makeNode('diatonicChord', 'stack', 536, 30, { balance: 0.48 }),
+      makeNode('chordDisplayer', 'chords', 536, 234),
+      makeNode('razor', 'harmonics', 790, 30, { level: 0.14, harshnessCut: 3600, peakHz1: 1120 }),
+      makeNode('freeverb', 'room', 790, 234, { mix: 0.18 }),
+      makeNode('spectrum', 'spectrum', 1044, 30),
+      makeNode('output', 'master', 1044, 234),
+    ],
+    cables: [
+      event('melody', 'snap'),
+      event('keys', 'detect'),
+      event('detect', 'snap'),
+      event('snap', 'stack'),
+      event('stack', 'chords'),
+      event('stack', 'harmonics'),
+      audio('harmonics', 'room'),
+      audio('room', 'master'),
+      audio('room', 'spectrum'),
+    ],
+  }
+}
 export function bandPatch(): Patch {
   const source = (id: string, i: number, y: number) => makeNode('trackNotes', id, 32, y, { track: i })
   const link = (from: string, to: string, port = 'audio', amount?: number): Cable => ({
@@ -403,6 +435,7 @@ const nodeSchema = z
       .optional(),
     text: z.string().max(8192).optional(),
     bypass: z.boolean().optional(),
+    localScale: z.boolean().optional(),
     name: z.string().min(1).max(64).optional(),
     sample: sampleId.optional(),
     pads: z.record(z.string().regex(/^(?:[0-9]|[1-5][0-9]|6[0-3])$/), sampleId).optional(),
@@ -423,6 +456,7 @@ const cableSchema = z
     amount: finite.min(-100000).max(100000).optional(),
   })
   .strict()
+export const harmonySchema = z.object({ root: finite.int().min(0).max(11), mode: z.enum(modes) }).strict()
 export const patchSchema = z
   .object({
     nodes: z.array(nodeSchema).max(128),
@@ -433,6 +467,7 @@ export const patchSchema = z
     beatUnit: z.union([z.literal(2), z.literal(4), z.literal(8), z.literal(16)]).optional(),
     swingInterval: z.union([z.literal(1), z.literal(2), z.literal(4)]).optional(),
     tuning: finite.min(400).max(480).optional(),
+    harmony: harmonySchema.optional(),
     transpose: finite.int().min(-48).max(48).optional(),
   })
   .strict()
@@ -545,7 +580,8 @@ export function noteStream(
   const temporal = !live && patch.nodes.some((n) => n.targets?.length || n.cues?.length || n.scenes?.length)
   const commands = temporal && pass ? commandTimeline(patch, steps, pass) : undefined
   let total = 0
-  for (const n of sequence(patch)) {
+  for (const raw of sequence(patch)) {
+    const n = harmonicNode(raw, patch)
     const collect = (port: string) =>
       patch.cables
         .filter((c) => c.to === n.id && c.port === port)
@@ -663,7 +699,7 @@ export function noteStream(
       for (const c of lane) {
         until(c.step)
         if (c.key === '$enabled') state.bypass = !c.value
-        else state.params[c.key] = c.value
+        else if (raw === n || !overridden(n.kind, c.key)) state.params[c.key] = c.value
       }
       until(steps)
       events = merged

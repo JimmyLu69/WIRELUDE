@@ -1,19 +1,25 @@
 import { detectEvents, makePeakGate, vocalPitch } from './detection.ts'
 import type { Note } from './types.ts'
 import type { PatchNode, Unit } from './patchTypes.ts'
-export const detectorLevels = new Map<string, { peak: number; armed: boolean; pitch?: number }>()
+import { scaleBank } from './scaleBank.ts'
+export const detectorLevels = new Map<
+  string,
+  { peak: number; armed: boolean; pitch?: number; bands?: Array<{ pitch: number; peak: number }> }
+>()
 export function liveDetector(
   ctx: BaseAudioContext,
   n: PatchNode,
   bpm: number,
   emit: (id: string, e: Note) => unknown,
+  tuning = 440,
 ): Unit {
   const input = ctx.createAnalyser()
   const pulse = n.kind === 'audioToPulse'
   input.fftSize = pulse ? 1024 : 8192
   const block = new Float32Array(input.fftSize)
   const gate = makePeakGate(n.params.threshold, n.params.release)
-  const status = { peak: 0, armed: true, pitch: undefined as number | undefined }
+  const bank = !pulse && n.params.analysis === 1 ? scaleBank(ctx.sampleRate, n.params, tuning) : undefined
+  const status = { peak: 0, armed: true, pitch: undefined as number | undefined, bands: bank?.bins }
   detectorLevels.set(n.id, status)
   let off: ((() => void) & { sustained?: boolean }) | undefined
   let previousTime = ctx.currentTime
@@ -46,6 +52,7 @@ export function liveDetector(
         }
         prev = rms
       } else {
+        const fundamental = bank?.push(block, Math.max(0, block.length - Math.round(dt * ctx.sampleRate)))
         if (rms < Math.max(0.001, n.params.threshold ?? 0.008)) {
           last = -1
           off?.()
@@ -53,9 +60,9 @@ export function liveDetector(
           status.pitch = undefined
           return
         }
-        const e = detectEvents(n.kind, block, ctx.sampleRate, bpm).at(-1)
-        const pitch = e ? vocalPitch(e.pitch, n.params) : -1
-        if (!e || pitch < 0 || pitch > 127) {
+        const base = bank ? fundamental : detectEvents(n.kind, block, ctx.sampleRate, bpm).at(-1)?.pitch
+        const pitch = base != null ? vocalPitch(base, n.params) : -1
+        if (pitch < 0 || pitch > 127) {
           off?.()
           off = undefined
           status.pitch = undefined
@@ -68,7 +75,7 @@ export function liveDetector(
             step: 0,
             pitch,
             length: (0.245 * bpm) / 15,
-            velocity: Math.min(1, rms * 4),
+            velocity: bank ? 80 / 127 : Math.min(1, rms * 4),
           })
           off = typeof result === 'function' ? (result as typeof off) : undefined
           status.pitch = pitch

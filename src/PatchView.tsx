@@ -1,3 +1,5 @@
+import { HarmonyTools, LinkScale } from './HarmonyTools.tsx'
+import { followsHarmony, overridden, harmonicNode } from './harmony.ts'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as Pointer } from 'react'
 import {
   ArrowLeft,
@@ -25,6 +27,7 @@ import {
   accepts,
   cableSignal,
   bandPatch,
+  harmonyPatch,
   directPatch,
   synthPatch,
   makeNode,
@@ -745,6 +748,15 @@ export function PatchView(props: Props) {
           </button>
           <button
             onClick={() => {
+              replacePatch(harmonyPatch(), 'Load scale lab')
+              deselect()
+              inspect(true)
+            }}
+          >
+            Scale lab · Lead + chords
+          </button>
+          <button
+            onClick={() => {
               deselect()
               inspect(true)
               showShelf(false)
@@ -996,7 +1008,7 @@ export function PatchView(props: Props) {
                       <p>{n.text}</p>
                     ) : (
                       <>
-                        {Object.entries(n.params)
+                        {Object.entries(harmonicNode(n, p).params)
                           .slice(0, ports.length > 1 ? 1 : 2)
                           .map(([k, v]) => (
                             <span key={k}>
@@ -1276,6 +1288,7 @@ export function PatchView(props: Props) {
                     if (name !== node.name) set({ name }, 'Rename module')
                   }}
                 />
+                <LinkScale patch={p} node={node} set={set} />
                 {Object.entries(specs[node.kind].params)
                   .filter(
                     ([k]) =>
@@ -1285,6 +1298,13 @@ export function PatchView(props: Props) {
                       k === 'mix',
                   )
                   .filter(([k]) => {
+                    if (
+                      p.harmony &&
+                      !node.localScale &&
+                      followsHarmony(node.kind) &&
+                      overridden(node.kind, k)
+                    )
+                      return false
                     // Keep dormant parameters in the patch when switching algorithms.
                     if (node.kind === 'fmSynth') {
                       if (node.params.algorithm < 2 && /^(index2|ratio2|phaseC|c[A-Z])/.test(k)) return false
@@ -1381,6 +1401,7 @@ export function PatchView(props: Props) {
             ) : (
               <>
                 <h3>Patch transport</h3>
+                <HarmonyTools patch={p} save={save} />
                 <p>Click the background to edit timing. Arrangement audio repeats every eight bars.</p>
                 {(
                   [

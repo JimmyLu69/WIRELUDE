@@ -1,4 +1,4 @@
-import type { Patch } from './patchTypes.ts'
+import type { Patch, Harmony } from './patchTypes.ts'
 export const IDS = ['drums', 'bass', 'lead', 'pad'] as const
 export type TrackId = (typeof IDS)[number]
 export const WAVES = ['sine', 'triangle', 'sawtooth', 'square'] as const
@@ -56,6 +56,7 @@ export type Project = {
 }
 export type TrackPatch = Partial<Omit<Track, 'id' | 'notes' | 'locked'>>
 export type Edit =
+  | { op: 'harmony'; value: Harmony | null }
   | { op: 'patch'; value: Patch | null }
   | { op: 'module'; id: string; set: Record<string, number> }
   | { op: 'project'; name?: string; bpm?: number; key?: string }

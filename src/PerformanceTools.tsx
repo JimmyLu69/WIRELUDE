@@ -5,6 +5,7 @@ import { noteStream } from './patch.ts'
 import { liveSource, type Note, type Project } from './types.ts'
 import { chordNames, scaleMatches } from './events-monitors.ts'
 import { names, scales } from './events-theory.ts'
+import { harmonicNode } from './harmony.ts'
 import { gridPitches, keyboardParams, liveStrip, stripButton } from './gridLayouts.ts'
 import {
   expressionAt,
@@ -152,7 +153,9 @@ function Rules({ node, events, set }: Props) {
         Choose taps A–E on outgoing cables. A also feeds Match and Reject. First outlet · {events.length}{' '}
         notes.
       </small>
-      <small>Examples · p &lt; 60, vel &gt;= 90, p % 12 = 0 &amp; v &gt; .5. Unused rows are silent.</small>
+      <small>
+        Try inrange(48,p,72) and vel &gt;= 90 or if(p &lt; 60, v &gt; .5, i % 2 = 0). Unused rows are silent.
+      </small>
     </div>
   )
 }
@@ -160,7 +163,8 @@ function Rules({ node, events, set }: Props) {
 function Grid({ props, held, keyboard }: { props: Props; held: Note[]; keyboard?: PatchNode }) {
   const { node, engine, playing, notify } = props
   const live = node.kind === 'gridKeyboard'
-  const p = keyboard?.params ?? {
+  const linked = keyboard && harmonicNode(keyboard, props.patch)
+  const p = linked?.params ?? {
     ...Object.fromEntries(Object.entries(keyboardParams).map(([k, v]) => [k, v.initial])),
     root: 36,
     width: 8,
@@ -168,7 +172,7 @@ function Grid({ props, held, keyboard }: { props: Props; held: Note[]; keyboard?
     col: 1,
   }
   const release = useRef(new Map<number, () => void>())
-  const strip = liveStrip(keyboard ?? node)
+  const strip = liveStrip(linked ?? node)
   const [, refresh] = useState(0)
   useEffect(() => {
     const off = () => {
@@ -429,6 +433,12 @@ function Monitor(props: Props) {
             </option>
           ))}
         </select>
+        <button
+          disabled={!name}
+          onClick={() => save({ ...patch, harmony: { root, mode: name } }, 'Apply detected patch scale')}
+        >
+          Apply to patch
+        </button>
         {gridSelect}
         {selected && (
           <button
@@ -442,6 +452,7 @@ function Monitor(props: Props) {
                       ? n
                       : {
                           ...selected,
+                          localScale: patch.harmony ? true : selected.localScale,
                           params: {
                             ...selected.params,
                             layout: 2,

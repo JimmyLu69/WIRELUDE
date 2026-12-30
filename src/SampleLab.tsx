@@ -4,6 +4,7 @@ import { analyzeBlocks, blockEdges, blocks, remap } from './slices.ts'
 import type { PatchNode } from './patchTypes.ts'
 import { clamp, steps, msg } from './util.ts'
 import { encodeWav } from './audio.ts'
+import { BeatAnalysis, cutMime, insertSection } from './BeatAnalysis.tsx'
 
 type Props = {
   node: PatchNode
@@ -141,6 +142,15 @@ export function SampleLab({ node: n, set, notify }: Props) {
       </div>
       {remix && (
         <>
+          <BeatAnalysis
+            key={n.sample + '-' + p.start + '-' + p.length + '-' + p.bars + '-' + p.meter}
+            node={n}
+            sample={sample}
+            index={index}
+            pick={pick}
+            set={set}
+            notify={notify}
+          />
           <div className="pt-row">
             <button
               onClick={() => {
@@ -181,6 +191,15 @@ export function SampleLab({ node: n, set, notify }: Props) {
                 onDrop={(e) => {
                   e.preventDefault()
                   e.stopPropagation()
+                  const cut = e.dataTransfer.getData(cutMime)
+                  if (cut) {
+                    try {
+                      insertSection(n, JSON.parse(cut), i, set, pick)
+                    } catch (err) {
+                      notify(msg(err))
+                    }
+                    return
+                  }
                   const raw = e.dataTransfer.getData('text/x-wirelude-slice')
                   if (!/^\d+$/.test(raw) || +raw >= pattern.length) return
                   const moved = pattern.slice()

@@ -1,10 +1,10 @@
 # WIRELUDE · 60 项功能核验
 
-按[原始清单](../scripts/parity.mjs)中标记为部分实现的 60 个注册项排序。逐项给出 Bespoke Synth v1.3.0 对照文件、实际入口、测试方法和差异。[全部 251 项](parity.md)另列。仍有核心操作或宿主集成差异的 10 项保留“部分”标识。测试覆盖具体行为，不能据此推断完整音色、接口或工程兼容性。
+按[原始清单](../scripts/parity.mjs)中标记为部分实现的 60 个注册项排序。逐项给出 Bespoke Synth v1.3.0 对照文件、实际入口、测试方法和差异。[全部 251 项](parity.md)另列。仍有核心操作或宿主集成差异的 5 项保留“部分”标识。测试覆盖具体行为，不能据此推断完整音色、接口或工程兼容性。
 
 运行 `npm run test:studio` 复查单测、构建和浏览器行为。可选源码对照先运行 `node scripts/verify-source.mjs --fetch`，再运行 `npm run test:reference`。参考源码仅缓存到被忽略的 .wirelude/reference，产品不使用这些文件。
 
-源码对照核对 62 份文件的指纹及 60 处类注册。[控制对照](../tests/control-reference.mjs)在临时目录编译 6 个方法，比对 M185、Pulse Flag、Grid Sliders 与 Curve Looper，需 C++17 编译器和模拟时钟。[媒体对照](../tests/media-reference.mjs)按原始常量比较三类信号及切片。其余项按标记版本的源码行为设计用例。没有启动完整 Bespoke 桌面宿主、连接实体控制器或进行盲听。
+源码对照核对 62 份文件的指纹及 60 处类注册。[控制对照](../tests/control-reference.mjs)在临时目录编译 6 个方法，比对 M185、Pulse Flag、Grid Sliders 与 Curve Looper，需 C++17 编译器和模拟时钟。[媒体对照](../tests/media-reference.mjs)按原始常量核对 NoteSinger 的频带中心、Q 值与力度，以及脉冲检测、音频切片和测试信号。其余项按标记版本的源码行为设计用例。没有启动完整 Bespoke 桌面宿主、连接实体控制器或进行盲听。
 
 <a id="looperrecorder"></a>
 
@@ -26,12 +26,12 @@
 
 <a id="looperrewriter"></a>
 
-## 3 · looperrewriter · 部分
+## 3 · looperrewriter · 节点
 
-- [Rewriter.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/Rewriter.cpp) 从音频链捕获已处理信号，按最近的循环时段或自由时长覆盖关联 Looper。
-- Loop rewrite `looperRewriter`　支持从 Side 或主输入回溯写回目标循环，保留本地侧链混入，支持自由定长和匹配工程速度。
-- [验证用例](../tests/effects-parity.mjs) 主输入和侧链输入分别使用不同正负电平，验证回写后两台独立 Looper 都是侧链选定的录音内容。
-- **边界**　写回后不自动切换上游 Send 线路。跨节点执行与 Web Audio 渲染块边界相关。
+- [Rewriter.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/Rewriter.cpp) 从音频链捕获已处理信号，按最近的循环时段或自由时长覆盖关联 Looper，写回后把它直连的 Send 电平设为 1。
+- Loop rewrite `looperRewriter`　支持从 Side 或主输入回溯写回，按目标长度、最近小节或自由时长录音。成功写回才开启目标下游的直连 Send。可逐路选择仅写回前、仅写回后、保持原电平并试听。手动切换时全部录音与电平一次提交，自动化脉冲也能在实时和离线渲染中切换。
+- [验证用例](../tests/effects-parity.mjs) 主输入与侧链轮流写入两台循环。真实音频图中量化写回前测得 0.055，直连开启后为 −0.35，保持电平时为 −0.0875。画布控件切换两路监听，验证写回采样、两路电平和链接只触发一次保存。
+- **边界**　电平带自动化曲线或 CV 的 Send 不参与切换。跨节点切换可能延迟一个渲染块，电平用 5 毫秒淡变。自动化脉冲只影响运行时。
 
 <a id="vocodercarrier"></a>
 
@@ -80,12 +80,12 @@
 
 <a id="scaledetect"></a>
 
-## 9 · scaledetect · 部分
+## 9 · scaledetect · 节点
 
 - [ScaleDetect.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/ScaleDetect.cpp) 累积演奏音级，以最近的音为根音，列出兼容音阶并可清空、套用。
-- Scale detector `scaleDetect`　显示相对音程和候选列表，可清空历史或把根音、音阶应用到指定网格键盘。
-- [验证用例](../tests/performance-browser.mjs) 按上游逻辑手算，73、66、61、57 后的零力度 60 不改变 A 根音及 0、4、9 三个音程。另测应用到键盘和清空。
-- **边界**　使用内置音阶集，作用于所选键盘，未广播到全局调律系统。
+- Scale detector `scaleDetect`　可清空历史、选择并向单个网格键盘或整个 Patch 应用候选音阶。八类模块共用根音和调式，允许单独脱离。支持 Agent 单项提议、保留与撤销。
+- [验证用例](../tests/performance-browser.mjs) 浏览器按上游最近有效音的逻辑核对根音、音程和候选，实测应用到键盘、应用到整个图和清空。harmony.test.ts 覆盖 15 个调式，server.test.ts 从 MCP 提议再由 CLI 读取确认。
+- **边界**　全局音阶作用域是当前 Patch，原始四轨音符和工程标签保持不变。使用十二平均律与内置调式。
 
 <a id="gridnotedisplayer"></a>
 
@@ -200,9 +200,9 @@
 ## 22 · noteexpression · 部分
 
 - [NoteExpressionRouter.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/NoteExpressionRouter.cpp) 五条表达式分别判断音高和力度，可将同一音送到多个输出。
-- `noteExpression`　提供 A–E 五个独立编辑框和输出口，支持四则、比较、分组及逻辑组合，兼容原 Match 与 Reject 输出。
-- [验证用例](../tests/performance.test.ts) 验证五路重叠分发和非法语法拦截。performance-browser.mjs 另按上游原始力度模式核对阈值 96 时，95 拒绝，96 和 127 通过。
-- **边界**　使用受限数值表达式，未实现完整 ExprTk 函数库。v 默认使用归一化力度，切换到 MIDI 模式可按上游原始力度判断。
+- `noteExpression`　A–E 五路支持音高、力度、序号、起始位置和长度，提供条件表达式、聚合、三角、指数、取整、范围和逻辑函数。
+- [验证用例](../tests/expression-routing.test.ts) 逐一验证函数、条件惰性求值、数值边界、五路重叠分发、Match 与 Reject，拒绝非法调用和超长输入。
+- **边界**　采用只读表达式子集，未实现整个 ExprTk。每条规则最多 256 字符和 96 个词元，不支持循环或变量赋值。
 
 <a id="gridkeyboard"></a>
 
@@ -215,12 +215,12 @@
 
 <a id="notesinger"></a>
 
-## 24 · notesinger · 部分
+## 24 · notesinger · 节点
 
 - [NoteSinger.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/NoteSinger.cpp) 从输入声音选择当前主音，按音阶和八度输出音符，音高变化时释放前一个音。
-- Pitch to notes `noteSinger`　Pitch to notes 可实时跟踪单音或离线分析文件，以局部音阶、根音、八度和半音移调转换结果。支持持续按键的音源在输入消失时释放。
-- [验证用例](../tests/media-browser.mjs) 接入静音的 330 Hz 实时测试源，八度设为加一。保持期间只发送 MIDI 76 一次，断开后只释放一次，销毁后清理状态。
-- **边界**　采用单音周期估计和局部音阶，未复现全局音阶滤波器组。实时检测受浏览器调度影响，无持续按键接口的音源会定时续响。
+- Pitch to notes `noteSinger`　Pitch to notes 支持音高跟踪和音阶滤波器组。按工程定音和选定音阶构建最多 40 个带通滤波器，比较四个八度的峰值、抑制弱倍频，显示实时分布，也可把录音分析为可编辑的音符。
+- [验证用例](../tests/media-browser.mjs) 浏览器输入 330 Hz 后切至 440 Hz，检查 28 个大调频带、升八度后的 MIDI 76 与 81、断开后松键。harmony.test.ts 另测 A4=432 Hz、倍频抑制及静音。 media-reference.mjs 根据上游数值检查 28 个频带的中心音高、Q 值和力度 80。
+- **边界**　采用独立的带通和抽取实现，音高选择为单音，实时读数受浏览器调度影响。离线渲染复用保存的分析结果。
 
 <a id="circlesequencer"></a>
 
@@ -494,12 +494,12 @@
 
 <a id="beatbloks"></a>
 
-## 55 · beatbloks · 部分
+## 55 · beatbloks · 节点
 
-- [BeatBloks.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/BeatBloks.cpp) 把录音拆为可试听的区块，在重混序列中插入、移动、删除区块并重新播放。
-- Beat blocks `beatBloks`　Beat blocks 支持 4–32 段等分或本地起音分析，可拖动重排、反向、复制、插入休止和保存重混切片。
-- [验证用例](../tests/media-browser.mjs) 从合成脉冲提取相对边界 0、0.1、0.3、0.75。断言重排后的首段有信号、休止段静音，并用鼠标把反向的第二区块移到第四位。
-- **边界**　使用本地起音位置替代上游节拍分析数据。最多编排 128 个区块，输出各格等长，未实现多层分析视图。
+- [BeatBloks.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/BeatBloks.cpp) 按曲段、小节、拍、拍内细分和声音片段查看录音。试听和复用区块，在重混波形上插入、移动、删除区块并从指定位置播放。
+- Beat blocks `beatBloks`　Beat blocks 在本机生成五层分析图，可放大、跨区选择、试听、固定区域和存入采样库。拖入重混后按区域原长播放，支持反向、复制、休止、拖动重排、播放指针和分块触发。旧版数字分片仍按等长格同步。
+- [验证用例](../tests/beat-analysis.browser.mjs) 在 Chrome 从右声道检测八次脉冲并将第二拍对齐到 0.27 秒，验证两段能量区及 16 个半拍。检查 54000 帧混排的左右声道、反转、静音和触发边界。实测跨选、放大、拖放、固定复用、试听及保存 0.48 秒选区。
+- **边界**　依据用户指定的小节数和拍号对齐本地起音，用能量变化和四小节间隔估计曲段。未使用上游外部分析服务。最多固定 128 个区域并编排 128 格，超过两分钟与选区原长两者较大值时等比例压缩。
 
 <a id="freqdomainboilerplate"></a>
 
@@ -539,9 +539,9 @@
 
 <a id="razor"></a>
 
-## 60 · razor · 部分
+## 60 · razor · 节点
 
-- [Razor.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/Razor.cpp) 用可调分音、谱峰和衰减曲线构成加法音色，按音符触发包络并手动微调泛音。
-- Harmonic bank `razor`　Harmonic bank 最多使用 320 次谐波，支持三个谱峰、偶次分量、幂次衰减、ADSR，以及前 16 个分音的独立电平与音分失谐。
-- [验证用例](../tests/media-browser.mjs) 仅启用基频并将 MIDI 69 的第一分音调高 100 音分，测得约 465.56 Hz，与理论值约 466.16 Hz 相差小于 2 Hz。另验音分编辑和重置。
-- **边界**　谱峰按谐波序号定位，没有原版分音历史图。仅校验指定频率和包络行为，未做原版音色等价对照。
+- [Razor.cpp](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/Razor.cpp) 以最多 320 个分音合成，按音符和弯音触发包络。支持三组固定频率谱峰、高频线性衰减、谐波筛选、相位反转、16 组手动电平和失谐控制，以及按对数频率排列的 100 帧峰值历史。
+- Harmonic bank `razor`　Harmonic bank 兼容旧工程，分页编辑 320 组正负电平与 ±100 音分。可选手动、八度、质数和间隔筛选、周期反相。三个 Center 参数各自设为 0 保留谐波序号塑形，设为 1–10000 Hz 按固定频率增强或削减。HF roll-off 设定从奈奎斯特频率向下 0–20000 Hz 的线性衰减区间，默认关闭。可冻结的频谱保留 100 帧。
+- [验证用例](../tests/media-browser.mjs) 基频由 440 升到 880 Hz，1760 Hz 的谱峰从第四分音落到第二分音。48 kHz 下只保留第 320 分音，MIDI 21 降 50 音分，8549.48 Hz 的同相投影为 −0.499994。启用 20000 Hz 衰减区后振幅比 0.772526，符合线性计算。另验超频静音、包络、频谱冻结和弯音，razor.test.ts 核对 320 组存取、旧格式和 44.1 kHz 衰减。
+- **边界**　固定频率塑形按起音时的音高计算，持续弯音期间不重新分配分音权重。历史显示声部包络估计的分音峰值。使用浏览器复音波表和正弦振荡器，未与上游二进制做听感或逐样本等价验证。

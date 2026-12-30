@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## [0.2.0] - 2026-12-30
+
+**Try it in one minute.** Download **Wirelude.html**, open it in Chrome or Edge, then choose **Patch → Patches → Scale lab · Lead + chords**. Press Play and switch from Minor to Dorian in the inspector. The preset uses your lead notes and replaces the current routing. Undo restores the previous patch.
+
+### Added
+
+- One patch scale for eight module types. Choose from 15 modes, detect a scale from incoming notes, or let a module keep its local settings. The new `harmony` edit is individually reviewable from Codex, Claude Code and other MCP clients.
+- A live scale filter bank for Pitch to notes, with up to 40 channels, octave suppression and matching offline analysis.
+- Beat blocks now shows five analysis layers. Audition a region, pin it, drag it into a remix and keep its original duration.
+- Harmonic bank now edits all 320 partials. Freeze 100 frames of spectral history, shape peaks in Hz and control high-frequency roll-off.
+- Loop rewrite can switch downstream Send levels after a successful take. Note expression supports conditional, range, arithmetic and logic functions across five outputs.
+
+### Compatibility
+
+Existing patches retain local scales, the original pitch detector, harmonic settings and equal-length beat slices by default. Keep the original file if you need to open a project in an older build. Native bridges and MCP require the local studio. See the [module guide](docs/modular.md) and [verification notes](docs/verification.md).
+
 ## [0.1.0] - 2026-12-30
 
 First public release of WIRELUDE, a local-first modular music workstation for the browser.
@@ -21,4 +37,5 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[0.2.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.2.0
 [0.1.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.1.0

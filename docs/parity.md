@@ -10,10 +10,10 @@ WIRELUDE 目前注册 250 种[图节点](../src/patch.ts)。在 Find module 中�
 
 | 上游范围 | 条目 | 节点 | 部分 | 整合 | 外接 | 缺项 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 常规 | 204 | 172 | 7 | 14 | 11 | 0 |
+| 常规 | 204 | 175 | 4 | 14 | 11 | 0 |
 | Effect | 17 | 17 | 0 | 0 | 0 | 0 |
-| 隐藏 | 30 | 13 | 3 | 9 | 5 | 0 |
-| 合计 | 251 | 202 | 10 | 23 | 16 | 0 |
+| 隐藏 | 30 | 15 | 1 | 9 | 5 | 0 |
+| 合计 | 251 | 207 | 5 | 23 | 16 | 0 |
 
 - **节点**有可用的核心行为。**部分**有明确的输入、输出、算法或操作差别。两类均未做原版逐参数对照和等响盲听。
 - **整合**通过其他节点、接线或菜单完成部分任务。**外接**依赖浏览器授权、外部设备或单独启动的本机脚本。**缺项**表示没有找到直接实现。
@@ -40,7 +40,7 @@ WIRELUDE 目前注册 250 种[图节点](../src/patch.ts)。在 Find module 中�
 | `effectchain` | 串联效果 · `gain` · `delay` | 整合 | 把效果节点依次接线。改变顺序要改线，没有内嵌效果列表。 | [源码](../src/PatchView.tsx) |
 | `ringmodulator` | `ringModulator` | 节点 | 双极振荡器乘输入，可用音符改变载波频率。 | [效果](../tests/effects-browser.mjs) |
 | `looper` | Loop capture<br>`looper` | 节点 | 支持下一轮捕获、正负速率、独立音高、左右拍位、折返切片、加倍长度、烘焙增益、载入和导出 WAV。保存会将录音存入样本库，打包时携带音频。 保存需主动触发。撤销仅保留上次缓存替换，未复刻原生波形拖拽与 Push 触控。 | [专项 2](verification.md#looper) |
-| `looperrewriter` | Loop rewrite<br>`looperRewriter` | 部分 | 支持从 Side 或主输入回溯写回目标循环，保留本地侧链混入，支持自由定长和匹配工程速度。 写回后不自动切换上游 Send 线路。跨节点执行与 Web Audio 渲染块边界相关。 | [专项 3](verification.md#looperrewriter) |
+| `looperrewriter` | Loop rewrite<br>`looperRewriter` | 节点 | 支持从 Side 或主输入回溯写回，按目标长度、最近小节或自由时长录音。成功写回才开启目标下游的直连 Send。可逐路选择仅写回前、仅写回后、保持原电平并试听。手动切换时全部录音与电平一次提交，自动化脉冲也能在实时和离线渲染中切换。 电平带自动化曲线或 CV 的 Send 不参与切换。跨节点切换可能延迟一个渲染块，电平用 5 毫秒淡变。自动化脉冲只影响运行时。 | [专项 3](verification.md#looperrewriter) |
 | `audiorouter` | 交叉混合或分支 · `crossfade` · `gain` | 整合 | 可在两个输入间交叉淡化，或分接到多个增益节点切换目的地。单个节点没有多目标选择器。 | [源码](../src/patchAudio.ts) |
 | `fftvocoder` | `fftVocoder` | 节点 | 重叠 FFT 窗口传递频谱包络，载波接 Side。未比对频谱分辨率和延迟。 | [效果](../tests/effects-browser.mjs) |
 | `freqdelay` | Tuned delay<br>`freqDelay` | 节点 | 按频率或音符设梳状延迟，适合短时共鸣。 | [效果](../tests/effects-browser.mjs) |
@@ -92,7 +92,7 @@ WIRELUDE 目前注册 250 种[图节点](../src/patch.ts)。在 Find module 中�
 | `chorder` | `chorder` | 节点 | 按预设和弦、转位及间距扩展每个输入音高。 | [事件用例](../tests/events.test.ts) |
 | `arpeggiator` | `arpeggiator` | 节点 | 只遍历仍在持续的和弦音，支持固定间隔或侧链脉冲。 | [事件用例](../tests/events.test.ts) |
 | `portamento` | `portamento` | 节点 | 单音优先规则与前音滑入，结果取决于下游音源的弯音支持。 | [事件用例](../tests/events.test.ts) |
-| `scaledetect` | Scale detector<br>`scaleDetect` | 部分 | 显示相对音程和候选列表，可清空历史或把根音、音阶应用到指定网格键盘。 使用内置音阶集，作用于所选键盘，未广播到全局调律系统。 | [专项 9](verification.md#scaledetect) |
+| `scaledetect` | Scale detector<br>`scaleDetect` | 节点 | 可清空历史、选择并向单个网格键盘或整个 Patch 应用候选音阶。八类模块共用根音和调式，允许单独脱离。支持 Agent 单项提议、保留与撤销。 全局音阶作用域是当前 Patch，原始四轨音符和工程标签保持不变。使用十二平均律与内置调式。 | [专项 9](verification.md#scaledetect) |
 | `whitekeys` | `whiteKeys` | 节点 | 白键映射到所选音阶的连续级数，忽略黑键。 | [事件用例](../tests/events.test.ts) |
 | `notewrap` | Pitch wrap<br>`noteWrap` | 节点 | 按指定间隔折回音域，音高受 MIDI 范围限制。 | [事件范围](../tests/events.test.ts) |
 | `noterouter` | `noteRouter` | 节点 | 每条线可分别选主、侧、合并、分界组合或主输入的低区、高区。 | [事件路由](../tests/taps.test.ts) |
@@ -150,7 +150,7 @@ WIRELUDE 目前注册 250 种[图节点](../src/patch.ts)。在 Find module 中�
 | `mpesmoother` | Expression smoothing<br>`mpeSmoother` | 节点 | 每个声部在起音时建立独立状态，各轴可调整响应、单独关闭平滑。 采用指数平滑，响应曲线与上游不同。 | [专项 20](verification.md#mpesmoother) |
 | `midicc` | `midiCC` | 外接 | 每次触发向指定通道发一个控制值。直接使用 Web MIDI 输出，测试只用模拟端口。 | [模拟](../tests/events-io.test.ts) |
 | `mpetweaker` | Expression shaper<br>`mpeTweaker` | 节点 | 持续处理三轴输入，支持负缩放反相并限制压力及调制轮范围。 弯音偏置的可调范围扩展到 ±24 半音。压力和调制轮在输出前限制为 0 至 1。 | [专项 21](verification.md#mpetweaker) |
-| `noteexpression` | `noteExpression` | 部分 | 提供 A–E 五个独立编辑框和输出口，支持四则、比较、分组及逻辑组合，兼容原 Match 与 Reject 输出。 使用受限数值表达式，未实现完整 ExprTk 函数库。v 默认使用归一化力度，切换到 MIDI 模式可按上游原始力度判断。 | [专项 22](verification.md#noteexpression) |
+| `noteexpression` | `noteExpression` | 部分 | A–E 五路支持音高、力度、序号、起始位置和长度，提供条件表达式、聚合、三角、指数、取整、范围和逻辑函数。 采用只读表达式子集，未实现整个 ExprTk。每条规则最多 256 字符和 96 个词元，不支持循环或变量赋值。 | [专项 22](verification.md#noteexpression) |
 | `notetable` | Pitch table<br>`noteTable` | 节点 | 以连续键号查表，每轮升一个八度。 | [事件用例](../tests/events.test.ts) |
 | `velocitytochance` | `velocityToChance` | 节点 | 按力度决定通过概率，可将留下的音恢复为满力度。 | [事件范围](../tests/events.test.ts) |
 | `noteecho` | `noteEcho` | 节点 | 生成多次延时音符，可逐次移调和衰减。 | [事件用例](../tests/events.test.ts) |
@@ -166,7 +166,7 @@ WIRELUDE 目前注册 250 种[图节点](../src/patch.ts)。在 Find module 中�
 | `gridkeyboard` | `gridKeyboard` | 节点 | 提供十种布局和分区音程栏。可暂按音程、独立锁住和弦音、再次点按取消、保护根音或旁路和声。支持页面触控、上游 MIDI 与录制音序。 和声按键盘内置音阶计算，不控制独立的外部和弦模块。未实现特定硬件灯光。 | [专项 23](verification.md#gridkeyboard) |
 | `midicontroller` | MIDI controller<br>`liveKeys` | 外接 | 屏幕键盘与 Web MIDI 收音，参数面板可学习 7 位或成对 14 位 CC。无按设备定制的控制器布局。 | [模拟](../tests/midiHub.test.ts) |
 | `polyrhythms` | `polyrhythms` | 节点 | 两个声部各自细分同一周期，更多声部可并联。 | [事件用例](../tests/events.test.ts) |
-| `notesinger` | Pitch to notes<br>`noteSinger` | 部分 | Pitch to notes 可实时跟踪单音或离线分析文件，以局部音阶、根音、八度和半音移调转换结果。支持持续按键的音源在输入消失时释放。 采用单音周期估计和局部音阶，未复现全局音阶滤波器组。实时检测受浏览器调度影响，无持续按键接口的音源会定时续响。 | [专项 24](verification.md#notesinger) |
+| `notesinger` | Pitch to notes<br>`noteSinger` | 节点 | Pitch to notes 支持音高跟踪和音阶滤波器组。按工程定音和选定音阶构建最多 40 个带通滤波器，比较四个八度的峰值、抑制弱倍频，显示实时分布，也可把录音分析为可编辑的音符。 采用独立的带通和抽取实现，音高选择为单音，实时读数受浏览器调度影响。离线渲染复用保存的分析结果。 | [专项 24](verification.md#notesinger) |
 | `fouronthefloor` | `fourOnTheFloor` | 节点 | 每拍或隔拍生成指定键位的鼓点，需与鼓音源匹配。 | [事件范围](../tests/events.test.ts) |
 | `notesequencer` | `noteSequencer` | 节点 | 文本步进支持和弦、重复、休止与力度，可由外部脉冲推进。 | [事件用例](../tests/events.test.ts) |
 | `slidersequencer` | `sliderSequencer` | 节点 | 可拖动编辑周期内的时间和力度，支持键号、整体偏移及时间扭曲。与文本双向同步。 | [序列器](../tests/sequencer-browser.mjs) |
@@ -310,7 +310,7 @@ WIRELUDE 目前注册 250 种[图节点](../src/patch.ts)。在 Find module 中�
 | `panicbutton` | 停止播放 | 整合 | 停止带 MIDI 输出的图会尝试清队列并向各通道发 All Notes Off。未做独立紧急按钮和真机验证。 | [源码](../src/patchAudio.ts) |
 | `debugaudiosource` | Test signal<br>`debugAudioSource` | 节点 | Test signal 选择 DC · left only 后输出左声道常量，右声道为零，电平可调。另有正弦、扫频、脉冲和左右交替模式。 默认使用低电平正弦。常量模式需要手动选择，建议只接测量节点。 | [专项 53](verification.md#debugaudiosource) |
 | `followingsong` | Stem follower<br>`followingSong` | 节点 | Stem follower 跟随同组第一台启用的 Stem leader，按相同槽位选取录音，可独立调电平、静音和文件起始偏移。 要求录音具有共同的时间起点。文件不足一个指定区间时播完即静音，不单独循环或拉伸补齐。 | [专项 54](verification.md#followingsong) |
-| `beatbloks` | Beat blocks<br>`beatBloks` | 部分 | Beat blocks 支持 4–32 段等分或本地起音分析，可拖动重排、反向、复制、插入休止和保存重混切片。 使用本地起音位置替代上游节拍分析数据。最多编排 128 个区块，输出各格等长，未实现多层分析视图。 | [专项 55](verification.md#beatbloks) |
+| `beatbloks` | Beat blocks<br>`beatBloks` | 节点 | Beat blocks 在本机生成五层分析图，可放大、跨区选择、试听、固定区域和存入采样库。拖入重混后按区域原长播放，支持反向、复制、休止、拖动重排、播放指针和分块触发。旧版数字分片仍按等长格同步。 依据用户指定的小节数和拍号对齐本地起音，用能量变化和四小节间隔估计曲段。未使用上游外部分析服务。最多固定 128 个区域并编排 128 格，超过两分钟与选区原长两者较大值时等比例压缩。 | [专项 55](verification.md#beatbloks) |
 | `filterviz` | Filter response · `biquad` · `butterworth` · `eq` · `basicEq` | 整合 | 在双二阶、巴特沃思和两类均衡器面板中查看当前静态频率响应，不显示外部调制。 | [源码](../src/SampleLab.tsx) |
 | `freqdomainboilerplate` | Spectral filter<br>`freqDomainBoilerplate` | 节点 | 立体声重叠窗 FFT，包含前置增益、相位、频谱斜率、门限及输出增益。可使用延迟对齐或直通的干声。 独立窗函数和重叠相加方式，频谱路径延迟为 1024 帧。 | [专项 56](verification.md#freqdomainboilerplate) |
 | `ffttoadditive` | `fftToAdditive` | 节点 | 提供最多 512 个频点的幅相合成和最多 32 个峰值振荡器两种模式，另有移调、前置增益、相位和干湿控制。 全频点模式采用等价的逆变换叠加正弦分音，未使用原实现的查表振荡器。 | [专项 57](verification.md#ffttoadditive) |
@@ -321,7 +321,7 @@ WIRELUDE 目前注册 250 种[图节点](../src/patch.ts)。在 Find module 中�
 | `controltactilefeedback` | Tactile feedback<br>`controlTactileFeedback` | 外接 | 通过支持双马达的手柄接收音符或控制信号触发的震动。依赖浏览器与设备。 | [模拟](../tests/controllers.test.ts) |
 | `envelopeeditor` | ADSR 参数 · `envelope` | 整合 | 用 ADSR 参数调节音量或控制包络，缺少通用独立包络编辑窗。 | [源码](../src/voices-cv.ts) |
 | `lfocontroller` | 低频调制参数 · `lfo` | 整合 | 在 LFO 节点改参数并连接目标，无独立悬浮控制器。 | [源码](../src/voices-cv.ts) |
-| `razor` | Harmonic bank<br>`razor` | 部分 | Harmonic bank 最多使用 320 次谐波，支持三个谱峰、偶次分量、幂次衰减、ADSR，以及前 16 个分音的独立电平与音分失谐。 谱峰按谐波序号定位，没有原版分音历史图。仅校验指定频率和包络行为，未做原版音色等价对照。 | [专项 60](verification.md#razor) |
+| `razor` | Harmonic bank<br>`razor` | 节点 | Harmonic bank 兼容旧工程，分页编辑 320 组正负电平与 ±100 音分。可选手动、八度、质数和间隔筛选、周期反相。三个 Center 参数各自设为 0 保留谐波序号塑形，设为 1–10000 Hz 按固定频率增强或削减。HF roll-off 设定从奈奎斯特频率向下 0–20000 Hz 的线性衰减区间，默认关闭。可冻结的频谱保留 100 帧。 固定频率塑形按起音时的音高计算，持续弯音期间不重新分配分音权重。历史显示声部包络估计的分音峰值。使用浏览器复音波表和正弦振荡器，未与上游二进制做听感或逐样本等价验证。 | [专项 60](verification.md#razor) |
 | `midicapturer` | Overdub / Export MIDI · `liveKeys` | 整合 | 将输入演奏录为音符图案并导出 MIDI。没有逐字节 MIDI 流或 SysEx 抓取器。 | [模拟](../tests/midiHub.test.ts) |
 | `scriptingreference` | Python scripting reference · `script` | 整合 | Python 面板内可展开函数、上下文与运行限制。接口为本项目定义。 | [源码](../src/PythonModule.tsx) |
 | `scriptwarning` | Run Python 提示 · `script` | 整合 | 在脚本面板提示仅运行受信任代码，须用户主动执行。没有独立警告模块。 | [源码](../src/PythonModule.tsx) |

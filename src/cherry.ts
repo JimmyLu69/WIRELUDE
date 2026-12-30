@@ -1,3 +1,4 @@
+import { harmonyLabel } from './harmony.ts'
 import {
   liveSource,
   motionPath,
@@ -113,9 +114,19 @@ export function changes(before: Project, after: Project): Change[] {
   if (JSON.stringify(before.patch) !== JSON.stringify(after.patch)) {
     // Topology and routing form one atomic decision. Independent tweaks stay selectable.
     const layout = (p: Project) =>
-      JSON.stringify(p.patch && { ...p.patch, nodes: p.patch.nodes.map(({ params: _, ...n }) => n) })
+      JSON.stringify(
+        p.patch && { ...p.patch, harmony: undefined, nodes: p.patch.nodes.map(({ params: _, ...n }) => n) },
+      )
     const tweaks: Change[] = []
     if (before.patch && after.patch && layout(before) === layout(after)) {
+      if (JSON.stringify(before.patch.harmony) !== JSON.stringify(after.patch.harmony))
+        tweaks.push({
+          id: 'project:harmony',
+          track: 'project',
+          label: 'Patch scale',
+          detail: harmonyLabel(before.patch.harmony) + ' → ' + harmonyLabel(after.patch.harmony),
+          edit: { op: 'harmony', value: after.patch.harmony ?? null },
+        })
       for (const [i, n] of after.patch.nodes.entries()) {
         for (const [key, value] of Object.entries(n.params)) {
           const prev = before.patch.nodes[i].params[key]

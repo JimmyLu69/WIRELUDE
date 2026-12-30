@@ -8,7 +8,7 @@ const code = await build({
   globalName: 'W',
   stdin: {
     contents:
-      "export {buildGraph,prepareGraph} from './src/patchAudio.ts'; export {makeNode,patchSchema} from './src/patch.ts'; export {demoProject} from './src/demo.ts'",
+      "export {buildGraph,prepareGraph} from './src/patchAudio.ts'; export {makeNode,patchSchema,harmonyPatch} from './src/patch.ts'; export {demoProject} from './src/demo.ts'",
     resolveDir: process.cwd(),
     loader: 'ts',
   },
@@ -57,6 +57,35 @@ try {
         return actual.map((x) => Number(x.toFixed(5)))
       }
       const stats = {}
+      // One test note in the same lead channel. Check actual rendered pitch
+      // through the stack, additive oscillator and reverb, not just MIDI.
+      const triad = async (root) => {
+        const ctx = new OfflineAudioContext(2, frames, sr)
+        const project = demoProject()
+        project.tracks[2].notes = [{ pitch: 61, velocity: 0.85, step: 0, length: 8 }]
+        project.patch = patchSchema.parse({ ...W.harmonyPatch(), harmony: { root, mode: 'Major' } })
+        const graph = buildGraph(ctx, project, ctx.destination, await prepareGraph(ctx, project), 0, 0, true)
+        const x = (await ctx.startRendering()).getChannelData(0)
+        graph.stop(ctx.currentTime)
+        if (!x.every(Number.isFinite)) throw Error('Non-finite scale lab output')
+        return [60, 61, 64, 65, 67, 68].map((note) => {
+          const w = (2 * Math.PI * 440 * 2 ** ((note - 69) / 12)) / sr
+          let real = 0,
+            imag = 0
+          for (let i = 4800; i < 28800; i++) {
+            const y = x[i] * (1 - Math.cos((2 * Math.PI * (i - 4800)) / 24000))
+            real += y * Math.sin(i * w)
+            imag += y * Math.cos(i * w)
+          }
+          return Math.hypot(real, imag) / 12000
+        })
+      }
+      stats.harmony = [await triad(0), await triad(1)]
+      for (const [i, magnitudes] of stats.harmony.entries()) {
+        for (const j of [0, 2, 4])
+          if (magnitudes[j + i] < 0.0001 || magnitudes[j + i] < 10 * magnitudes[j + 1 - i])
+            throw Error('Expected three distinct scale degrees ' + magnitudes)
+      }
       const pair = (_, c) => (c ? -0.2 : 0.8)
       const carrier = await render(
         [node('vocoderCarrier', { level: 1 }), out],

@@ -12,6 +12,30 @@ const source = (name) => readFileSync(resolve(base, name + '.cpp'), 'utf8')
 const { cues } = await tsImport('../src/media-kit.ts', import.meta.url)
 const { detectEvents } = await tsImport('../src/detection.ts', import.meta.url)
 const { makeNode } = await tsImport('../src/patch.ts', import.meta.url)
+const { scaleBank } = await tsImport('../src/scaleBank.ts', import.meta.url)
+
+// Verify all uncapped band centres and recover Q from each filter coefficient.
+// The reference supplies octave bounds, filter spacing and attack velocity.
+const singer = source('NoteSinger')
+const octaves = Number(singer.match(/MIN\(TheScale->NumTonesInScale\(\) \* (\d+)/)?.[1])
+const first = Number(singer.match(/bucket \+ TheScale->NumTonesInScale\(\) \* (\d+)/)?.[1])
+const velocity = Number(singer.match(/PlayNoteOutput\(gTime, pitch, (\d+)/)?.[1])
+const [, baseQ, spanQ, stepQ] =
+  singer.match(/SetFilterParams\(f, (\d+) \+ mNumBuckets \* (\d+) - i \* (\d+)/) ?? []
+const p = makeNode('noteSinger', 'lead', 0, 0, { analysis: 1, root: 2, scale: 1 }).params
+const bank = scaleBank(48000, p)
+const intervals = [0, 2, 4, 5, 7, 9, 11]
+assert.equal(bank.bins.length, octaves * intervals.length)
+for (const [i, b] of bank.bins.entries()) {
+  const midi = (first + Math.floor(i / 7)) * 12 + 2 + intervals[i % 7]
+  assert.equal(b.pitch, midi)
+  const omega = (2 * Math.PI * 440 * 2 ** ((midi - 69) / 12)) / 12000
+  const recovered = (Math.sin(omega) * (1 - b.k)) / (2 * b.k)
+  assert.ok(Math.abs(recovered - (+baseQ + bank.bins.length * Number(spanQ) - i * Number(stepQ))) < 1e-6)
+}
+const tone = Float32Array.from({ length: 24000 }, (_, i) => 0.2 * Math.sin((2 * Math.PI * 220 * i) / 48000))
+assert.equal(detectEvents('noteSinger', tone, 48000, 120, p)[0].velocity, velocity / 127)
+console.log('NoteSinger', { octaves, first, bands: bank.bins.length, velocity })
 
 // 1. AudioToPulse. Choose two gaps either side of the time required to
 // release a peak that was twice the threshold. Check the actual onset list.

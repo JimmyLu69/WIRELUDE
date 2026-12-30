@@ -455,11 +455,7 @@ for (const domain of ['studio', 'media', 'effects', 'performance']) {
 }
 // These entries still omit a user operation or host integration. The other
 // entries in the original partial set now cover the named core workflow.
-const partial = new Set(
-  'looperrewriter sampleplayer scaledetect noteexpression notesinger script vinylcontrol controllingsong beatbloks razor'.split(
-    ' ',
-  ),
-)
+const partial = new Set('sampleplayer noteexpression script vinylcontrol controllingsong'.split(' '))
 const verified = []
 const rows = new Map()
 for (const line of reviewed.trim().split('\n').filter(Boolean)) {
@@ -532,7 +528,7 @@ const report = [
   '',
   '运行 `npm run test:studio` 复查单测、构建和浏览器行为。可选源码对照先运行 `node scripts/verify-source.mjs --fetch`，再运行 `npm run test:reference`。参考源码仅缓存到被忽略的 .wirelude/reference，产品不使用这些文件。',
   '',
-  '源码对照核对 62 份文件的指纹及 60 处类注册。[控制对照](../tests/control-reference.mjs)在临时目录编译 6 个方法，比对 M185、Pulse Flag、Grid Sliders 与 Curve Looper，需 C++17 编译器和模拟时钟。[媒体对照](../tests/media-reference.mjs)按原始常量比较三类信号及切片。其余项按标记版本的源码行为设计用例。没有启动完整 Bespoke 桌面宿主、连接实体控制器或进行盲听。',
+  '源码对照核对 62 份文件的指纹及 60 处类注册。[控制对照](../tests/control-reference.mjs)在临时目录编译 6 个方法，比对 M185、Pulse Flag、Grid Sliders 与 Curve Looper，需 C++17 编译器和模拟时钟。[媒体对照](../tests/media-reference.mjs)按原始常量核对 NoteSinger 的频带中心、Q 值与力度，以及脉冲检测、音频切片和测试信号。其余项按标记版本的源码行为设计用例。没有启动完整 Bespoke 桌面宿主、连接实体控制器或进行盲听。',
   '',
 ]
 for (const [i, id] of verified.entries()) {

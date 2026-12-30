@@ -1,14 +1,59 @@
-import type { Patch, PatchNode } from './patchTypes.ts'
+import type { Patch, PatchNode, Unit } from './patchTypes.ts'
 export type EffectGraph = { byId?: Map<string, AudioBuffer>; start?: number; offset?: number; patch?: Patch }
 export const isLoop = (kind: string) =>
   ['looper', 'looperRecorder', 'looperRewriter', 'loopStorer'].includes(kind)
 export type LoopSnapshot = { rate: number; left: Float32Array; right: Float32Array }
+export type SendChoice = 'before' | 'after' | 'keep'
+export type RewriteRoute = { id: string; before: number; after: number; targets?: string[] }
+export function loopLinks(text = '') {
+  const [ids, ...pairs] = text.split('|')
+  const choices: Record<string, SendChoice> = {}
+  for (const pair of pairs) {
+    const [id, value] = pair.split(':')
+    if (/^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/.test(id) && ['before', 'after', 'keep'].includes(value))
+      choices[id] = value as SendChoice
+  }
+  return {
+    targets: ids
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    choices,
+  }
+}
+export function rewriteSends(patch: Patch) {
+  return patch.nodes.filter(
+    (n) =>
+      n.kind === 'send' &&
+      !n.bypass &&
+      !n.automation?.level?.length &&
+      !patch.cables.some((c) => c.to === n.id && c.port === '@level'),
+  )
+}
+export function rewriteRoutes(patch: Patch, targets: string[], choices: Record<string, SendChoice>) {
+  const routes: RewriteRoute[] = []
+  for (const n of rewriteSends(patch)) {
+    const choice = choices[n.id]
+    if (choice === 'keep') continue
+    if (choice)
+      routes.push({ id: n.id, before: choice === 'before' ? 1 : 0, after: choice === 'after' ? 1 : 0 })
+    else {
+      const direct = patch.cables.filter(
+        (c) => c.port === 'audio' && c.to === n.id && targets.includes(c.from),
+      )
+      if (direct.length)
+        routes.push({ id: n.id, before: n.params.level, after: 1, targets: direct.map((c) => c.from) })
+    }
+  }
+  return routes
+}
 export type LoopResponse = {
   message: string
   audio?: LoopSnapshot
   slot?: number
   frames?: number
   seconds?: number
+  sends?: Record<string, number>
 }
 type Pending = { resolve: (r: LoopResponse) => void; reject: (err: Error) => void; timer: number }
 type Session = { port: MessagePort; pending: Map<number, Pending> }
@@ -17,6 +62,35 @@ const live = new Map<string, Session>()
 const graphs = new WeakMap<Patch, number>()
 let nextGraph = 0,
   token = 0
+
+// Keep the original gain and panner. The small control signal tracks level edits
+// until the next successful rewrite. It runs in offline graphs as well.
+export function connectRewriteSends(ctx: BaseAudioContext, patch: Patch, units: Map<string, Unit>) {
+  const graph = graphs.get(patch)
+  if (!graph || !patch.nodes.some((n) => n.kind === 'looperRewriter' && !n.bypass)) return
+  for (const n of rewriteSends(patch)) {
+    const unit = units.get(n.id)
+    if (!unit?.params?.level) continue
+    const control = new AudioWorkletNode(ctx, 'wirelude-rewrite-send', {
+      numberOfInputs: 0,
+      numberOfOutputs: 1,
+      outputChannelCount: [1],
+      processorOptions: { graph, id: n.id },
+      parameterData: { level: n.params.level },
+    })
+    const gain = unit.params.level
+    gain.value = 0
+    control.connect(gain)
+    unit.params.level = control.parameters.get('level')!
+    const dispose = unit.dispose
+    unit.dispose = () => {
+      control.port.postMessage('stop')
+      control.port.close()
+      control.disconnect()
+      dispose?.()
+    }
+  }
+}
 export function loopOptions(n: PatchNode, graph: EffectGraph, bpm: number) {
   const { patch, byId, start = 0, offset = 0 } = graph
   if (patch && !graphs.has(patch)) graphs.set(patch, ++nextGraph)
@@ -30,16 +104,16 @@ export function loopOptions(n: PatchNode, graph: EffectGraph, bpm: number) {
       rate: buffer.sampleRate,
     }
   }
+  const links = loopLinks(n.text)
   return {
     id: n.id,
     start,
     offsetSeconds: (offset * 15) / bpm,
     graph: patch ? graphs.get(patch) : 0,
     beatsPerBar: ((patch?.beats ?? 4) * 4) / (patch?.beatUnit ?? 4),
-    targets: (n.text ?? '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => s && s !== n.id),
+    targets: links.targets.filter((s) => s !== n.id),
+    routes:
+      n.kind === 'looperRewriter' && patch?.nodes ? rewriteRoutes(patch, links.targets, links.choices) : [],
     seeds: !isLoop(n.kind)
       ? []
       : n.kind === 'loopStorer'
@@ -86,6 +160,9 @@ export function loopAction(
     targets?: string[]
     all?: boolean
     frames?: number
+    routes?: RewriteRoute[]
+    before?: boolean
+    wait?: boolean
   } = {},
   ctx?: BaseAudioContext,
 ): Promise<LoopResponse> {
@@ -93,10 +170,13 @@ export function loopAction(
   if (!session) return Promise.reject(Error('Play the patch and turn off bypass first.'))
   return new Promise((resolve, reject) => {
     const key = ++token
-    const timer = window.setTimeout(() => {
-      session.pending.delete(key)
-      reject(Error('No loop reply. Check playback.'))
-    }, 4000)
+    const timer = window.setTimeout(
+      () => {
+        session.pending.delete(key)
+        reject(Error('No loop reply. Check playback.'))
+      },
+      args.wait ? 30000 : 4000,
+    )
     session.pending.set(key, { resolve, reject, timer })
     session.port.postMessage({ token: key, action, ...args })
   })

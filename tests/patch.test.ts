@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   bandPatch,
+  harmonyPatch,
   directPatch,
   synthPatch,
   specs,
@@ -35,7 +36,7 @@ test('every registered graph type validates, with complete defaults and unique k
   }
 })
 test('patch presets contain only connectable native ports', () => {
-  for (const value of [directPatch(), synthPatch(), bandPatch()]) {
+  for (const value of [directPatch(), synthPatch(), bandPatch(), harmonyPatch()]) {
     const p = applyEdits(demoProject(), [{ op: 'patch', value }])
     assert.deepEqual(p.patch, value)
     assert.deepEqual(validateProject(JSON.parse(JSON.stringify(p))), p)

@@ -1,9 +1,11 @@
 import type { ModuleSpec, Patch, PatchNode, Unit } from './patchTypes.ts'
 import type { Note } from './types.ts'
+import { progressionModes, degrees } from './harmony.ts'
+import { razorUnit } from './razor.ts'
+export { manualPartials, partialDetunes, coefficients } from './razor.ts'
 import {
   LIMIT,
   amount,
-  clamp,
   define,
   gate,
   mod,
@@ -16,12 +18,7 @@ import {
 } from './events-kit.ts'
 
 // Degrees within a diatonic scale, not chromatic pitch names. Each line is a section.
-const scales = [
-  [0, 2, 4, 5, 7, 9, 11],
-  [0, 2, 3, 5, 7, 8, 10],
-  [0, 2, 3, 5, 7, 9, 10],
-  [0, 2, 4, 5, 7, 9, 10],
-]
+const scales = progressionModes.map(degrees)
 const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII']
 export function progression(text: string, section: number) {
   const row = text.split(/\r?\n/)[section] ?? ''
@@ -38,7 +35,7 @@ export const extraEvents = {
     'One section per line. Use degrees 1–7 or I–VII, a dot for rest, /1 for first inversion and *2 to hold two slots. Mutation changes degrees within the scale.',
     {
       root: value('Root MIDI', 24, 84, 48),
-      scale: option('Scale', ['Major', 'Minor', 'Dorian', 'Mixolydian']),
+      scale: option('Scale', progressionModes),
       section: option('Section', ['A', 'B', 'C', 'D']),
       progression: option('Progress', ['Cycle', 'Hold chord']),
       position: value('Chord number', 1, 128, 1),
@@ -61,11 +58,17 @@ export const extraEvents = {
         const cell = order[p.progression ? (p.position - 1) % order.length : i % order.length]
         const span = cell.beats * p.spacing
         if (cell.degree >= 0) {
-          const degree = rand() < p.chaos ? (cell.degree + 1 + Math.floor(rand() * 6)) % 7 : cell.degree
+          const degree =
+            rand() < p.chaos
+              ? (cell.degree + 1 + Math.floor(rand() * (scale.length - 1))) % scale.length
+              : cell.degree
           const inversion = mod(cell.inversion + p.inversion, voices)
           for (let v = 0; v < voices; v++) {
             const index = degree + v * 2
-            const pitch = p.root + scale[index % 7] + 12 * (Math.floor(index / 7) + (v < inversion ? 1 : 0))
+            const pitch =
+              p.root +
+              scale[index % scale.length] +
+              12 * (Math.floor(index / scale.length) + (v < inversion ? 1 : 0))
             events.push(note(step, pitch, span * p.gate, p.velocity))
           }
         }
@@ -151,20 +154,40 @@ export const extraAudioSpecs: Record<string, ModuleSpec> = {
   ),
   razor: source(
     'Harmonic bank',
-    'Additive oscillator with three resonant peaks. Peak positions are harmonic numbers. Shape the first sixteen harmonics below.',
+    'Each nonzero Hz center replaces its harmonic peak. Width then sets the transition in hundreds of Hz. HF roll-off fades the top of the spectrum toward Nyquist. Manual mode bypasses the peaks.',
     {
       level,
       partials: value('Partials', 1, 320, 48),
+      manual: option('Spectrum', ['Shaped', 'Manual']),
+      series: option('Series', [
+        'All',
+        'Octaves',
+        'Primes',
+        'Odd',
+        '1 + 3n',
+        '1 + 4n',
+        '1 + 5n',
+        '1 + 6n',
+        '1 + 7n',
+        '1 + 8n',
+        '1 + 9n',
+        '1 + 10n',
+      ]),
+      invertEvery: value('Flip every', 1, 10, 1),
       rolloff: value('Rolloff', 0.2, 3, 1.3, 0.01),
       even: value('Even partials', -1, 1, 0.65, 0.01),
+      harshnessCut: value('HF roll-off', 0, 20000, 0, 1, 'Hz'),
       peak1: value('Peak 1', 1, 320, 3),
-      gain1: value('Boost 1', 0, 12, 1, 0.1),
+      peakHz1: value('Center 1', 0, 10000, 0, 1, 'Hz'),
+      gain1: value('Boost 1', -1, 12, 1, 0.1),
       width1: value('Width 1', 0.1, 16, 0.6, 0.1),
       peak2: value('Peak 2', 1, 320, 7),
-      gain2: value('Boost 2', 0, 12, 0.7, 0.1),
+      peakHz2: value('Center 2', 0, 10000, 0, 1, 'Hz'),
+      gain2: value('Boost 2', -1, 12, 0.7, 0.1),
       width2: value('Width 2', 0.1, 16, 1.3, 0.1),
       peak3: value('Peak 3', 1, 320, 14),
-      gain3: value('Boost 3', 0, 12, 0.3, 0.1),
+      peakHz3: value('Center 3', 0, 10000, 0, 1, 'Hz'),
+      gain3: value('Boost 3', -1, 12, 0.3, 0.1),
       width3: value('Width 3', 0.1, 16, 2.1, 0.1),
       attack: value('Attack', 0.001, 2, 0.01, 0.001, 's'),
       decay: value('Decay', 0.001, 3, 0.2, 0.001, 's'),
@@ -173,36 +196,6 @@ export const extraAudioSpecs: Record<string, ModuleSpec> = {
     },
     true,
   ),
-}
-
-export function manualPartials(text = '') {
-  const parts = words(text)
-  return Array.from({ length: 16 }, (_, i) => (Number.isFinite(+parts[i]) ? clamp(+parts[i], 0, 1) : 1))
-}
-export function partialDetunes(text = '') {
-  const parts = words(text)
-  return Array.from({ length: 16 }, (_, i) =>
-    Number.isFinite(+parts[i + 16]) ? clamp(+parts[i + 16], -100, 100) : 0,
-  )
-}
-
-export function coefficients(node: PatchNode) {
-  const p = node.params
-  const manual = manualPartials(node.text)
-  const imag = new Float32Array(Math.round(p.partials) + 1)
-  let sum = 0
-  for (let k = 1; k < imag.length; k++) {
-    let color = 1
-    for (let band = 1; band <= 3; band++) {
-      const distance = (k - p['peak' + band]) / p['width' + band]
-      color += p['gain' + band] * Math.exp(-0.5 * distance * distance)
-    }
-    imag[k] = (color * (k % 2 ? 1 : p.even) * (manual[k - 1] ?? 1)) / Math.pow(k, p.rolloff)
-    sum += Math.abs(imag[k])
-  }
-  // A fixed normalization leaves a deliberately muted fundamental silent.
-  if (sum > 0) for (let k = 1; k < imag.length; k++) imag[k] /= sum
-  return imag
 }
 
 export function activeBars(node: PatchNode) {
@@ -271,6 +264,7 @@ export function createExtraAudio(
   byId?: Map<string, AudioBuffer>,
 ): Unit | undefined {
   if (!Object.hasOwn(extraAudioSpecs, node.kind)) return
+  if (node.kind === 'razor') return razorUnit(ctx, node)
   const p = node.params
   const output = ctx.createGain()
   output.gain.value = p.level
@@ -297,83 +291,6 @@ export function createExtraAudio(
     },
   }
 
-  if (node.kind === 'razor') {
-    const partials = coefficients(node)
-    const tuning = partialDetunes(node.text)
-    const shifted = tuning.flatMap((cents, i) => {
-      const harmonic = i + 1,
-        weight = partials[harmonic]
-      if (!cents || !weight) return []
-      partials[harmonic] = 0
-      return [{ ratio: harmonic * Math.pow(2, cents / 1200), weight }]
-    })
-    const wave = ctx.createPeriodicWave(new Float32Array(partials.length), partials, {
-      disableNormalization: true,
-    })
-    const held = new Map<OscillatorNode, number>()
-    function play(time: number, length: number, pitch: number, velocity: number, n?: Note) {
-      const src = ctx.createOscillator(),
-        amp = ctx.createGain(),
-        pan = ctx.createStereoPanner()
-      const base = n?.bend ?? 0
-      src.setPeriodicWave(wave)
-      src.frequency.value = 440 * Math.pow(2, (pitch - 69) / 12)
-      src.detune.setValueAtTime(100 * (n?.bendStart ?? base), time)
-      src.detune.linearRampToValueAtTime(100 * base, time + (n?.bendTime ?? 0) / 1000)
-      const group = [src]
-      for (const { ratio, weight } of shifted) {
-        const frequency = src.frequency.value * ratio
-        if (frequency >= ctx.sampleRate / 2) continue
-        const tone = ctx.createOscillator(),
-          mix = ctx.createGain()
-        tone.frequency.value = frequency
-        tone.detune.setValueAtTime(100 * (n?.bendStart ?? base), time)
-        tone.detune.linearRampToValueAtTime(100 * base, time + (n?.bendTime ?? 0) / 1000)
-        mix.gain.value = weight
-        tone.connect(mix).connect(amp)
-        remember(tone, () => {
-          mix.disconnect()
-          held.delete(tone)
-        })
-        tone.start(time)
-        group.push(tone)
-      }
-      pan.pan.value = n?.pan ?? 0
-      src.connect(amp).connect(pan).connect(output)
-      const a = amp.gain
-      a.setValueAtTime(0, time)
-      a.linearRampToValueAtTime(velocity, time + p.attack)
-      a.linearRampToValueAtTime(velocity * p.sustain, time + p.attack + p.decay)
-      let released = false
-      function release(at: number) {
-        if (released) return
-        released = true
-        group.forEach((voice) => held.delete(voice))
-        a.cancelAndHoldAtTime(at)
-        a.linearRampToValueAtTime(0, at + p.release)
-        group.forEach((voice) => voice.stop(at + p.release + 0.002))
-      }
-      remember(src, () => {
-        amp.disconnect()
-        pan.disconnect()
-        held.delete(src)
-      })
-      src.start(time)
-      if (Number.isFinite(length)) release(time + length)
-      else group.forEach((voice) => held.set(voice, base))
-      return () => release(ctx.currentTime)
-    }
-    unit.trigger = play
-    unit.perform = (n) => play(ctx.currentTime, Infinity, n.pitch, n.velocity, n)
-    unit.expression = (_pressure, _wheel, bend) => {
-      if (bend === undefined) return
-      for (const src of held.keys()) {
-        src.detune.cancelAndHoldAtTime(ctx.currentTime)
-        src.detune.setTargetAtTime(100 * bend, ctx.currentTime, 0.008)
-      }
-    }
-    return unit
-  }
   if (node.kind === 'audioClipLauncher') {
     const clip = node.clips?.find((c) => c.lane === p.slot - 1)
     const file = clip ? byId?.get(clip.sample) : undefined

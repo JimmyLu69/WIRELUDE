@@ -9,6 +9,8 @@ Build a patch in the browser, lock a track and ask Codex, Claude Code or another
 
 ![WIRELUDE playing the four-track Modular band patch in a browser](docs/studio.png)
 
+**New in 0.2** · Try **Patch → Patches → Scale lab · Lead + chords**. A single scale controls the keyboard, quantizer and harmony voices. The release also adds five-layer sample editing, 320 editable partials, a vocal filter bank and automatic Send switching. [Release notes](CHANGELOG.md)
+
 ### Quick start
 
 **Try it without installing anything.** Download [Wirelude.html](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html) and open it in Chrome or Edge. For live MCP editing, Python and native bridges, run the local studio below.
@@ -32,6 +34,8 @@ Open [the patch canvas](http://127.0.0.1:4317/#modular) and press Play. In a sec
 WIRELUDE 让你和自己的编码 Agent 编辑同一份音乐工程。你可以先调好贝斯，锁住主旋律，请 Agent 提议一版新结尾，再只留下其中一小节鼓或一个滤波器参数。合成器、鼓声、乐句和界面都在本地运行，不需要 Bespoke、外部音源或插件。
 
 ## 进入模块化工作站
+
+**试用 0.2 的音阶联动**　进入 **Patch → Patches → Scale lab · Lead + chords**，点播放后在右侧将 Minor 切换到 Dorian，或点根音按钮比较和弦。预设会替换接线，可撤销。原有 Lead 音符保持不变。
 
 [直接打开 Patch 画布](http://127.0.0.1:4317/#modular)。已有工程也可通过 Arrangement 旁的 **Patch** 进入。先在 **Patches** 选择 **Modular band · 4 tracks**，再按空格播放。这个预设会替换当前接线，可以撤销。顶栏 **Stems** 可录音和导出分轨。
 

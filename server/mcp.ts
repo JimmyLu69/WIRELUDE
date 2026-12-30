@@ -1,10 +1,20 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
+import { modes, followsHarmony } from '../src/harmony.ts'
 import { readFileSync } from 'node:fs'
 import { changes } from '../src/cherry.ts'
 import { agentEditsSchema } from '../src/core.ts'
-import { bandPatch, specs, inputs, outlet, taps, directPatch, synthPatch } from '../src/patch.ts'
+import {
+  bandPatch,
+  specs,
+  inputs,
+  outlet,
+  taps,
+  directPatch,
+  synthPatch,
+  harmonyPatch,
+} from '../src/patch.ts'
 import { IDS } from '../src/types.ts'
 import { playback, readSession, writeSession } from './client.ts'
 
@@ -65,16 +75,30 @@ server.registerTool(
   {
     description:
       'Discover patch types, parameters and jacks. Omit kind to list names. Use template to obtain a complete working patch. op patch with value {nodes,cables} replaces the graph. op module adjusts params by id.',
-    inputSchema: { kind: z.string().optional(), template: z.enum(['tracks', 'synth', 'band']).optional() },
+    inputSchema: {
+      kind: z.string().optional(),
+      template: z.enum(['tracks', 'synth', 'band', 'harmony']).optional(),
+    },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   async ({ kind, template }) => {
     if (template)
-      return reply(template === 'tracks' ? directPatch() : template === 'band' ? bandPatch() : synthPatch())
+      return reply(
+        { tracks: directPatch, band: bandPatch, synth: synthPatch, harmony: harmonyPatch }[template](),
+      )
     if (!kind)
       return reply(Object.fromEntries(Object.entries(specs).map(([k, v]) => [k, v.group + ' / ' + v.name])))
     if (!specs[kind]) throw Error('Unknown module')
-    return reply({ kind, ...specs[kind], inputs: inputs(kind), outlet: outlet(kind), taps: taps(kind) })
+    return reply({
+      kind,
+      ...specs[kind],
+      inputs: inputs(kind),
+      outlet: outlet(kind),
+      taps: taps(kind),
+      ...(followsHarmony(kind)
+        ? { patchScale: { op: 'harmony', modes, root: '0=C to 11=B', optOut: 'localScale: true' } }
+        : {}),
+    })
   },
 )
 
@@ -82,7 +106,7 @@ const batch = {
   revision,
   label: z.string().min(1).max(160).optional().describe('Short, single-line description for the studio.'),
   edits: agentEditsSchema.describe(
-    'Atomic batch. Absolute steps 0–127, 16 per bar. replace removes ALL onsets in [from,to), including other drum hits. Drum pitches 36 kick, 38 snare, 42 closed and 46 open hat. Do not transpose drums.',
+    'Atomic batch. Use op harmony and value {root:0,mode:"Dorian"} for a shared patch scale or null to restore local scales. Absolute steps 0–127, 16 per bar. replace removes ALL onsets in [from,to), including other drum hits. Drum pitches 36 kick, 38 snare, 42 closed and 46 open hat. Do not transpose drums.',
   ),
 }
 for (const type of ['propose', 'apply'] as const) {

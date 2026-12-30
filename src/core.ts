@@ -1,4 +1,5 @@
-import { expressions, patchSchema, paramMap, nodeId } from './patch.ts'
+import { expressions, patchSchema, paramMap, nodeId, harmonySchema } from './patch.ts'
+import { harmonyLabel } from './harmony.ts'
 import { z } from 'zod'
 import { IDS, WAVES, type Edit, type Note, type Project, type TrackId } from './types.ts'
 
@@ -90,6 +91,7 @@ const hasValues = (fields: object) =>
   Object.keys(fields).length > 0 && !Object.values(fields).includes(undefined)
 const agentOps = [
   z.object({ op: z.literal('patch'), value: patchSchema.nullable() }).strict(),
+  z.object({ op: z.literal('harmony'), value: harmonySchema.nullable() }).strict(),
   z
     .object({ op: z.literal('module'), id: nodeId, set: paramMap.refine(hasValues, 'Expected parameters') })
     .strict(),
@@ -171,6 +173,12 @@ export function applyEdits(
       else delete next.patch
       continue
     }
+    if (edit.op === 'harmony') {
+      if (!next.patch) throw Error('Enable patch routing before setting a scale')
+      if (edit.value) next.patch.harmony = edit.value
+      else delete next.patch.harmony
+      continue
+    }
     if (edit.op === 'module') {
       const node = next.patch?.nodes.find((n) => n.id === edit.id)
       if (!node) throw Error('Unknown module ' + edit.id)
@@ -223,6 +231,7 @@ function describe(edit: Edit): string {
   if (edit.op === 'patch')
     return edit.value ? 'Patch · ' + edit.value.nodes.length + ' modules' : 'Restore direct routing'
   if (edit.op === 'module') return edit.id + ' · ' + Object.keys(edit.set).join(', ')
+  if (edit.op === 'harmony') return 'Patch scale · ' + harmonyLabel(edit.value ?? undefined)
   const track = edit.track[0].toUpperCase() + edit.track.slice(1)
   if (edit.op === 'lock') return (edit.locked ? 'Lock ' : 'Unlock ') + track
   if (edit.op === 'track') {

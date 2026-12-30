@@ -1,6 +1,7 @@
 import { control, choice, bank, tau, gain } from './voices-tools.ts'
 import { mod, note } from './events-kit.ts'
 import { detectEvents } from './detection.ts'
+import { arrangement, firstSaved, savedCuts } from './beatAnalysis.ts'
 import type { ModuleSpec, PatchNode, Unit } from './patchTypes.ts'
 const region = {
   level: control('Level', 0.42),
@@ -30,8 +31,13 @@ export const sliceSpecs: Record<string, ModuleSpec> = {
     group: 'Sources',
     inputs: ['events'],
     description:
-      'Slice audio into 4–32 blocks. Click blocks to write the remix. A negative number reverses one block. Zero is a rest.',
-    params: { ...region, count: control('Slices', 8, 4, 32, 1), offset: control('Offset', 0, -32, 32, 1) },
+      'Select regions by section, bar, beat, subdivision or attack. Saved regions play at their own lengths. Negative numbers reverse a block. Zero is a rest.',
+    params: {
+      ...region,
+      count: control('Slices', 8, 4, 32, 1),
+      offset: control('Offset', 0, -32, 32, 1),
+      meter: control('Source beats per bar', 4, 1, 12, 1),
+    },
     modulatable: ['level', 'speed'],
   },
   debugAudioSource: {
@@ -50,12 +56,17 @@ export const sliceSpecs: Record<string, ModuleSpec> = {
 }
 export function blocks(n: PatchNode) {
   const count = n.params.count
+  const saved = savedCuts(n).length
   const sequence = n.text
     ?.trim()
     .split(/[ ,\n]+/)
     .filter(Boolean)
     .map(Number)
-    .filter((x) => Number.isInteger(x) && Math.abs(x) <= count)
+    .filter(
+      (x) =>
+        Number.isInteger(x) &&
+        (Math.abs(x) <= count || (Math.abs(x) >= firstSaved && Math.abs(x) < firstSaved + saved)),
+    )
     .slice(0, 128)
   return sequence?.length ? sequence : Array.from({ length: count }, (_, i) => i + 1)
 }
@@ -91,6 +102,27 @@ export function analyzeBlocks(n: PatchNode, source: AudioBuffer) {
 }
 export function remap(ctx: BaseAudioContext, node: PatchNode, source: AudioBuffer) {
   const p = node.params
+  if (node.kind === 'beatBloks' && blocks(node).some((x) => Math.abs(x) >= firstSaved)) {
+    const plan = arrangement(node, source, blocks(node), blockEdges(node))
+    const out = ctx.createBuffer(Math.min(2, source.numberOfChannels), plan.frames, source.sampleRate)
+    for (let ch = 0; ch < out.numberOfChannels; ch++) {
+      const src = source.getChannelData(ch),
+        dest = out.getChannelData(ch)
+      for (const piece of plan.pieces) {
+        const { start, end, at, size, index } = piece
+        if (!index) continue
+        const fade = Math.min(64, Math.floor(size / 5))
+        for (let i = 0; i < size; i++) {
+          const j = Math.floor((i * (end - start)) / size)
+          dest[at + i] =
+            src[index < 0 ? end - 1 - j : start + j] *
+            (fade ? Math.min(1, i / fade, (size - 1 - i) / fade) : 1)
+        }
+      }
+      if (p.reverse) dest.reverse()
+    }
+    return out
+  }
   const start = Math.floor(p.start * source.length)
   const frames = Math.max(1, Math.min(source.length - start, Math.floor(p.length * source.length)))
   const order = node.kind === 'beatBloks' ? blocks(node) : [1]
@@ -153,7 +185,9 @@ export function sliceUnit(
   const { unit, output, params, play, dc } = bank(ctx, p.level)
   const buffer = n.kind === 'debugAudioSource' ? testAudio(ctx, p) : input ? remap(ctx, n, input) : undefined
   if (!buffer) return unit()
-  const fit = n.kind === 'beatBloks' || p.fit ? (buffer.duration * bpm) / (60 * p.bars * beats) : 1
+  const plan = n.kind === 'beatBloks' && input ? arrangement(n, input, blocks(n), blockEdges(n)) : undefined
+  const fit =
+    (n.kind === 'beatBloks' && !plan?.native) || p.fit ? (buffer.duration * bpm) / (60 * p.bars * beats) : 1
   const source = ctx.createBufferSource()
   source.buffer = buffer
   source.loop = p.loop !== 0
@@ -174,10 +208,14 @@ export function sliceUnit(
   return unit((time, gate, pitch, velocity) => {
     const sample = ctx.createBufferSource(),
       part = mod(Math.round(pitch) - 60, parts)
-    const width = buffer.duration / parts
+    const piece = plan?.native ? plan.pieces[p.reverse ? parts - 1 - part : part] : undefined
+    const width = piece ? piece.size / buffer.sampleRate : buffer.duration / parts
+    const offset = piece
+      ? (p.reverse ? buffer.length - piece.at - piece.size : piece.at) / buffer.sampleRate
+      : part * width
     sample.buffer = buffer
     sample.playbackRate.value = p.speed * fit
     sample.connect(gain(ctx, velocity)).connect(output)
-    play(sample, time, time + Math.min(gate, width / sample.playbackRate.value), part * width)
+    if (width > 0) play(sample, time, time + Math.min(gate, width / sample.playbackRate.value), offset)
   })
 }
