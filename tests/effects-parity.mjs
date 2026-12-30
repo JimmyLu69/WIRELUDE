@@ -484,7 +484,9 @@ try {
   const live = await page.evaluate(async () => {
     const { node, prepareEffects, createEffect, loopAction } = window.fx
     const ctx = new AudioContext({ sampleRate: 24000 })
-    await ctx.resume()
+    // Capture begins on the first processed frame. Don't let the worklet
+    // record a silent quantum while the main thread is still wiring sources.
+    await ctx.suspend()
     await prepareEffects(ctx)
     const nodes = [
       node('looper', 'a', { beats: 0.25, mix: 1 }),
@@ -504,8 +506,13 @@ try {
       src.start()
       unit.output.connect(mute)
     }
+    await ctx.resume()
     const wait = (n) => new Promise((resolve) => setTimeout(resolve, n))
-    await wait(380)
+    const deadline = performance.now() + 5000
+    while (ctx.currentTime < 0.38) {
+      if (performance.now() > deadline) throw Error('Capture clock stalled')
+      await wait(20)
+    }
     const read = async (id, want, slot = 0) => {
       const take = (await loopAction(id, 'snapshot', { slot })).audio
       if (!take || Math.abs(take.left[Math.floor(take.left.length * 0.7)] - want) > 0.0001)
@@ -516,6 +523,9 @@ try {
     }
     await read('a', 0.22)
     await read('b', -0.34)
+    const captured = (await loopAction('a', 'snapshot', { slot: 0 })).audio.left
+    if (!captured.every((x) => Math.abs(x - 0.22) < 0.0001))
+      throw Error('Nonuniform test signal before saving the loop')
     await loopAction('a', 'swap', { target: 'b' })
     await read('a', -0.34)
     await read('b', 0.22)
