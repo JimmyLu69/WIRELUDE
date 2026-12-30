@@ -1,3 +1,4 @@
+import { roomIR } from './spaces.ts'
 import { latencyFrames } from './latency.ts'
 import { LiveRack } from './live-rack.ts'
 import type { Lane, Processor } from './production.ts'
@@ -6,7 +7,8 @@ import { decodeSample } from './samples.ts'
 export async function loadImpulses(ctx: BaseAudioContext, all: Processor[]) {
   const buffers = new Map<string, AudioBuffer>()
   for (const f of all)
-    if (!f.bypass && f.ir && f.amount && !buffers.has(f.ir)) {
+    if (f.space && !f.bypass && f.amount) buffers.set('space:' + f.space, roomIR(ctx, f.space))
+    else if (!f.bypass && f.ir && f.amount && !buffers.has(f.ir)) {
       let b = await decodeSample(ctx, f.ir)
       if (b.duration > 12 || ![1, 2, 4].includes(b.numberOfChannels))
         throw Error('Use a mono, stereo or four-channel impulse up to 12 seconds')
@@ -37,8 +39,8 @@ export function segments(chain: Processor[]) {
     }
     if (key) chunk.key = key
     chunk.fx.push(f)
-    if (!f.bypass && f.amount && f.ir) {
-      chunk.ir = f.ir
+    if (!f.bypass && f.amount && (f.ir || f.space)) {
+      chunk.ir = f.space ? 'space:' + f.space : f.ir
       blocks.push(chunk)
       chunk = { fx: [] }
     }

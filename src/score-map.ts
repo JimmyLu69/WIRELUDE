@@ -1,6 +1,13 @@
 import { conductor } from './conductor.ts'
 import type { Project } from './types.ts'
-import { audibleTracks, clipTrackNotes, sourceNotes, type PerformanceNote, type Lane } from './production.ts'
+import {
+  analyticalClips,
+  audibleTracks,
+  clipTrackNotes,
+  sourceNotes,
+  type PerformanceNote,
+  type Lane,
+} from './production.ts'
 const names = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B']
 const round = (n: number) => Math.round(n * 100) / 100
 const scale = [0, 2, 4, 5, 7, 9, 11],
@@ -123,7 +130,7 @@ export function scoreMap(p: Project) {
         audioOnly++
         continue
       }
-      for (const c of l.clips) {
+      for (const c of analyticalClips(l)) {
         if (!c.gain) continue
         if (c.samples.length) {
           audioOnly++
@@ -606,7 +613,39 @@ function readMusic(
       }
     })
   })
+  // Match the first statement of a returning refrain as well as its reprises.
+  // Keep the original evidence visible and avoid inventing a form for a uniform loop.
+  const occurrences = new Map<string, number>()
+  const form = arrangement.map((s, i) => {
+    const returns = arrangement.filter(
+      (q, j) =>
+        j > i &&
+        q.label === 'chorus' &&
+        q.evidence.returnBars.filter((b) => {
+          const origin = sections[b - 1].repeatOf!
+          return origin >= s.from && origin <= s.to
+        }).length >= Math.max(2, (q.to - q.from + 1) * 0.5),
+    )
+    const refrain =
+      returns.length > 0 &&
+      ['verse', 'drop'].includes(s.label) &&
+      s.density >= average * 0.9 &&
+      arrangement.some((o) => o.density < s.density * 0.85)
+    const label = refrain ? 'chorus' : s.label
+    const occurrence = (occurrences.get(label) ?? 0) + 1
+    occurrences.set(label, occurrence)
+    return {
+      ...s,
+      label,
+      occurrence,
+      confidence: refrain ? 0.65 : s.confidence,
+      start: clock.markers[s.from - 1].start,
+      end: clock.markers[s.to - 1].end,
+      returnsAt: returns.map((r) => r.from),
+    }
+  })
   return {
+    form,
     phrases,
     harmony: functions,
     changes,

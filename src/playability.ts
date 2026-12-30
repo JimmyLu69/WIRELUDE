@@ -1,11 +1,14 @@
 import type { Project } from './types.ts'
-import { sourceNotes, voices } from './production.ts'
+import { zoneSelector } from './zone-select.ts'
+import { conductor } from './conductor.ts'
+import { analyticalClips, sourceNotes, voices } from './production.ts'
 import { phrased } from './players.ts'
 import { describePack } from './packs.ts'
 export function playability(p: Project) {
   let checked = 0,
     requested = 0,
     connected = 0,
+    recorded = 0,
     breaths = 0,
     bows = 0,
     skipped = 0,
@@ -18,26 +21,32 @@ export function playability(p: Project) {
     issue: string
     alternative?: unknown
   }[] = []
+  const clock = conductor(p.production?.timeline ?? { bars: 8 }, p.bpm)
   const cache = new Map<string, ReturnType<typeof describePack>>()
   for (const lane of p.production?.timeline?.lanes ?? []) {
     if (lane.source === 'group') continue
-    if (lane.frozen || lane.bank || !voices.some((v) => v === lane.source)) {
+    if (lane.frozen || (!lane.bank && !voices.some((v) => v === lane.source))) {
       skipped++
       continue
     }
-    for (const clip of lane.clips) {
+    for (const clip of analyticalClips(lane)) {
       if (!clip.gain || clip.samples.length || clip.reverse) {
         skipped++
         continue
       }
-      const notes = sourceNotes(p, lane, clip).filter(
-        (n) => n.step >= clip.offset && n.step < clip.offset + clip.length / clip.stretch,
-      )
+      const notes = sourceNotes(p, lane, clip).flatMap((n) => {
+        const onset = clip.at + (n.step - clip.offset) * clip.stretch
+        const end = Math.min(clip.at + clip.length, onset + n.length * clip.stretch)
+        const start = Math.max(clip.at, onset)
+        if (end <= start) return []
+        return [{ ...n, step: clock.at(start), length: clock.at(end) - clock.at(start) }]
+      })
       if (checked + notes.length > 65536) {
         skipped++
         continue
       }
-      const plan = phrased(notes, { ...lane, human: 0 }, 15 / p.bpm)
+      const plan = phrased(notes, { ...lane, human: 0 }, 1)
+      const choose = lane.bank && zoneSelector(lane.bank.zones)
       for (const [i, h] of plan.entries()) {
         const warn = (issue: string, alternative?: unknown) => {
           total++
@@ -45,13 +54,25 @@ export function playability(p: Project) {
             warnings.push({
               lane: lane.id,
               clip: clip.id,
-              step: clip.at + ((h.t * p.bpm) / 15 - clip.offset) * clip.stretch,
+              step: clock.step(h.t),
               pitch: h.pitch,
               issue,
               alternative,
             })
         }
         checked++
+        if (choose) {
+          const prev = plan[i - 1]
+          const link = prev && h.t > prev.t + 0.001 && h.t <= prev.t + prev.length + 0.00001
+          const match = choose(h.pitch, Math.max(1, Math.round(h.v * 127)), link ? prev.pitch : undefined)
+          if (!match.sustain.length) warn('No matching attack in sample bank')
+          if (link || (prev && h.style === 'legato')) {
+            requested++
+            if (match.recorded) recorded++
+            else if (!link) warn('No connected predecessor')
+          }
+          continue
+        }
         if (lane.pack) {
           const key = lane.pack + '/' + h.pitch + '/' + h.style
           if (!cache.has(key)) cache.set(key, describePack(lane.pack, lane, h.pitch, h.style, h.v))
@@ -85,8 +106,8 @@ export function playability(p: Project) {
     total,
     breaths,
     bows,
-    transitions: { requested, modeled: connected, recorded: 0 },
+    transitions: { requested, modeled: connected, recorded },
     scope:
-      'Forward timeline performance clips. Opaque banks, rendered audio and pattern instruments are outside this check.',
+      'Forward timeline performance clips. Rendered audio and pattern instruments are outside this check.',
   }
 }

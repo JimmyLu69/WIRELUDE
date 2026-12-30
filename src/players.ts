@@ -443,6 +443,7 @@ export async function renderPlayer(
       if (!buffers.has(zone.sample)) buffers.set(zone.sample, await decodeSample(ctx, zone.sample))
     const node = makeNode('instrumentBank', 'bank', 0, 0)
     node.bank = lane.bank
+    if (lane.style === 'legato') node.params.legato = 1
     const player = createInstrumentBank(ctx, node, buffers)
     player.output!.connect(air)
     patches.set('bank', player)

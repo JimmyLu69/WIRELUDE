@@ -1,9 +1,87 @@
 import type { Clocked } from './stage-clock.ts'
-export const stageKinds = ['deEss', 'bandComp', 'grainDelay', 'djFilter', 'modalBody', 'studioDrive']
+export const stageKinds = [
+  'deEss',
+  'bandComp',
+  'grainDelay',
+  'djFilter',
+  'modalBody',
+  'studioDrive',
+  'adaptiveNotch',
+]
 // Pure factory, also embedded in the worklet. Keep all state outside the block loop.
 export function makeStage(sr: number, p: Clocked) {
   const k = p.kind,
     mix = p.amount
+  if (k === 'adaptiveNotch') {
+    // Nine parallel constant-skirt bandpass detectors. Stereo-linked attenuation
+    // follows peaks above both the threshold and their local spectral neighbours.
+    const centre = p.frequency ?? 1200,
+      q = Math.max(2, p.q ?? 6)
+    const bands = Array.from({ length: 9 }, (_, j) => {
+      const hz = centre * 2 ** ((j - 4) / 2)
+      const w = (2 * Math.PI * Math.min(sr * 0.45, hz)) / sr
+      const a = Math.sin(w) / (2 * q)
+      return {
+        enabled: hz < sr * 0.46,
+        b: a / (1 + a),
+        c: (2 * Math.cos(w)) / (1 + a),
+        d: (1 - a) / (1 + a),
+        yl: 0,
+        zl: 0,
+        yr: 0,
+        zr: 0,
+        energy: 0,
+        cut: 0,
+      }
+    })
+    const floor = 10 ** ((p.threshold ?? -38) / 10)
+    const fast = 1 - Math.exp(-1000 / (sr * (p.attack ?? 8))),
+      slow = 1 - Math.exp(-1000 / (sr * (p.release ?? 120)))
+    const depth = Math.min(0.9, p.depth ?? 0.72)
+    let x1 = 0,
+      x2 = 0,
+      y1 = 0,
+      y2 = 0
+    return (
+      l: Float32Array,
+      r: Float32Array,
+      n: number,
+      _keyL?: Float32Array,
+      _keyR?: Float32Array,
+      _offset?: number,
+    ) => {
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < bands.length; j++) {
+          const z = bands[j]
+          if (!z.enabled) continue
+          const a = z.b * (l[i] - x2) + z.c * z.yl - z.d * z.zl,
+            b = z.b * (r[i] - y2) + z.c * z.yr - z.d * z.zr
+          z.zl = z.yl
+          z.yl = a
+          z.zr = z.yr
+          z.yr = b
+          const power = Math.max(a * a, b * b)
+          z.energy += (power - z.energy) * (power > z.energy ? fast : slow)
+        }
+        x2 = x1
+        x1 = l[i]
+        y2 = y1
+        y1 = r[i]
+        let dl = 0,
+          dr = 0
+        for (let j = 0; j < bands.length; j++) {
+          const z = bands[j]
+          const ref = Math.max(floor, ((bands[j - 1]?.energy ?? 0) + (bands[j + 1]?.energy ?? 0)) * 0.85)
+          const target = z.energy > ref ? depth * (1 - ref / z.energy) : 0
+          z.cut += (target - z.cut) * (target > z.cut ? fast : slow)
+          dl += z.yl * z.cut
+          dr += z.yr * z.cut
+        }
+        l[i] -= mix * dl
+        r[i] -= mix * dr
+      }
+    }
+  }
   const low = new Float64Array(2),
     high = new Float64Array(2),
     env = new Float64Array(3)

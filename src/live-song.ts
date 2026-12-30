@@ -1,7 +1,7 @@
 import { alignment, latencyFrames } from './latency.ts'
 import type { Project } from './types.ts'
 import type { Lane } from './production.ts'
-import { renderSong } from './song-render.ts'
+import { renderSong, PatternCache } from './song-render.ts'
 import { joinLoop } from './audio.ts'
 
 import { RackRoute, loadImpulses } from './rack-route.ts'
@@ -124,6 +124,7 @@ type Strip = {
   key: string
 }
 export class LiveSong {
+  private patterns = new PatternCache()
   private strips = new Map<string, Strip>()
   private bus: GainNode
   private route = ''
@@ -250,14 +251,14 @@ export class LiveSong {
         },
       }
       if (streamed && !printing.has(l.id)) {
-        const stream = new StemStream(this.ctx, one, l.id, duration, this.stats)
+        const stream = new StemStream(this.ctx, one, l.id, duration, this.stats, this.patterns)
         await stream.prime(prime)
         if (this.dead || !valid()) return
         pending.set(l.id, { stream, key })
         this.renders++
         continue
       }
-      const buffer = await renderSong(one, { lane: l.id, rawLane: true })
+      const buffer = await renderSong(one, { lane: l.id, rawLane: true, patternCache: this.patterns })
       if (this.dead || !valid()) return
       pending.set(l.id, { buffer: joinLoop(buffer), key })
       this.renders++
@@ -355,6 +356,7 @@ export class LiveSong {
     this.adjust(this.bus, 0, t)
     for (const s of this.strips.values()) this.drop(s, t)
     this.strips.clear()
+    this.patterns.clear()
     setTimeout(
       () => {
         this.bus.disconnect()

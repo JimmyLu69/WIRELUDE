@@ -82,7 +82,7 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
       const src = ctx.createBufferSource(),
         amp = ctx.createGain()
       src.buffer = buffer
-      const when = t + (off ? length : 0)
+      const when = t + (off ? gate : 0)
       src.playbackRate.value = speed * (style === 'harmonic' && !off ? 2 : 1)
       if (!off && !kit && previous && ['hammer', 'pull', 'slide'].includes(style)) {
         src.playbackRate.setValueAtTime(
@@ -91,7 +91,12 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
         )
         src.playbackRate.exponentialRampToValueAtTime(speed, when + (style === 'slide' ? 0.094 : 0.018))
       }
-      amp.gain.value = gain * 0.54 * v ** 0.84
+      const level = gain * 0.54 * v ** 0.84
+      amp.gain.value = level
+      if (!kit && !off && previous && h.connected && style === 'legato') {
+        amp.gain.setValueAtTime(0, when)
+        amp.gain.linearRampToValueAtTime(level, when + Math.min(gate * 0.35, 0.024))
+      }
       if (!off) amp.gain.setTargetAtTime(0, when + gate, style === 'mute' ? 0.013 : piano ? 0.086 : 0.044)
       if (kit && (root === 44 || root === 46)) hats.push(amp)
       if (!off && ['pop', 'slap', 'pick', 'finger', 'ghost'].includes(style)) {
@@ -131,7 +136,7 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
     const play = (role: string, gain: number) => {
       mix(role, lo, gain * Math.cos((blend * Math.PI) / 2))
       if (hi !== lo) mix(role, hi, gain * Math.sin((blend * Math.PI) / 2))
-      if (!lane.releaseSample) mix(role, 0, gain * lane.noise * 0.7, true)
+      if (!lane.releaseSample) mix(role, 0, gain * lane.noise * 0.7 * Math.min(1, gate / 0.12), true)
     }
     if (kit) {
       play('close', 1)

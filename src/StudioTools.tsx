@@ -20,6 +20,7 @@ const names: Record<string, string> = {
   spectralRepair: 'Spectral repair',
   multiband: 'Multiband mastering',
   breathControl: 'Breath control',
+  adaptiveNotch: 'Dynamic resonance',
   matchEq: 'Match EQ',
   earlyRoom: 'Early reflections',
   palmMute: 'Palm mute',
@@ -69,10 +70,12 @@ export function Numeric({
 }
 export function RackTools({
   chain,
+  measure,
   lanes,
   save,
 }: {
   chain: Processor[]
+  measure?: (before: number) => Promise<AudioBuffer>
   lanes: Lane[]
   save: (c: Processor[]) => void
 }) {
@@ -126,6 +129,7 @@ export function RackTools({
     'DJ 滤波',
     '模态共鸣',
     '录音室驱动 · 4×',
+    '动态共振抑制',
   ]
   const caption = (n: Processor['kind']) => word(title(n), names[processorNames.indexOf(n)])
   return (
@@ -427,7 +431,7 @@ export function RackTools({
               </button>
             </div>
             {['equalizer', 'dynamicEq', 'linearEq', 'graphicEq', 'matchEq'].includes(fx.kind) && (
-              <Equalizer fx={fx} change={change} />
+              <Equalizer fx={fx} change={change} measure={measure ? () => measure(i) : undefined} />
             )}
             <div className="wl-fields">
               <Numeric name={word('Mix')} value={fx.amount} save={(amount) => change({ amount })} />
@@ -534,6 +538,39 @@ export function RackTools({
                   ))}
                 </select>
               )}
+              {fx.kind === 'adaptiveNotch' && (
+                <>
+                  <Numeric
+                    name={word('Frequency')}
+                    min={20}
+                    max={18000}
+                    value={fx.frequency ?? 1200}
+                    save={(frequency) => change({ frequency })}
+                  />
+                  <Numeric name="Q" min={2} max={18} value={fx.q ?? 6} save={(q) => change({ q })} />
+                  <Numeric
+                    name={word('Threshold')}
+                    min={-70}
+                    max={0}
+                    value={fx.threshold ?? -38}
+                    save={(threshold) => change({ threshold })}
+                  />
+                  <Numeric
+                    name={word('Attack')}
+                    min={0.1}
+                    max={250}
+                    value={fx.attack ?? 8}
+                    save={(attack) => change({ attack })}
+                  />
+                  <Numeric
+                    name={word('Release')}
+                    min={1}
+                    max={2000}
+                    value={fx.release ?? 120}
+                    save={(release) => change({ release })}
+                  />
+                </>
+              )}
               {['linearEq', 'equalizer', 'dynamicEq'].includes(fx.kind) && (
                 <Numeric
                   name="Q"
@@ -568,6 +605,25 @@ export function RackTools({
                   save={(decay) => change({ decay })}
                 />
               )}
+              {(rooms.includes(fx.kind) || fx.kind === 'amp' || fx.kind === 'earlyRoom') && !fx.ir && (
+                <label>
+                  {word('Room')}
+                  <select
+                    value={fx.space ?? ''}
+                    onChange={(e) => change({ space: (e.target.value as Processor['space']) || undefined })}
+                  >
+                    <option value="">{word('None')}</option>
+                    {['booth', 'studio', 'gallery', 'chamber', 'hall', 'chapel'].map((k, j) => (
+                      <option value={k} key={k}>
+                        {word(
+                          k[0].toUpperCase() + k.slice(1),
+                          ['录音棚', '工作室', '展厅', '室内乐厅', '音乐厅', '礼拜堂'][j],
+                        )}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {(rooms.includes(fx.kind) || fx.kind === 'amp' || fx.kind === 'earlyRoom') && (
                 <label>
                   {word('Impulse response', '脉冲响应')}
@@ -581,7 +637,7 @@ export function RackTools({
                         const f = e.currentTarget.files?.[0]
                         if (f)
                           try {
-                            change({ ir: await storeSample(f.name, f) })
+                            change({ ir: await storeSample(f.name, f), space: undefined })
                           } catch (error) {
                             window.alert(String(error))
                           }

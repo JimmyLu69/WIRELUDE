@@ -1,4 +1,6 @@
-import { useState, useRef, useEffect } from 'react'
+import { scoreMap } from './score-map.ts'
+import { sectionNames, voiceParts } from './passage.ts'
+import { useMemo, useState, useRef, useEffect } from 'react'
 import type { Project, Edit } from './types.ts'
 import { strategies } from './develop.ts'
 import { soundProfile, type Profile } from './hearing.ts'
@@ -125,9 +127,25 @@ export function Coach({
   const [scope, restrict] = useState<
     Pick<
       MusicOptions,
-      'only' | 'from' | 'to' | 'allowPitch' | 'development' | 'strategy' | 'resolution' | 'pulses' | 'seed'
+      | 'parts'
+      | 'preserveMelody'
+      | 'section'
+      | 'occurrence'
+      | 'only'
+      | 'from'
+      | 'to'
+      | 'allowPitch'
+      | 'development'
+      | 'strategy'
+      | 'resolution'
+      | 'pulses'
+      | 'seed'
     >
   >({})
+  const form = useMemo(
+    () => scoreMap(p).music.form.filter((f) => sectionNames.some((k) => k === f.label)),
+    [p],
+  )
   const limits = p.production?.timeline?.lanes.filter((l) => l.source !== 'group') ?? p.tracks
   function limit(options: typeof scope) {
     show(undefined)
@@ -256,6 +274,50 @@ export function Coach({
                   </option>
                 ))}
               </select>
+              <select
+                aria-label={w('Section', '段落')}
+                value={scope.section ? scope.section + '/' + scope.occurrence : ''}
+                onChange={(e) => {
+                  const f = form.find((f) => f.label + '/' + f.occurrence === e.target.value)
+                  limit({
+                    section: f?.label as MusicOptions['section'],
+                    occurrence: f?.occurrence,
+                    from: undefined,
+                    to: undefined,
+                  })
+                }}
+              >
+                <option value="">{w('All bars', '全部小节')}</option>
+                {form.map((f) => (
+                  <option key={f.from} value={f.label + '/' + f.occurrence}>
+                    {localDecision(f.label)} · {f.from}–{f.to}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label={w('Part', '声部')}
+                value={scope.parts?.[0] ?? ''}
+                onChange={(e) =>
+                  limit({
+                    parts: e.target.value ? [e.target.value as (typeof voiceParts)[number]] : undefined,
+                  })
+                }
+              >
+                <option value="">{w('All tracks', '全部音轨')}</option>
+                {voiceParts.slice(0, 4).map((k) => (
+                  <option key={k} value={k}>
+                    {w(k[0].toUpperCase() + k.slice(1))}
+                  </option>
+                ))}
+              </select>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!scope.preserveMelody}
+                  onChange={(e) => limit({ preserveMelody: e.target.checked })}
+                />
+                {w('Keep melody', '保留旋律')}
+              </label>
               <label>
                 <input
                   type="checkbox"
@@ -513,7 +575,7 @@ export function Coach({
                   ))}
                 </details>
               )}
-              {report.score.music.arrangement.map((r) => (
+              {report.score.music.form.map((r) => (
                 <span key={r.from} title={r.active.join(' · ')}>
                   {r.from}–{r.to} {localDecision(r.label)} · {Math.round(r.confidence * 100)}%
                 </span>
@@ -564,6 +626,12 @@ export function Coach({
                 ))}
               </div>
             )}
+            {report.trials.some((t) => !t.audible.changed) && (
+              <small>
+                {w('No audible change', '未检测到声音变化')} ×{' '}
+                {report.trials.filter((t) => !t.audible.changed).length}
+              </small>
+            )}
             <BlindTest
               key={report.elapsedMs}
               {...{ p, master, report, run, listen, stage }}
@@ -589,7 +657,7 @@ export function Coach({
               <table>
                 <tbody>
                   {report.roles.map((r, i) => (
-                    <tr key={r.role}>
+                    <tr key={r.role + i}>
                       <th>
                         {w(
                           r.role,

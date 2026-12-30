@@ -1,4 +1,5 @@
 import { useState, useRef } from 'react'
+import { excerpt } from './audible.ts'
 import { applyEdits } from './core.ts'
 import { printMix } from './mix-feedback.ts'
 import type { Project, Edit } from './types.ts'
@@ -37,6 +38,7 @@ export function BlindTest({
   const rows = report.trials.filter(
     (t) => t.safe && t.edits.length && t.lufs != null && t.reason !== 'time limit',
   )
+  const [focus, setFocus] = useState(false)
   const [choice, choose] = useState(
     Math.max(
       0,
@@ -106,6 +108,17 @@ export function BlindTest({
             </option>
           ))}
         </select>
+        <label>
+          <input
+            type="checkbox"
+            checked={focus}
+            onChange={(e) => {
+              setFocus(e.target.checked)
+              reset(choice)
+            }}
+          />
+          {w('Changed range', '仅听改动区间')}
+        </label>
         <small>
           {pair.target} LUFS ·{' '}
           {revealed ? (
@@ -151,7 +164,7 @@ export function BlindTest({
                           for (let j = 0; j < x.length; j++) x[j] *= gain
                         }
                         if (at === trial.current)
-                          listen(buffer, () => {
+                          listen(focus ? excerpt(buffer, t.audible.from, t.audible.to) : buffer, () => {
                             if (at === trial.current) mark((old) => old | (1 << i))
                           })
                       })

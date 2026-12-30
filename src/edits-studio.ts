@@ -28,7 +28,8 @@ export function adjustNotes(
   )
 }
 // MIDI polyphonic expression captured per channel at note on and while held.
-export function performanceMidi(bytes: Uint8Array, span: number) {
+export function performanceMidi(bytes: Uint8Array, span: number, offset = 0) {
+  span = Math.min(span, 16384 - offset)
   const song = parseMidi(bytes)
   if (!song.header.ticksPerBeat) throw Error('Use a metrical MIDI file')
   const dt = 4 / song.header.ticksPerBeat,
@@ -73,7 +74,10 @@ export function performanceMidi(bytes: Uint8Array, span: number) {
             n.expression!.push({ ...s, at: step - n.step })
       }
     }
+    // Note-offs past the imported range belong at the clip boundary.
+    for (const n of held.values()) n.length = Math.max(0.01, span - n.step)
   }
+  for (const n of notes) n.step += offset
   if (!notes.length) throw Error('No playable notes in the clip range')
   return notes.sort((a, b) => a.step - b.step)
 }

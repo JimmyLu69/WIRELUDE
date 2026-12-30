@@ -1,4 +1,23 @@
 /* Appearance and platform materials. Keep the content plane opaque. */
+.note-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 108px;
+  overflow: auto;
+  margin: 5px 0;
+}
+.note-groups button {
+  font-size: 11px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: var(--fill);
+  color: var(--secondary);
+}
+.note-groups button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--blue);
+}
 :root {
   color-scheme: light;
   font-family: -apple-system, BlinkMacSystemFont, Inter, 'Segoe UI', 'Microsoft Yahei', sans-serif;

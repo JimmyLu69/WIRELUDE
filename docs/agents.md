@@ -213,6 +213,18 @@ node --import tsx server/cli.ts render $s.revision
 if ($s.draft) { node --import tsx server/cli.ts render $s.revision preview }
 ```
 
+## 2.4.0 按段落修改与逐音符审阅
+
+先调用 `wirelude_read` 取得修订号，再调用 `wirelude_analyze_structure` 查看 `music.form`。核对段落标签、出现次数和置信度。创作工具的 `section`、`occurrence`、`firstBar`、`lastBar`、`parts`、`only` 和步数范围取交集。段落次数和首尾小节从 1 开始，首尾都包含。审阅中的 `bar` 仍从 0 开始。
+
+例如，修订号为 12 时可向 `wirelude_create_variations` 传入以下参数。
+
+```json
+{ "revision": 12, "section": "chorus", "occurrence": 1, "parts": ["drums"], "preserveMelody": true, "budget": 2 }
+```
+
+正预算会渲染候选，对照 `trials[].audible`、安全指标和返回的 `edits`。没有改进时允许返回空集。若只想存版本，可调用 `wirelude_branch`，传入 `revision`、`author`、`label` 和中文或英文 `brief`。这条快捷路径不复测音频。使用 `wirelude_versions` 预检合并冲突，再将确认的编辑交给 `wirelude_propose`。用 `wirelude_review` 的 `{"notes":true}` 展开编曲音符，按本次返回的修订号和 ID 调用 `wirelude_keep`。未选修改会丢弃。[完整示例与限制](2.4.md)
+
 ## 2.3.1 片段创作
 
 六个创作工具均可处理 Split 后的正向乐器片段、当前混音和独立分轨。传入时间线的轨道 ID 作为 `only` 数组元素，`from` 和 `to` 使用绝对十六分音符步数。第二遍默认八小节循环对应 `{ "from": 128, "to": 256 }`。重新配和声需显式传入 `allowPitch: true`。

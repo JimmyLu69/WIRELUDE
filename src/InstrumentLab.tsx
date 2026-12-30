@@ -10,7 +10,7 @@ import { instrumentSchema, region, pedalSchema, type Region } from './voices-reg
 import { acousticReady, preloadAcoustic, prepareAcoustic } from './voices-acoustic'
 import { createVoice } from './voices'
 
-const fields: [Exclude<keyof Region, 'sample' | 'off'>, string, number?][] = [
+const fields: [Exclude<keyof Region, 'sample' | 'off' | 'previous' | 'legato'>, string, number?][] = [
   ['lo', 'Low key'],
   ['hi', 'High key'],
   ['root', 'Root'],
@@ -305,9 +305,36 @@ export function InstrumentLab({ node, span, set, engine, notify }: Props) {
                 ))}
               </div>
               <label>
-                <input type="checkbox" checked={zone.off} onChange={(e) => edit({ off: e.target.checked })} />
+                <input
+                  type="checkbox"
+                  checked={zone.off}
+                  onChange={(e) => edit({ off: e.target.checked, legato: undefined, previous: undefined })}
+                />
                 {tr('Note off')}
               </label>
+              {!zone.off && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!!zone.legato}
+                    onChange={(e) => edit({ legato: e.target.checked || undefined, previous: undefined })}
+                  />
+                  {tr('Legato')}
+                </label>
+              )}
+              {zone.legato && (
+                <label>
+                  {tr('Previous')} MIDI
+                  <input
+                    type="number"
+                    min={0}
+                    max={127}
+                    key={i + ':from:' + zone.previous}
+                    defaultValue={zone.previous ?? ''}
+                    onBlur={(e) => edit({ previous: e.target.value ? e.target.valueAsNumber : undefined })}
+                  />
+                </label>
+              )}
             </>
           )}
         </>

@@ -1,20 +1,20 @@
 import { useState } from 'react'
-import { fingerprint } from './mix-analysis.ts'
+import { matchBands, spectrum } from './match-eq.ts'
+export { matchBands } from './match-eq.ts'
 import type { Processor } from './production.ts'
 import { word as w } from './StudioTools.tsx'
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
-function spectrum(b: AudioBuffer) {
-  const { frames } = fingerprint(b),
-    energy = Array<number>(8).fill(0)
-  for (const f of frames) f.power.forEach((v, i) => (energy[clamp(Math.round((i - 2) / 2), 0, 7)] += v))
-  const sum = energy.reduce((s, x) => s + x, 0)
-  if (!sum) throw Error('No signal')
-  return energy.map((x) => 10 * Math.log10(1e-8 + x / sum))
-}
-export function matchBands(a: number[], b: number[]) {
-  return a.map((x, i) => Math.round(10 * clamp((b[i] - x) * 0.65, -9, 9)) / 10)
-}
-export function Equalizer({ fx, change }: { fx: Processor; change: (p: Partial<Processor>) => void }) {
+export function Equalizer({
+  fx,
+  change,
+  measure,
+}: {
+  fx: Processor
+  measure?: () => Promise<AudioBuffer>
+  change: (p: Partial<Processor>) => void
+}) {
+  const [strength, setStrength] = useState(0.65)
+  const [pending, wait] = useState(false)
   const [files, set] = useState<(number[] | undefined)[]>([])
   const [drag, update] = useState<Partial<Processor>>()
   const { frequency = 1000, gain = -3, q = fx.kind === 'linearEq' ? 1 : 0.85, bands } = { ...fx, ...drag }
@@ -106,6 +106,37 @@ export function Equalizer({ fx, change }: { fx: Processor; change: (p: Partial<P
         ))}
       </svg>
       <div className="wl-row">
+        {measure && fx.kind === 'matchEq' && (
+          <>
+            <button
+              disabled={pending}
+              onClick={async () => {
+                wait(true)
+                try {
+                  const s = spectrum(await measure())
+                  set((old) => [s, old[1]])
+                } catch (error) {
+                  window.alert(String(error))
+                } finally {
+                  wait(false)
+                }
+              }}
+            >
+              {pending ? '…' : w('Analyze', '分析')}
+            </button>
+            <label>
+              {w('Strength', '强度')} · {Math.round(strength * 100)}%
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={strength}
+                onChange={(e) => setStrength(+e.target.value)}
+              />
+            </label>
+          </>
+        )}
         {Array.from({ length: fx.kind === 'matchEq' ? 2 : 1 }, (_, i) => (
           <label className="wl-file" key={i}>
             {i ? w('Reference', '参考音频') : w('Spectrum', '频谱')}
@@ -137,7 +168,7 @@ export function Equalizer({ fx, change }: { fx: Processor; change: (p: Partial<P
         {fx.kind === 'matchEq' && (
           <button
             disabled={!files[0] || !files[1]}
-            onClick={() => change({ bands: matchBands(files[0]!, files[1]!) })}
+            onClick={() => change({ bands: matchBands(files[0]!, files[1]!, strength) })}
           >
             {w('Match EQ', '匹配均衡')}
           </button>

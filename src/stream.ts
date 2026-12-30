@@ -1,5 +1,5 @@
 import type { Project } from './types.ts'
-import { renderSong } from './song-render.ts'
+import { renderSong, type PatternCache } from './song-render.ts'
 const rate = 48000
 export type StreamStats = {
   windows: number
@@ -23,6 +23,7 @@ export class StemStream {
     private lane: string,
     private duration: number,
     private stats: StreamStats,
+    private patterns?: PatternCache,
   ) {
     this.fader = ctx.createGain()
     this.frames = Math.round(rate * duration)
@@ -43,20 +44,23 @@ export class StemStream {
     const start = this.edge(i),
       end = this.edge(i + 1)
     const frames = Math.min(this.frames, end + 384) - start
-    const work = renderSong(this.p, { lane: this.lane, rawLane: true, window: { start, frames } }).then(
-      (b) => {
-        this.stats.windows++
-        if (!i || i === this.count - 1)
-          for (let ch = 0; ch < 2; ch++) {
-            const x = b.getChannelData(ch)
-            for (let k = 0; k < Math.min(192, x.length); k++) {
-              if (!i) x[k] *= k / 192
-              if (i === this.count - 1) x[x.length - 1 - k] *= k / 192
-            }
+    const work = renderSong(this.p, {
+      patternCache: this.patterns,
+      lane: this.lane,
+      rawLane: true,
+      window: { start, frames },
+    }).then((b) => {
+      this.stats.windows++
+      if (!i || i === this.count - 1)
+        for (let ch = 0; ch < 2; ch++) {
+          const x = b.getChannelData(ch)
+          for (let k = 0; k < Math.min(192, x.length); k++) {
+            if (!i) x[k] *= k / 192
+            if (i === this.count - 1) x[x.length - 1 - k] *= k / 192
           }
-        return b
-      },
-    )
+        }
+      return b
+    })
     this.cache.set(i, work)
     while (this.cache.size > 3) this.cache.delete(this.cache.keys().next().value!)
     return work
@@ -102,6 +106,8 @@ export class StemStream {
         node.start(t, t - begin)
       }
       const next = (i + 1) % this.count
+      // Prepare the next block as soon as the current one is scheduled.
+      if (!this.cache.has(next)) void this.read(next).catch(() => this.cache.delete(next))
       if (!next) this.anchor += this.duration
       this.timer = setTimeout(
         () => void this.schedule(next, end),

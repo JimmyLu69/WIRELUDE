@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## [2.4.0] - 2026-12-30
+
+**Keep the melody. Give the last four bars of drums three endings.** In Production, open Versions and enter that request. Listen to each take, merge one into review and keep a single drum hit. [Walkthrough, MCP examples and test results](docs/2.4.md)
+
+- **Agent editing** · Target a section and its occurrence, inclusive bar numbers and specific parts. Protect the lead, compare level-matched excerpts and filter measured candidates that produce no meaningful audio difference. The local English and Chinese shortcut saves up to three unmeasured branches.
+- **Instruments** · Start a 16-bar Acoustic band from four bundled CC0 instruments. Imported banks support velocity crossfades, round robin, recorded transitions for matching intervals and release samples.
+- **Mix and playback** · Try six synthesized stereo rooms, dynamic resonance control and reference Match EQ. Long arrangements reuse source renders across windows and prefetch the next window.
+- **Six fixes** · Current mix follows the patch meter. Notes land in moved clips. MIDI imported after Split respects the source offset. Sustained notes crossing a cut count once. Late MIDI note-offs hold to the import boundary. Playability follows stretch and tempo changes.
+
+**中文更新**
+
+在「制作 → 版本」输入“保留主旋律，给最后四小节的鼓做三个版本”。试听后点「合并改动」，可以只保留喜欢的一颗鼓点，一次撤销。段落识别有置信度，支持按第几次副歌、声部和小节范围指定修改。复测会排除只有电平变化或输出没有明显变化的方案。
+
+新增实录乐队模板、力度层交叉淡化、轮替采样、实录连奏与松键采样支持。实录过渡需要音源提供相应音程。新增六种合成立体声卷积空间、动态共振抑制与参考匹配均衡。长时间线会复用未变声部并预取下一段。
+
+修复非 4/4 混音循环出现空白、移动片段后音符落点偏移、切割右段导入 MIDI 无声、跨切点长音重复计数、越界关音导致长音变短，以及变速和拉伸后演奏时长判断不准。详见[操作与逐项验证](docs/2.4.md)。
+
+Download `Wirelude.html` to run the editor offline. Use the source package and Node.js 24 for MCP. Open projects using the new effect or sampler settings in 2.4.0 or later.
+
 ## [2.3.1] - 2026-12-30
 
 **Split a passage and keep composing.** All six composition tools can work on eligible forward instrument clips after Split, including stretched and offset clips. **Use current mix** and **Start from tracks** now support clip-local variations without rewriting the original arrangement.
@@ -213,6 +232,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.4.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.4.0
 [2.3.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.3.1
 [2.3.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.3.0
 [2.2.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.2.0

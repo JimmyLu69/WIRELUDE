@@ -1,3 +1,4 @@
+import { roomIR } from './spaces.ts'
 import { conductor, curveValue, type Conductor } from './conductor.ts'
 import { laneOrder, sourceNotes, type Lane, type Clip, type Processor } from './production.ts'
 import { clockStage } from './stage-clock.ts'
@@ -110,7 +111,53 @@ function fader(l: Lane, b: AudioBuffer, dt: number, clock?: Conductor, vca?: Lan
     right[i] *= v * Math.sqrt(1 + p)
   }
 }
+// Live playback owns this cache. Dry patterns are read-only, before fades, inserts and routing.
+// Cache in-flight renders too, since adjacent windows are primed concurrently.
+export class PatternCache {
+  private entries = new Map<string, { work: Promise<AudioBuffer>; bytes: number }>()
+  private bytes = 0
+  hits = 0
+  constructor(private limit = 64 * 1024 * 1024) {}
+  get(key: string, render: () => Promise<AudioBuffer>) {
+    const old = this.entries.get(key)
+    if (old) {
+      this.hits++
+      this.entries.delete(key)
+      this.entries.set(key, old)
+      return old.work
+    }
+    const item = { work: render(), bytes: 0 }
+    this.entries.set(key, item)
+    item.work.then(
+      (buffer) => {
+        if (this.entries.get(key) !== item) return
+        item.bytes = buffer.numberOfChannels * buffer.length * 4
+        if (item.bytes > this.limit) {
+          this.entries.delete(key)
+          return
+        }
+        this.bytes += item.bytes
+        for (const [k, b] of this.entries) {
+          if (this.bytes <= this.limit) break
+          if (!b.bytes) continue
+          this.entries.delete(k)
+          this.bytes -= b.bytes
+        }
+      },
+      () => {
+        if (this.entries.get(key) === item) this.entries.delete(key)
+      },
+    )
+    return item.work
+  }
+  clear() {
+    this.entries.clear()
+    this.bytes = 0
+  }
+}
+const windowCaches = new WeakMap<Project, PatternCache>()
 export type RenderOptions = {
+  patternCache?: PatternCache
   rate?: number
   onLane?: (lane: Lane, b: AudioBuffer) => void
   inspect?: Diagnostic[]
@@ -136,6 +183,11 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
   const keys = new Map<string, AudioBuffer>(),
     buses = new Map<string, AudioBuffer>()
   const base = { ...p, production: undefined }
+  let shared = opts.patternCache
+  if (opts.window && !shared) {
+    shared = windowCaches.get(p) ?? new PatternCache()
+    windowCaches.set(p, shared)
+  }
   const patterns = new Map<string, AudioBuffer>()
   const decode = new OfflineAudioContext(2, 1, rate)
   let yielded = performance.now()
@@ -159,7 +211,22 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
         const part = notes ? { ...t, notes } : t
         return id === 'mix' ? part : { ...part, solo: false, muted: t.id !== id }
       })
-      b = await renderPattern({ ...base, patch: id === 'mix' ? base.patch : undefined, tracks }, 1, rate)
+      const patch = id === 'mix' ? base.patch : undefined
+      const produce = () => renderPattern({ ...base, patch, tracks }, 1, rate)
+      // External sources may change without a project edit. Never reuse these across renders.
+      const reusable = shared && !patch?.nodes.some((n) => n.sample || n.pads || n.kind === 'script')
+      b = await (shared && reusable
+        ? shared.get(
+            JSON.stringify([
+              id,
+              rate,
+              base.bpm,
+              patch,
+              id === 'mix' ? tracks : tracks.find((t) => t.id === id),
+            ]),
+            produce,
+          )
+        : produce())
       if (overrides && cache.size >= 2) cache.delete(cache.keys().next().value!)
       cache.set(key, b)
     }
@@ -180,6 +247,7 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
         opts.signal,
       )
       if (pad) for (let ch = 0; ch < 2; ch++) b.getChannelData(ch).set(work.getChannelData(ch).subarray(pad))
+      if (fx.space && fx.amount) await convolve(b, roomIR(decode, fx.space), fx)
       if (fx.ir && fx.amount) await convolve(b, await decodeSample(decode, fx.ir), fx)
       opts.inspect?.push(inspectSignal(id + '/' + (i + 1) + ' ' + fx.kind, b, performance.now() - t))
     }

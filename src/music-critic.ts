@@ -1,3 +1,5 @@
+import { audibleDifference } from './audible.ts'
+import { passage } from './passage.ts'
 import { playability } from './playability.ts'
 import { profileDelta, pulseEstimate, soundProfile, distance, type Profile } from './hearing.ts'
 import { applyEdits } from './core.ts'
@@ -203,6 +205,9 @@ export async function musicReview(
   const { master = 0.8, target = -16, ceiling = -1.5, goal = 'balanced', budget = 0, budgetMs = 60000 } = opts
   const start = performance.now(),
     score = scoreMap(p)
+  opts = passage(p, score, opts)
+  if ((opts.parts || opts.preserveMelody || opts.section || opts.firstBar || opts.lastBar) && !opts.strategy)
+    opts = { ...opts, development: true }
   show?.('Analysis')
   const { buffer, metrics: before } = await printMix(p, master)
   const audio = evidence(
@@ -349,6 +354,7 @@ export async function musicReview(
     reason: string
     edits: Edit[]
     matchedGainDb: number | null
+    audible: ReturnType<typeof audibleDifference>
     affectedBars: number[]
     levelMatchedDeltaDb: (number | null)[]
   }[] = []
@@ -450,11 +456,13 @@ export async function musicReview(
       !m.clippedSamples &&
       (!before.correlation || before.correlation < 0 || (m.correlation ?? 0) >= -0.05)
     const delta = champion.art - test.art
-    const accepted = wins(safe, champion.cost, test.cost, delta)
+    const audible = audibleDifference(buffer, b)
+    const accepted = audible.changed && wins(safe, champion.cost, test.cost, delta)
     const expired = performance.now() - start > budgetMs
     trials.push({
       round: i + 1,
       role: branch.role,
+      audible,
       accepted: accepted && !expired,
       cost: rounded(test.cost),
       lufs: m.integratedLufs,
@@ -481,12 +489,14 @@ export async function musicReview(
         ? 'time limit'
         : !safe
           ? 'safety'
-          : accepted
-            ? 'improved'
-            : delta <= 0.001
-              ? 'no musical gain'
-              : 'tradeoff',
-      edits: safe ? candidate : [],
+          : !audible.changed
+            ? 'no audible change'
+            : accepted
+              ? 'improved'
+              : delta <= 0.001
+                ? 'no musical gain'
+                : 'tradeoff',
+      edits: safe && audible.changed && !expired ? candidate : [],
       matchedGainDb: m.integratedLufs == null ? null : rounded(before.integratedLufs - m.integratedLufs),
     })
     if (expired) {

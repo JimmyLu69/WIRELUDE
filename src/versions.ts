@@ -78,7 +78,37 @@ function mergeSong(base: Project, remote: Project, local: Project, conflicts: st
           const [orig, left, right] = [a, c, d].map((v) => new Map(v.clips.map((clip) => [clip.id, clip])))
           lane.clips = []
           for (const part of new Set([...left.keys(), ...right.keys()])) {
-            const chosen = choose(id + ':clip:' + part, orig.get(part), left.get(part), right.get(part))
+            const o = orig.get(part),
+              u = left.get(part),
+              v = right.get(part)
+            // Local source overrides for distinct instruments in a shared mix can merge independently.
+            if (
+              o &&
+              u &&
+              v &&
+              (u.patternNotes || v.patternNotes) &&
+              equal({ ...o, patternNotes: undefined }, { ...u, patternNotes: undefined }) &&
+              equal({ ...o, patternNotes: undefined }, { ...v, patternNotes: undefined })
+            ) {
+              const merged = { ...u, patternNotes: { ...u.patternNotes } }
+              for (const t of base.tracks) {
+                const notes = choose(
+                  id + ':clip:' + part + ':' + t.id,
+                  o.patternNotes?.[t.id],
+                  u.patternNotes?.[t.id],
+                  v.patternNotes?.[t.id],
+                )
+                if (notes) merged.patternNotes[t.id] = notes
+                else delete merged.patternNotes[t.id]
+              }
+              if (!Object.keys(merged.patternNotes).length) {
+                const clean = { ...u }
+                delete clean.patternNotes
+                lane.clips.push(clean)
+              } else lane.clips.push(merged)
+              continue
+            }
+            const chosen = choose(id + ':clip:' + part, o, u, v)
             if (chosen) lane.clips.push(chosen)
           }
           continue
@@ -91,8 +121,8 @@ function mergeSong(base: Project, remote: Project, local: Project, conflicts: st
   if (!equal(value, l)) return { op: 'production', value }
 }
 export function mergeVersion(base: Project, target: Project, current: Project) {
-  const local = changes(base, current),
-    remote = changes(base, target)
+  const local = changes(base, current, true),
+    remote = changes(base, target, true)
   const equal = (a: Edit, b: Edit) => JSON.stringify(a) === JSON.stringify(b)
   const patch = (id: string) => id.startsWith('mod:') || id === 'project:patch' || id === 'project:harmony'
   const edits: Edit[] = [],

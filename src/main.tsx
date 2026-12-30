@@ -74,7 +74,7 @@ import { Engine, exportWav } from './audio.ts'
 import { demoProject } from './demo.ts'
 import { validateProject, applyEdits } from './core.ts'
 import { sharedRoles, shareKey, tasteChanged } from './preference.ts'
-import { changes } from './cherry.ts'
+import { changes, selectedEdits, noteView } from './cherry.ts'
 import { mono, msg, download, findTrack, request, makeLink, readLink, type Send } from './util.ts'
 import type { TrackId, Project, Action, Session, Edit } from './types.ts'
 import '@fontsource/ibm-plex-mono/latin-500.css'
@@ -259,16 +259,18 @@ function App() {
       return () => clearInterval(timer)
     }
   }, [playing, connected, s.revision, master])
-  const diff = useMemo(() => (s.draft ? changes(s.project, s.draft.project) : []), [s])
+  const [perNote, setPerNote] = useState(false)
+  const detailed = perNote || omitted.some((k) => k.startsWith('event:'))
+  const diff = useMemo(() => {
+    const rows = s.draft ? changes(s.project, s.draft.project) : []
+    return detailed ? noteView(s.project, rows) : rows
+  }, [s, detailed])
   const picked = useMemo(() => diff.filter((c) => !omitted.includes(c.id)), [diff, omitted])
   const draftProject = useMemo(() => {
     if (!omitted.length) return s.draft?.project
     if (!picked.length) return s.project
     try {
-      return applyEdits(
-        s.project,
-        picked.map((c) => c.edit),
-      )
+      return applyEdits(s.project, selectedEdits(s.project, picked))
     } catch {
       return null
     }
@@ -1396,6 +1398,11 @@ function App() {
         )}
         <Agent
           {...{ s, send, notify, connected, preview, diff, omitted, setOmitted }}
+          perNote={detailed}
+          toggleDetail={() => {
+            setPerNote(!detailed)
+            setOmitted([])
+          }}
           valid={draftProject !== null}
           staticMode={portable}
           current={selected}

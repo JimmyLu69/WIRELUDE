@@ -12,6 +12,8 @@ Build a patch in the browser, lock a track and ask Codex, Claude Code or another
   <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
 </picture>
 
+**[WIRELUDE 2.4.0](docs/2.4.md)** · In **Production → Versions**, try “Keep the melody. Vary the last four bars of drums.” Audition up to three takes and keep the notes you like. Explore a four-piece sampled band, six convolution spaces, dynamic resonance control and Match EQ. [Download the portable editor](https://github.com/JimmyLu69/WIRELUDE/releases/download/v2.4.0/Wirelude.html)
+
 **[WIRELUDE 2.3.1](docs/2.3.md#edit-one-repeat-in-231)** · Split a clip or start from the current mix, then use any of the six composition tools on a selected passage. Compare an edit to the second repeat while the original arrangement stays intact. Rose Pad notes and cobalt audio cables now work in both appearances.
 
 **[WIRELUDE 2.3](docs/2.3.md)** · Follow sustained harmony and offbeat changes, develop a selected passage, inspect instrumental limits and compare a local reference in Coach. Mix through latency-aligned returns and keep live controls on long timelines. [40 MCP tools](docs/agents.md) · [Signal probes](docs/audio-2.3.json) · [Structure](docs/form-2.3.json) · [Render tests](docs/quality-2.3.json)
@@ -49,6 +51,8 @@ npm start
 Open [the patch canvas](http://127.0.0.1:4317/#modular) and press Play. In a second terminal, run `npm run cli -- read` from this folder to inspect the shared session. See [AGENTS.md](AGENTS.md) for the MCP editing protocol. To use the standalone editor without the local server, open `dist/Wirelude.html` after building.
 
 ### 中文指南
+
+**[2.4.0](docs/2.4.md)** · 在「制作 → 版本」输入“保留主旋律，给最后四小节的鼓做三个版本”。点「生成变奏」，试听后合并，勾选想保留的音符。也可以从「实录乐队」开始，试试六种卷积空间、动态共振抑制和匹配均衡。[下载单文件版](https://github.com/JimmyLu69/WIRELUDE/releases/download/v2.4.0/Wirelude.html)
 
 **2.3.1** · 进入制作工作区，点「使用当前混音」。在默认 16 小节时间线上把创作范围设为 128–256 步，即可单独改写第二遍。切割后仍能继续创作。选中已改写的片段，点「跟随源轨」可恢复关联。[使用示例和限制](docs/2.3.md#edit-one-repeat-in-231)
 

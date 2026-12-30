@@ -23,7 +23,7 @@ import {
 import type { Project, Session, TrackId, Edit } from './types.ts'
 import { request, msg, colors, steps, findTrack, type Send } from './util.ts'
 
-import { changes, type Change } from './cherry.ts'
+import { changes, selectedEdits, type Change } from './cherry.ts'
 import { applyEdits } from './core.ts'
 import { specs } from './patch.ts'
 import { harmonyLabel } from './harmony.ts'
@@ -148,7 +148,7 @@ function scaleTitle(project: Project) {
   return harmonyLabel(harmony).slice(0, -harmony.mode.length) + tr(harmony.mode)
 }
 function changeTitle(c: Change, project: Project) {
-  if (getLanguage() === 'en') return c.label
+  if (c.clip || getLanguage() === 'en') return c.label
   const { edit } = c
   if (edit.op === 'module') {
     const n = project.patch?.nodes.find((n) => n.id === edit.id)
@@ -167,7 +167,7 @@ function changeTitle(c: Change, project: Project) {
   return name + ' · ' + tr(c.label.slice(c.label.lastIndexOf(' · ') + 3))
 }
 function changeDetail(c: Change, before: Project, after: Project) {
-  if (getLanguage() === 'en') return c.detail
+  if (c.pitch != null || getLanguage() === 'en') return c.detail
   const { edit } = c
   if (edit.op === 'harmony') return scaleTitle(before) + ' → ' + scaleTitle(after)
   if (edit.op === 'patch')
@@ -299,6 +299,8 @@ type Props = {
   notify: (v: string) => void
   connected: boolean
   preview: boolean
+  perNote: boolean
+  toggleDetail: () => void
   diff: Change[]
   omitted: string[]
   setOmitted: (ids: string[]) => void
@@ -321,6 +323,8 @@ export function Agent({
   openSettings,
   close,
   staticMode,
+  perNote,
+  toggleDetail,
   diff,
   omitted,
   setOmitted,
@@ -388,6 +392,21 @@ export function Agent({
     }
   }
   const picks = diff.filter((c) => !omitted.includes(c.id))
+  const groups = new Map<string, { title: string; ids: string[] }>()
+  for (const row of diff)
+    if (row.clip) {
+      const bucket = (key: string, title: string) => {
+        if (!groups.has(key)) groups.set(key, { title, ids: [] })
+        groups.get(key)!.ids.push(row.id)
+      }
+      const lane = s.project.production?.timeline?.lanes.find((l) => l.id === row.lane)
+      const clip = lane?.clips.find((c) => c.id === row.clip)
+      if (lane && clip) {
+        bucket('lane/' + lane.id, lane.name)
+        bucket('clip/' + clip.id, tr('Clip') + ' · ' + clip.at)
+        if (row.track !== 'project') bucket('track/' + row.track, trackTitle(findTrack(s.project, row.track)))
+      }
+    }
   const firstBar = picks.find((c) => c.bar != null)?.bar
   const accept = () =>
     send(
@@ -396,7 +415,7 @@ export function Agent({
         : {
             type: 'apply',
             label: ('Kept ' + picks.length + ' of ' + diff.length + ' · ' + draft?.label).slice(0, 160),
-            edits: picks.map((c) => c.edit),
+            edits: selectedEdits(s.project, picks),
           },
       s.revision,
     )
@@ -463,6 +482,30 @@ export function Agent({
                 {omitted.length ? tr('Select all') : tr('Clear all')}
               </button>
             </div>
+            {diff.some((c) => c.bar != null) && (
+              <button onClick={toggleDetail}>{perNote ? tr('Bars') : tr('Notes')}</button>
+            )}
+            {!!groups.size && (
+              <div className="note-groups">
+                {[...groups].map(([key, g]) => {
+                  const ids = new Set(g.ids),
+                    on = g.ids.every((id) => !omitted.includes(id))
+                  return (
+                    <button
+                      key={key}
+                      aria-pressed={on}
+                      onClick={() =>
+                        setOmitted(
+                          on ? [...new Set([...omitted, ...ids])] : omitted.filter((id) => !ids.has(id)),
+                        )
+                      }
+                    >
+                      {g.title} · {ids.size}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
             <div className="changes">
               {diff.length
                 ? diff.map((c) => (

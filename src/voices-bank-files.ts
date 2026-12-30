@@ -238,7 +238,7 @@ async function sfz(main: File, files: File[]): Promise<Package> {
     const rate = rates.get(file)!
     const root = midi(row.key ?? row.pitch_keycenter ?? '60')
     const loop = ['loop_continuous', 'loop_sustain'].includes(row.loop_mode)
-    check(!row.trigger || ['attack', 'release', 'release_key'].includes(row.trigger))
+    check(!row.trigger || ['attack', 'first', 'legato', 'release', 'release_key'].includes(row.trigger))
     check(!loop || row.loop_end !== undefined)
     zones.push({
       ...region(ids.get(file)!),
@@ -259,6 +259,8 @@ async function sfz(main: File, files: File[]): Promise<Package> {
       cycle: +(row.seq_length ?? 1),
       order: +(row.seq_position ?? 1),
       off: !!row.trigger?.startsWith('release'),
+      ...(row.trigger === 'legato' ? { legato: true } : {}),
+      ...(row.sw_previous != null ? { previous: midi(row.sw_previous) } : {}),
     })
   }
   return {
@@ -284,22 +286,59 @@ export async function inspectBank(input: File[]): Promise<Prepared> {
         zones: Region[] = []
       const roots = files
         .map((f, i) => {
-          const hint = /(?:^|[ _.-])([a-g][#b]?-?\d|\d{1,3})\.wav$/i.exec(f.name)?.[1]
-          return { root: hint ? midi(hint) : Math.min(127, 60 + i), f }
+          const tokens = f.name.replace(/\.wav$/i, '').split(/[_ ]+/)
+          const tags: Record<string, number> = {}
+          while (tokens.length > 1) {
+            const m = /^(v|rr|rel|from)(\d*)$/i.exec(tokens.at(-1)!)
+            if (!m) break
+            const k = m[1].toLowerCase()
+            check(!(k in tags) && (k === 'rel' || !!m[2]))
+            tags[k] = Number(m[2])
+            tokens.pop()
+          }
+          const hint = /(?:^|[ _.-])([a-g][#b]?-?\d|\d{1,3})$/i.exec(tokens.join('_'))?.[1]
+          const off = 'rel' in tags,
+            previous = tags.from
+          check(!off || previous === undefined)
+          return {
+            root: hint ? midi(hint) : Math.min(127, 60 + i),
+            f,
+            off,
+            previous,
+            velocity: tags.v,
+            rr: tags.rr,
+          }
         })
         .sort((a, b) => a.root - b.root)
-      const keys = [...new Set(roots.map((x) => x.root))]
-      for (const { root, f } of roots) {
+      const keys = [...new Set(roots.filter((x) => !x.off && x.previous === undefined).map((x) => x.root))]
+      for (const { root, f, off, previous, velocity, rr } of roots) {
         const i = keys.indexOf(root),
           id = 's' + zones.length
-        const layers = roots.filter((x) => x.root === root)
-        const layer = layers.findIndex((x) => x.f === f)
+        check(i >= 0)
+        const siblings = roots.filter((x) => x.root === root && x.off === off && x.previous === previous)
+        const tagged = siblings.some((x) => x.velocity !== undefined || x.rr !== undefined)
+        const layers = tagged
+          ? [...new Set(siblings.map((x) => x.velocity ?? 1))].sort((a, b) => a - b)
+          : siblings
+        const layer = tagged
+          ? (layers as number[]).indexOf(velocity ?? 1)
+          : siblings.findIndex((x) => x.f === f)
+        const takes = tagged
+          ? siblings
+              .filter((x) => (x.velocity ?? 1) === (velocity ?? 1))
+              .sort((x, y) => (x.rr ?? 1) - (y.rr ?? 1))
+          : []
+        if (tagged) check(takes.every((x, j) => (x.rr ?? 1) === j + 1))
         waves.set(id, f)
         zones.push({
           ...region(id),
           root,
           lo: i ? Math.floor((keys[i - 1] + root) / 2) + 1 : 0,
           hi: i + 1 < keys.length ? Math.floor((keys[i + 1] + root) / 2) : 127,
+          off,
+          ...(previous === undefined ? {} : { legato: true, previous }),
+          cycle: takes.length || 1,
+          order: rr ?? 1,
           velLo: Math.floor((127 * layer) / layers.length) + 1,
           velHi: Math.floor((127 * (layer + 1)) / layers.length),
         })
@@ -399,7 +438,8 @@ export async function exportBank(map: InstrumentBank) {
       'ampeg_release=' + z.release,
       'seq_length=' + z.cycle,
       'seq_position=' + z.order,
-      'trigger=' + (z.off ? 'release' : 'attack'),
+      'trigger=' + (z.off ? 'release' : z.legato ? 'legato' : 'attack'),
+      z.previous === undefined ? '' : 'sw_previous=' + z.previous,
       z.loopEnd
         ? 'loop_mode=loop_continuous loop_start=' +
           Math.round(z.loopStart * rate) +

@@ -1,3 +1,4 @@
+import { zoneSelector } from './zone-select.ts'
 import { z } from 'zod'
 import type { PatchNode, ModuleSpec, Unit } from './patchTypes.ts'
 import type { Note } from './types.ts'
@@ -25,10 +26,13 @@ export const zoneSchema = z
     cycle: z.number().int().min(1).max(64),
     order: z.number().int().min(1).max(64),
     off: z.boolean(),
+    legato: z.boolean().optional(),
+    previous: key.optional(),
   })
   .strict()
   .refine(
     (v) =>
+      !(v.off && v.legato) &&
       v.lo <= v.hi &&
       v.velLo <= v.velHi &&
       v.velHi >= 1 &&
@@ -162,19 +166,19 @@ export function createInstrumentBank(
   const voices = bank(ctx, p.level),
     fine = voices.dc(p.detune, 'detune')
   const zones = node.bank?.zones ?? (single ? [region('single')] : [])
-  const counts = new Uint32Array(128)
-  const transition = phrase(ctx, p)
+  const select = zoneSelector(zones)
+  let prior: { key: number; time: number; end: number } | undefined
+  const sampled = zones.some((z) => z.legato)
+  const transition = phrase(ctx, sampled ? { ...p, legato: 1 } : p)
   const unit = voices.unit((time, length, pitch, velocity, note) => {
     const key = Math.round(pitch)
     const strength = velocity ** p.curve
-    const v = Math.max(1, Math.round(127 * strength)),
-      index = counts[key]++
-    const selected = zones.filter(
-      (z) => z.lo <= key && key <= z.hi && z.velLo <= v && v <= z.velHi && (index % z.cycle) + 1 === z.order,
-    )
-    if (!selected.length) return
-    const sustain = selected.filter((r) => !r.off).slice(0, 16)
-    const released = selected.filter((r) => r.off).slice(0, 8)
+    const v = Math.max(1, Math.round(127 * strength))
+    const priorKey = prior && time > prior.time + 0.001 && time <= prior.end + 0.00001 ? prior.key : undefined
+    const { sustain, released, levels, recorded } = select(key, v, priorKey)
+    if (!sustain.length && !released.length) return
+    const current = { key, time, end: time + length }
+    prior = current
     const tail = Math.max(0.01, ...sustain.map((z) => z.release))
     const link = transition(time, length, pitch)
     const control = voices.gesture(time, length + tail, voices.output, note)
@@ -195,9 +199,16 @@ export function createInstrumentBank(
       const life = (Math.min(b.duration, z.end || b.duration) - z.offset) / src.playbackRate.value
       const release = Math.max(0.004, z.release)
       const gateLength = z.off ? Math.min(5, life) : length
-      const amp = gate(ctx, t, gateLength, strength * 10 ** (z.db / 20), Math.max(0.0002, z.attack), release)
+      const amp = gate(
+        ctx,
+        t,
+        gateLength,
+        (levels.get(z) ?? 1) * strength * 10 ** (z.db / 20),
+        Math.max(0.0002, z.attack),
+        release,
+      )
       if (!z.off) {
-        link.tune(src)
+        if (!recorded) link.tune(src)
         control.cents.connect(src.detune)
         amplitudes.push({ amp, release })
       }
@@ -217,6 +228,7 @@ export function createInstrumentBank(
       for (const z of released) layer(z, at)
     }
     const live = voices.onRelease((at) => {
+      current.end = Math.min(current.end, at)
       link.release(at)
       for (const { amp, release } of amplitudes) {
         amp.gain.cancelAndHoldAtTime(at)

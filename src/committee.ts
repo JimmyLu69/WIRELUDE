@@ -1,10 +1,11 @@
+import { passage, type Passage } from './passage.ts'
 import { develop, type Strategy } from './develop.ts'
 import type { Project, Edit, Note } from './types.ts'
 import { sourceNotes, sourceWindow, type PerformanceNote, type Processor } from './production.ts'
 import type { scoreMap } from './score-map.ts'
 
 export type Goal = 'balanced' | 'warm' | 'clear' | 'punch' | 'natural'
-export type Scope = {
+export type Scope = Passage & {
   only?: string[]
   from?: number
   to?: number
@@ -89,6 +90,9 @@ export function scoped(p: Project, opts: Scope) {
   return { lanes, tracks, range, global }
 }
 export async function advise(p: Project, score: ReturnType<typeof scoreMap>, o: Context) {
+  o = passage(p, score, o)
+  if ((o.parts || o.preserveMelody || o.section || o.firstBar || o.lastBar) && !o.strategy)
+    o = { ...o, development: true }
   const selection = scoped(p, o)
   const { lanes, tracks, range, global } = selection
   const first = o.from ?? 0,

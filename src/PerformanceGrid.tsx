@@ -73,9 +73,7 @@ export function PerformanceGrid({
               e.currentTarget.value = ''
               if (f)
                 run(async () => {
-                  save(
-                    performanceMidi(new Uint8Array(await f.arrayBuffer()), Math.min(16384, c.offset + span)),
-                  )
+                  save(performanceMidi(new Uint8Array(await f.arrayBuffer()), span, c.offset))
                   select([])
                 })
             }}

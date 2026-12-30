@@ -10,6 +10,7 @@ import {
 } from './production.ts'
 import type { scoreMap } from './score-map.ts'
 import type { Scope, scoped } from './committee.ts'
+import { includesVoice } from './passage.ts'
 import { conductor } from './conductor.ts'
 
 export function pulseGrid(length: number, pulses: number, rotate = 0) {
@@ -66,7 +67,7 @@ export function develop(
       )
         continue
       const part = score.parts.find((a) => a.id === l.id)
-      if (!part) continue
+      if (!part || !includesVoice(scope, part.role, l.from)) continue
       const [min, max] = part.range
       const options =
         part.role === 'rhythm'
@@ -103,7 +104,10 @@ export function develop(
     line?: PerformanceNote[],
   ) {
     const role = score.parts.find((q) => q.id === id)?.role
-    if (!role || !notes.length || to <= from) return
+    const track = id.includes('/')
+      ? id.split('/').at(-1)
+      : (selection.lanes.find((l) => l.id === id)?.from ?? id)
+    if (!role || !includesVoice(scope, role, track) || !notes.length || to <= from) return
     const out: PerformanceNote[] = []
     const used = new Set(notes.map((n) => n.step + '/' + n.pitch))
     const phrase = notes.filter((n) => n.step >= from && n.step < to).sort((a, b) => a.step - b.step)

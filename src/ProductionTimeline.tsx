@@ -5,7 +5,9 @@ import { PerformanceGrid, EditAudio, Moves } from './PerformanceGrid.tsx'
 import { Music2, Plus, Copy, Scissors, Snowflake, Lock, Unlock, Trash2 } from 'lucide-react'
 import {
   initialSong,
+  acousticBand,
   clipTrackNotes,
+  clipNoteTime,
   sourceNotes,
   makeClip,
   makeLane,
@@ -188,6 +190,9 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
           >
             {w('Start from tracks', '使用四条独立轨')}
           </button>
+          <button onClick={() => save({ ...prod, timeline: acousticBand(p) })}>
+            {w('Acoustic band', '实录乐队')}
+          </button>
           <button onClick={() => save({ ...prod, timeline: { bars: 16, lanes: [] } })}>
             {w('Blank timeline', '空白时间线')}
           </button>
@@ -197,6 +202,7 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
   const lanes = song.lanes
   const l = lanes.find((row) => row.id === active) ?? lanes[0]
   const c = l?.clips.find((row) => row.id === clip) ?? l?.clips[0]
+  const noteAt = c && (at < c.at || at >= c.at + c.length) ? c.at : at
   const clock = conductor(song, p.bpm),
     span = clock.span,
     mark = clock.markers[clock.barAt(position)]
@@ -1033,7 +1039,18 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
                           }}
                         />
                       </label>
-                      {l.bank && <button onClick={() => change({ bank: undefined })}>{w('Remove')}</button>}
+                      {l.bank && (
+                        <>
+                          <small>
+                            {w('Velocity')} ×{' '}
+                            {new Set(l.bank.zones.filter((z) => !z.off).map((z) => z.velLo)).size} · {'RR'} ×{' '}
+                            {Math.max(...l.bank.zones.map((z) => z.cycle))} · {w('Legato')} ×{' '}
+                            {l.bank.zones.filter((z) => z.legato).length} · {w('Release')} ×{' '}
+                            {l.bank.zones.filter((z) => z.off).length}
+                          </small>
+                          <button onClick={() => change({ bank: undefined })}>{w('Remove')}</button>
+                        </>
+                      )}
                     </div>
                   </details>
                   {c?.patternNotes && !c.samples.length && (l.source === 'mix' || l.source in colors) && (
@@ -1081,7 +1098,13 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
                         </button>
                       )}
                       <div className="wl-fields">
-                        <Numeric name={w('Step')} max={span} value={at} save={setAt} />
+                        <Numeric
+                          name={w('Step')}
+                          min={c.at}
+                          max={c.at + c.length - 0.01}
+                          value={noteAt}
+                          save={setAt}
+                        />
                         <Numeric
                           name={noteName(pitch)}
                           value={pitch}
@@ -1094,12 +1117,17 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
                         <Numeric name={w('Velocity')} min={0.01} value={velocity} save={setVelocity} />
                       </div>
                       <button
-                        onClick={() =>
-                          modify({
-                            localNotes: true,
-                            notes: [...sourceNotes(p, l, c), { step: at, pitch, length, velocity }],
-                          })
-                        }
+                        onClick={() => {
+                          try {
+                            const note = { ...clipNoteTime(c, noteAt, length), pitch, velocity }
+                            modify({
+                              localNotes: true,
+                              notes: [...sourceNotes(p, l, c), note].sort((a, b) => a.step - b.step),
+                            })
+                          } catch (err) {
+                            fail(String(err))
+                          }
+                        }}
                       >
                         {w('Add note')}
                       </button>
@@ -1128,6 +1156,23 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
                 <RackTools
                   lanes={lanes.filter((n) => n !== l)}
                   chain={l.chain}
+                  measure={(i) =>
+                    renderSong(
+                      {
+                        ...p,
+                        production: {
+                          ...prod,
+                          timeline: {
+                            ...song,
+                            lanes: lanes.map((row) =>
+                              row === l ? { ...row, chain: row.chain.slice(0, i) } : row,
+                            ),
+                          },
+                        },
+                      },
+                      { lane: l.id, rawLane: true },
+                    )
+                  }
                   save={(chain) => change({ chain })}
                 />
               </details>

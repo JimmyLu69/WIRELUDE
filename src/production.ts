@@ -1,5 +1,6 @@
 import { packs, packSource } from './packs.ts'
 import { z } from 'zod'
+import { quarterNotes } from './songClock.ts'
 import { conductor } from './conductor.ts'
 import { instrumentSchema } from './voices-regions.ts'
 import { IDS, type Project, type Track } from './types.ts'
@@ -62,6 +63,7 @@ export const processorNames = [
   'djFilter',
   'modalBody',
   'studioDrive',
+  'adaptiveNotch',
 ] as const
 export const voices = [
   'piano',
@@ -152,6 +154,7 @@ export const processorSchema = z
     jump: number(0.01, 1.8).optional(),
     rampMs: number(0.1, 12).optional(),
     ir: id.optional(),
+    space: z.enum(['booth', 'studio', 'gallery', 'chamber', 'hall', 'chapel']).optional(),
     target: number(-36, -6).optional(),
     ceiling: number(-18, 0).optional(),
     frequency: number(20, 18000).optional(),
@@ -165,6 +168,12 @@ export const processorSchema = z
     cabinet: z.enum(['open', 'closed', 'bright']).optional(),
   })
   .strict()
+  .refine(
+    (p) =>
+      !p.space ||
+      (!p.ir && ['hall', 'chamber', 'spring', 'plate', 'shimmer', 'earlyRoom', 'amp'].includes(p.kind)),
+    'Choose a room or a file impulse',
+  )
 export type Processor = z.infer<typeof processorSchema>
 const chain = z.array(processorSchema).max(24)
 export const laneSources = ['mix', ...IDS, 'sample', 'group', ...voices] as const
@@ -230,6 +239,48 @@ export function sourceWindow(c: Clip, start: number, end: number) {
   const to = Math.min(16384, c.offset + Math.min(c.length, end - c.at) / c.stretch)
   if (from < to) return { from, to }
 }
+// Reconstruct contiguous regions for analysis only. A cut is not a second attack.
+export function analyticalClips(lane: Lane) {
+  const clips: Clip[] = []
+  const close = (a: number, b: number) => Math.abs(a - b) < 1e-6
+  for (const c of lane.clips.toSorted((a, b) => a.at - b.at)) {
+    const a = clips.at(-1)
+    if (
+      a?.trimTail &&
+      c.trimHead &&
+      !a.samples.length &&
+      !c.samples.length &&
+      close(a.at + a.length, c.at) &&
+      close((a.trimHead ?? 0) + a.length, c.trimHead) &&
+      close(a.trimTail, c.length + (c.trimTail ?? 0)) &&
+      a.stretch === c.stretch &&
+      !!a.reverse === !!c.reverse &&
+      a.gain === c.gain &&
+      (a.reverse
+        ? close(c.offset + c.length / c.stretch, a.offset)
+        : close(a.offset + a.length / a.stretch, c.offset)) &&
+      !!a.localNotes === !!c.localNotes &&
+      JSON.stringify(a.notes) === JSON.stringify(c.notes) &&
+      JSON.stringify(a.patternNotes) === JSON.stringify(c.patternNotes)
+    ) {
+      clips[clips.length - 1] = {
+        ...a,
+        length: a.length + c.length,
+        offset: Math.min(a.offset, c.offset),
+        trimTail: c.trimTail,
+      }
+    } else clips.push(c)
+  }
+  return clips
+}
+export function clipNoteTime(c: Clip, at: number, length: number) {
+  if (at < c.at || at >= c.at + c.length) throw Error('Choose a step inside this clip')
+  const size = Math.min(length, c.at + c.length - at) / c.stretch
+  if (size < 0.01) throw Error('Note is too short')
+  const pos = c.reverse ? (c.at + c.length - at) / c.stretch - size : (at - c.at) / c.stretch
+  return { step: c.offset + Math.max(0, pos), length: size }
+}
+
 export function sourceNotes(p: Project, l: Lane, c: Clip): PerformanceNote[] {
   if (c.localNotes || c.notes.length) return c.notes
   return (
@@ -518,9 +569,37 @@ export function checkProductionEdit(p: Project, value: Production | undefined, s
   if (!studio && after?.lanes.some((l) => l.locked && !before?.lanes.some((n) => n.id === l.id)))
     throw Error('Cannot add a locked track')
 }
+// Alternate starting point using the shipped CC0 performances, with all
+// arrangement notes still linked and each lane independently editable.
+export function acousticBand(p: Project): NonNullable<Production['timeline']> {
+  const sources = { drums: 'rustykit', bass: 'pickedbass', lead: 'archtop', pad: 'feltkeys' } as const
+  return {
+    bars: 16,
+    lanes: p.tracks.map((t) => {
+      const l = makeLane(sources[t.id], t.name)
+      l.from = t.id
+      l.clips = [makeClip(0, 128), makeClip(128, 128)]
+      l.volume = t.id === 'pad' ? 0.48 : 0.72
+      l.pan = t.id === 'lead' ? -0.14 : t.id === 'pad' ? 0.14 : 0
+      l.style = t.id === 'bass' ? 'finger' : t.id === 'lead' ? 'legato' : 'natural'
+      l.room = 0.08
+      l.mute = t.muted
+      l.solo = t.solo
+      return l
+    }),
+  }
+}
 export function initialSong(p: Project, bars = 16) {
   const l = makeLane('mix', p.name)
-  const size = Math.min(bars, p.patch?.bars ?? 8) * 16
-  for (let i = 0; i < bars * 16; i += size) l.clips.push(makeClip(i, Math.min(size, bars * 16 - i)))
-  return { bars, lanes: [l] }
+  const beats = p.patch?.beats ?? 4,
+    u = p.patch?.beatUnit
+  const unit: 2 | 4 | 8 | 16 = u === 2 || u === 8 || u === 16 ? u : 4
+  const steps = p.patch ? 4 * quarterNotes(p.patch) : 16
+  const size = Math.min(bars, p.patch?.bars ?? 8) * steps
+  const span = steps * bars
+  for (let i = 0; i < span; i += size) l.clips.push(makeClip(i, Math.min(size, span - i)))
+  const changes: Pick<NonNullable<Production['timeline']>, 'changes'> = beats === 4 && unit === 4
+    ? {}
+    : { changes: [{ bar: 0, bpm: p.bpm, beats, unit }] }
+  return { bars, lanes: [l], ...changes }
 }

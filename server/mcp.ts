@@ -3,6 +3,7 @@ import { listenSchema, listen, analyzeStudio } from './render.ts'
 import { request } from './client.ts'
 import { designSound } from '../src/design.ts'
 import { scoreMap } from '../src/score-map.ts'
+import { sectionNames, voiceParts } from '../src/passage.ts'
 import { advise, ordered } from '../src/committee.ts'
 import { strategies } from '../src/develop.ts'
 import { playability } from '../src/playability.ts'
@@ -19,7 +20,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
 import { modes, followsHarmony } from '../src/harmony.ts'
 import { readFileSync } from 'node:fs'
-import { changes } from '../src/cherry.ts'
+import { changes, selectedEdits, noteView } from '../src/cherry.ts'
 import { agentEditsSchema } from '../src/core.ts'
 import {
   bandPatch,
@@ -151,16 +152,17 @@ server.registerTool(
   'wirelude_review',
   {
     description:
-      'List selectable draft changes by bar, control or project field. The bar index is zero-based. Use these IDs and revision with wirelude_keep. Returns an empty list when there is no draft.',
-    inputSchema: {},
+      'List individual timeline note changes and selectable arrangement bars, controls and project fields. Pass notes=true to expand arrangement bars to individual note IDs. The bar index is zero-based. Use these IDs and revision with wirelude_keep. Returns an empty list when there is no draft.',
+    inputSchema: { notes: z.boolean().optional() },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
-  async () => {
+  async ({ notes }) => {
     const { revision, project, draft } = await readSession()
+    const rows = draft ? changes(project, draft.project) : []
     return reply({
       revision,
       draft: draft && { base: draft.base, author: draft.author, label: draft.label },
-      changes: draft ? changes(project, draft.project).map(({ edit, ...info }) => info) : [],
+      changes: (notes ? noteView(project, rows) : rows).map(({ edit, selectNotes, ...info }) => info),
     })
   },
 )
@@ -176,7 +178,7 @@ server.registerTool(
       ids: z
         .array(z.string().min(1).max(80))
         .min(1)
-        .max(128)
+        .max(8192)
         .describe('Distinct IDs from this revision of wirelude_review.'),
     },
   },
@@ -189,10 +191,12 @@ server.registerTool(
     if (!draft || draft.base !== revision - 1)
       throw new Error('No current draft. Call wirelude_review again.')
     // Keep the order from changes() so that replacements can free note capacity before adding notes.
-    const edits = changes(project, draft.project)
-      .filter((c) => selected.has(c.id))
-      .map((c) => c.edit)
-    if (edits.length !== ids.length) throw new Error('Unknown change ID. Call wirelude_review again.')
+    const rows = changes(project, draft.project)
+    const picks = (ids.some((id) => id.startsWith('event:')) ? noteView(project, rows) : rows).filter((c) =>
+      selected.has(c.id),
+    )
+    const edits = selectedEdits(project, picks)
+    if (picks.length !== ids.length) throw new Error('Unknown change ID. Call wirelude_review again.')
     // The store checks the same revision and all locks again at commit time.
     return reply(await writeSession({ type: 'apply', revision, edits, author }))
   },
@@ -360,6 +364,28 @@ const musicSchema = {
     .describe(
       'Try section-layer, pickup and melodic response edits. Budget 4 also checks a combination. Pitch preserved unless allowPitch.',
     ),
+  section: z
+    .enum(sectionNames)
+    .optional()
+    .describe(
+      'Section label from analyze_structure.music.form. Missing sections are never expanded to the whole song.',
+    ),
+  occurrence: z
+    .number()
+    .int()
+    .min(1)
+    .max(1024)
+    .optional()
+    .describe('One-based section occurrence, default 1.'),
+  firstBar: z.number().int().min(1).max(1024).optional().describe('Inclusive bar number starting at 1.'),
+  lastBar: z.number().int().min(1).max(1024).optional().describe('Inclusive ending bar number.'),
+  parts: z
+    .array(z.enum(voiceParts))
+    .min(1)
+    .max(7)
+    .optional()
+    .describe('Restrict note changes to these parts, including inside mix clips.'),
+  preserveMelody: z.boolean().optional().describe('Do not touch melody notes or reassign their instrument.'),
   strategy: z.enum(strategies).optional(),
   pulses: z.number().int().min(0).max(128).optional(),
   resolution: z.number().int().min(1).max(16).optional(),
@@ -561,17 +587,22 @@ server.registerTool(
   'wirelude_branch',
   {
     description:
-      'Save an independent named branch without replacing a draft. Pass author, edits and optionally a parent version id. Different agents can branch concurrently.',
+      'Save an independent named branch without replacing a draft. Pass author, edits and optionally a parent version id. Alternatively pass brief alone with author and label for up to three sibling arrangements. English/Chinese parts, section names, bar ranges and keep melody supported. No session change.',
     inputSchema: {
       revision,
       author: z.string().min(1).max(100),
       label: z.string().min(1).max(100),
       parent: z.string().optional(),
+      brief: z.string().trim().min(1).max(400).optional(),
       edits: agentEditsSchema.optional(),
       draft: z.boolean().optional(),
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
-  async (input) => reply(await request<object>('versions', { action: 'save', ...input })),
+  async (input) => {
+    if (input.brief && (input.parent || input.edits || input.draft))
+      throw Error('Choose brief or explicit branch inputs')
+    return reply(await request<object>('versions', { action: input.brief ? 'arrange' : 'save', ...input }))
+  },
 )
 await server.connect(new StdioServerTransport())

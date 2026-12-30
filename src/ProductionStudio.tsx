@@ -1,3 +1,4 @@
+import { branchSet } from './arrange.ts'
 import { useEffect, useState, useRef } from 'react'
 import {
   GitBranch,
@@ -26,7 +27,7 @@ import { portableCopy } from './portable.ts'
 import { type Engine, exportWav } from './audio.ts'
 import { addVersion, mergeVersion, type Version, type VersionInfo } from './versions.ts'
 import type { Session, Edit } from './types.ts'
-import { changes } from './cherry.ts'
+import { changes, selectedEdits } from './cherry.ts'
 import './production.css'
 
 type Props = {
@@ -64,6 +65,22 @@ function Versions({
   const [error, fail] = useState('')
   const [brief, setBrief] = useState(''),
     [track, setTrack] = useState('lead')
+  const [idea, describe] = useState('')
+  async function arrange() {
+    const title = (label.trim() || idea.trim()).slice(0, 80)
+    if (portable) {
+      const next = branchSet(localTree(), s.project, s.revision, 'Studio', title, idea)
+      localStorage.setItem(storeKey, JSON.stringify(next.tree))
+    } else
+      await request('versions', {
+        action: 'arrange',
+        brief: idea,
+        label: title,
+        author: 'Studio',
+        revision: s.revision,
+      })
+    await fetchList()
+  }
   const [running, startBranches] = useState(false)
   async function parallel() {
     startBranches(true)
@@ -137,6 +154,18 @@ function Versions({
             </p>
           )}
         </div>
+        <div className="wl-row">
+          <input
+            style={{ flex: '1 1 220px' }}
+            placeholder={w('Describe the edit', '描述你的修改')}
+            value={idea}
+            maxLength={400}
+            onChange={(e) => describe(e.target.value)}
+          />
+          <button disabled={!idea.trim()} onClick={() => run(arrange)}>
+            {w('Create variations', '生成变奏')} × 3
+          </button>
+        </div>
         {!portable && (
           <details className="wl-duet">
             <summary>
@@ -201,14 +230,7 @@ function Versions({
                 </button>
                 <button
                   disabled={!diff.length}
-                  onClick={() =>
-                    run(() =>
-                      stage(
-                        diff.map((c) => c.edit),
-                        selected.label,
-                      ),
-                    )
-                  }
+                  onClick={() => run(() => stage(selectedEdits(s.project, diff), selected.label))}
                 >
                   {w('Preview version', '预览版本')}
                 </button>
@@ -428,7 +450,12 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
                 '由上到下处理，最后经过主音量和输出保护。',
               )}
             </p>
-            <RackTools chain={prod.master} lanes={lanes} save={(master) => save({ ...prod, master })} />
+            <RackTools
+              measure={(i) => renderSong({ ...p, production: { ...prod, master: prod.master.slice(0, i) } })}
+              chain={prod.master}
+              lanes={lanes}
+              save={(master) => save({ ...prod, master })}
+            />
           </section>
         </div>
       ) : page === 2 ? (

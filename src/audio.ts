@@ -987,7 +987,11 @@ export async function renderPattern(project: Project, master: number, rate = 480
   const mix = masterBus(ctx, master)
   mix.sum.connect(ctx.destination)
   const solo = project.tracks.some((t) => t.solo)
-  const tracks = project.patch && !project.patch.nodes.some((n) => n.kind === 'trackIn') ? [] : project.tracks
+  const tracks = project.patch
+    ? project.patch.nodes.some((n) => n.kind === 'trackIn')
+      ? project.tracks
+      : []
+    : project.tracks.filter((t) => !t.muted && t.volume > 0 && (!solo || t.solo))
   const buffers = await Promise.all(tracks.map((track) => instrument(track, project.bpm, rate, clock)))
   const graph = project.patch
     ? buildGraph(ctx, project, mix.input, await prepareGraph(ctx, project), 0, 0, true)

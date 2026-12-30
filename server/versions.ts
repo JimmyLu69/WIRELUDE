@@ -1,3 +1,4 @@
+import { branchSet } from '../src/arrange.ts'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -74,9 +75,24 @@ export function versions(dir: string) {
               revision: z.number().int(),
             })
             .strict(),
+          z
+            .object({
+              action: z.literal('arrange'),
+              author: label,
+              label,
+              revision: z.number().int(),
+              brief: z.string().trim().min(1).max(400),
+            })
+            .strict(),
           z.object({ action: z.enum(['get', 'merge']), id: z.string() }).strict(),
         ])
         .parse(data)
+      if (cmd.action === 'arrange') {
+        if (cmd.revision !== s.revision) throw Error('Stale revision')
+        const result = branchSet(tree, s.project, s.revision, cmd.author, cmd.label, cmd.brief)
+        persist(result.tree)
+        return { branches: result.branches, revision: s.revision }
+      }
       if (cmd.action === 'save') {
         if (cmd.revision !== s.revision) throw Error('Stale revision')
         if (cmd.draft && !s.draft) throw Error('Missing draft')
