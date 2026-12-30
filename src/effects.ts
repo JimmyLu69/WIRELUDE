@@ -3,6 +3,7 @@ import type { PatchNode, Unit } from './patchTypes.ts'
 import { effectSpecs } from './effects-specs.ts'
 import { customEffect } from './effects-worklet.ts'
 import { formulaSelected } from './formula.ts'
+import { convolution } from './effects-space.ts'
 import { formulaUnit, presetControls } from './formula-worklet.ts'
 export { effectSpecs }
 export { prepareEffects } from './effects-worklet.ts'
@@ -22,6 +23,7 @@ export function createEffect(
   graph: EffectGraph = {},
 ): Unit | undefined {
   const { kind, params: p } = node
+  if (kind === 'convolutionRoom') return convolution(ctx, node, graph)
   if (!Object.hasOwn(effectSpecs, kind)) return
   if (formulaSelected(node)) return formulaUnit(ctx, node)
   const custom = customEffect(ctx, node, bpm, graph)

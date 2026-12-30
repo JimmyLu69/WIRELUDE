@@ -1,5 +1,9 @@
 # WIRELUDE 本机 Agent 接入指南
 
+## 试奏室内乐合奏
+
+用 `wirelude_modules` 查询 `{"template":"chamber"}` 或执行 `npm run cli -- template chamber`。返回的接线图使用当前工程已有音符。先检查锁定轨和现有路由，再用 `op: "patch"` 提议整图。仅需修改一个设备时使用 `op: "module"`。内置实录音色可直接由 Agent 渲染。导入个人脉冲响应后，需在浏览器中导出。查看[乐器编号、处理链和验证说明](instruments.md)。
+
 ## 只改全局调式
 
 先用 `wirelude_read` 检查工程是否有 Patch。已有接线时可通过 `wirelude_propose` 提议下列操作。用 `wirelude_modules` 查询 `{"kind":"scale"}` 可获取全部调式。传入 `{"template":"harmony"}` 可查看 Scale lab 预设。

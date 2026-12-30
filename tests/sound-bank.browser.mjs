@@ -129,7 +129,7 @@ try {
     }
     return { count, low, high, peak, cases }
   })
-  assert.ok(result.count >= 63)
+  assert.ok(result.count >= 93)
   console.log('Factory sounds and oscillator harmonics', result)
   await p.goto(pathToFileURL(resolve('dist/Wirelude.html')).href)
   p.setDefaultTimeout(6500)
@@ -176,13 +176,13 @@ try {
   const trace = () =>
     p.waitForFunction(() => document.querySelector('.sl-monitor > svg path')?.getAttribute('d')?.length > 100)
   await grid.first().waitFor()
-  assert.equal(await grid.count(), 27)
+  assert.equal(await grid.count(), 39)
   await grid.filter({ hasText: 'Seven skies' }).click()
   await trace()
   await p.keyboard.press('F8')
   await p.locator('.sl-monitor button[aria-label=Play]').waitFor()
   await p.locator('.sl-filter button').last().click()
-  assert.equal(await grid.count(), 36)
+  assert.equal(await grid.count(), 54)
   await grid.filter({ hasText: 'Blue hall' }).click()
   await trace()
   const wave = p.locator('.sl-monitor > svg path')

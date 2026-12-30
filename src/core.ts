@@ -24,6 +24,7 @@ const controls = {
   volume: value(0, 1),
   pan: value(-1, 1),
   wave: z.enum(WAVES),
+  acoustic: value(0, 10).int().optional(),
   drumKit: value(0, 4).int().optional(),
   cutoff: value(80, 16000),
   resonance: value(0.1, 12),
@@ -74,6 +75,8 @@ const trackSchema = z
   .strict()
   .superRefine((track, ctx) => {
     checkNotes(ctx, track.id, track.notes)
+    if (track.id === 'drums' && track.acoustic !== undefined)
+      ctx.addIssue({ code: 'custom', message: 'Acoustic instruments require a pitched track' })
     if (track.id !== 'drums' && track.drumKit !== undefined)
       ctx.addIssue({ code: 'custom', message: 'Drum kits are only available on drums' })
   })
@@ -130,6 +133,8 @@ const editsSchema = z
         z.object({ op: z.literal('lock'), track: trackId, locked: z.boolean() }).strict(),
       ])
       .superRefine((edit, ctx) => {
+        if (edit.op === 'track' && edit.track === 'drums' && edit.set.acoustic !== undefined)
+          ctx.addIssue({ code: 'custom', message: 'Acoustic instruments require a pitched track' })
         if (edit.op === 'track' && edit.set.drumKit !== undefined && edit.track !== 'drums')
           ctx.addIssue({ code: 'custom', message: 'Drum kits are only available on drums' })
         if (edit.op === 'project') {

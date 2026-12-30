@@ -1,3 +1,4 @@
+import { releaseAcoustic } from './voices-acoustic.ts'
 import { prepareStrings } from './voices-strings.ts'
 import { createPlugin, preparePlugin } from './plugin.ts'
 import { liveDetector } from './liveDetection.ts'
@@ -11,7 +12,7 @@ import { audioRouterUnit } from './audioRouter.ts'
 import { createHardware, hardwareSpecs } from './hardware.ts'
 import { prepareEffects, createEffect } from './effects.ts'
 import { connectRewriteSends } from './effects-loop-control.ts'
-import { createVoice } from './voices.ts'
+import { createVoice, prepareAcoustic } from './voices.ts'
 import { decodeSample, sampleIds } from './samples.ts'
 import { clipUnit } from './clipAudio.ts'
 import { midiOrigin, performanceSession } from './performanceRuntime.ts'
@@ -45,7 +46,10 @@ const prepared = new WeakMap<BaseAudioContext, Promise<void>>()
 type Samples = Map<string, AudioBuffer> & { byId?: Map<string, AudioBuffer> }
 export async function prepareGraph(ctx: BaseAudioContext, p: Project) {
   const samples: Samples = new Map()
-  if (!p.patch) return samples
+  if (!p.patch) {
+    releaseAcoustic(ctx, new Set())
+    return samples
+  }
   const gates = scheduledGates(p.patch)
   if (p.patch.nodes.some((n) => n.kind === 'karplusStrong' && n.params.engine !== 1))
     await prepareStrings(ctx)
@@ -54,6 +58,14 @@ export async function prepareGraph(ctx: BaseAudioContext, p: Project) {
   if (p.patch.nodes.some((n) => n.kind === 'plugin' && !n.bypass)) await preparePlugin(ctx)
   if (!prepared.has(ctx)) prepared.set(ctx, prepareEffects(ctx))
   const active = p.patch.nodes.filter((n) => !n.bypass || gates.has(n.id))
+  const acoustic = active.filter((n) => n.kind === 'acoustic')
+  const banks = new Set(acoustic.map((n) => n.params.instrument))
+  if (acoustic.length) {
+    const timeline = commandTimeline(p.patch, stepsFor(p.patch))
+    for (const n of acoustic)
+      for (const event of timeline.get(n.id) ?? []) if (event.key === 'instrument') banks.add(event.value)
+  }
+  releaseAcoustic(ctx, banks)
   const ids = [
     ...new Set(
       active.flatMap((n) => {
@@ -66,6 +78,7 @@ export async function prepareGraph(ctx: BaseAudioContext, p: Project) {
   const byId = new Map<string, AudioBuffer>()
   await Promise.all([
     prepared.get(ctx),
+    ...Array.from(banks, (i) => prepareAcoustic(ctx, i)),
     ...ids.map(async (id) => {
       byId.set(id, await decodeSample(ctx, id))
     }),
@@ -338,6 +351,7 @@ export function buildGraph(
       'razor',
       'oscillator',
       'fmSynth',
+      'acoustic',
       'karplusStrong',
       'additive',
       'sampler',
@@ -442,6 +456,7 @@ export function buildGraph(
             'razor',
             'oscillator',
             'fmSynth',
+            'acoustic',
             'karplusStrong',
             'additive',
             'sampler',

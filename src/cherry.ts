@@ -20,7 +20,9 @@ export type Change = {
   edit: Edit
 }
 
+import { instruments } from './voices-acoustic.ts'
 const settings = {
+  acoustic: 'Instrument',
   name: 'Name',
   muted: 'Mute',
   solo: 'Solo',
@@ -206,7 +208,14 @@ export function changes(before: Project, after: Project): Change[] {
         id: track + ':' + field,
         track,
         label: source.name + ' · ' + settings[field],
-        detail: field === 'drumKit' ? prev + ' → ' + next : detail(field, prev, next),
+        detail:
+          field === 'acoustic'
+            ? (instruments[Number(prev) - 1] ?? 'Oscillator') +
+              ' → ' +
+              (instruments[Number(next) - 1] ?? 'Oscillator')
+            : field === 'drumKit'
+              ? prev + ' → ' + next
+              : detail(field, prev, next),
         edit: { op: 'track', track, set: { [field]: next } },
       })
     }

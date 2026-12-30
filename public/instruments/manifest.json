@@ -1,0 +1,56 @@
+{
+  "source": "https://github.com/sgossner/VSCO-2-CE/tree/52ceb8232052f43e60090dbdccc6eff7d0252ac2",
+  "license": "CC0-1.0",
+  "files": {
+    "upright.ogg": {
+      "path": "Keys/Upright Piano",
+      "notes": 69,
+      "sha256": "481a5da755ec9923fb8beb1b111ce491171fec6dbe61d3b2ca8de924b5c6552e"
+    },
+    "bass.ogg": {
+      "path": "Strings/Solo Contrabass/Pizz",
+      "notes": 40,
+      "sha256": "54c2ae4f23fcc7c62d3c8b76873c4189e35af08aed3006f53edd3409e000a9cb"
+    },
+    "violin.ogg": {
+      "path": "Strings/Solo Violin/Arco Vib",
+      "notes": 30,
+      "sha256": "896932a18dd998dd468cec9e24c6744e1206395cf6f482ca7ea9d17be05a4c95"
+    },
+    "cellos.ogg": {
+      "path": "Strings/Cello Section/susvib",
+      "notes": 27,
+      "sha256": "99e27c7ff762778bb7be4553be5b12e54cb0114b847d7661ff7816be8ef8de30"
+    },
+    "flute.ogg": {
+      "path": "Woodwinds/Flute/susNV",
+      "notes": 19,
+      "sha256": "0ae27e234ce3d0fa04df43976987037ee9a7f6a251ffb25a77fd17dcf07a6e69"
+    },
+    "harp.ogg": {
+      "path": "Strings/Harp",
+      "notes": 23,
+      "sha256": "7b748776fc9023739e5916d203e608ff7960347382884bc661ce126ccf4d67be"
+    },
+    "violins.ogg": {
+      "path": "Strings/Violin Section/susVib",
+      "notes": 22,
+      "sha256": "23d5b7ab2ddd9c5a3e3e6a5effa1a04f08362ca9e9c7da93512b7ee5de407308"
+    },
+    "pizzicato.ogg": {
+      "path": "Strings/Cello Section/pizzT",
+      "notes": 52,
+      "sha256": "2f6a29aa2cb9d221dda1d869dd02614dc46ea44016b8e9ceebd7400f14ce5958"
+    },
+    "clarinet.ogg": {
+      "path": "Woodwinds/Clarinet/susLong",
+      "notes": 33,
+      "sha256": "d89e2da1f069fd5969ca4ce6b70a8c0caf57cde4649757ee52efd25b9551ad99"
+    },
+    "trumpet.ogg": {
+      "path": "Brass/Trumpet/sus",
+      "notes": 20,
+      "sha256": "5383a1d398870b89f9efe3a3bca6c73cb79ba4fe26566b5ac3711ddab401ed4d"
+    }
+  }
+}

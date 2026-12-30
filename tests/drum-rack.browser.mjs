@@ -83,7 +83,10 @@ try {
     await pick(i)
     const first = await read()
     assert.equal(await preset.inputValue(), '0')
-    const names = await preset.locator('option').allTextContents()
+    // Exercise oscillator presets here. Acoustic banks are exercised with their actual assets in acoustic.browser.mjs.
+    const names = await preset
+      .locator('option')
+      .evaluateAll((options) => options.filter((o) => Number(o.value) < 6).map((o) => o.textContent))
     assert.ok(names.length >= 6)
     const before = await commits(),
       tracks = [first]

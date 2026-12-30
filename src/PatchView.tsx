@@ -1,3 +1,5 @@
+import { acousticInfo } from './voices-acoustic.ts'
+import { chamberPatch } from './chamber.ts'
 import { SoundPicker } from './SoundPicker'
 import { DrumPanel } from './DrumPanel'
 import { HarmonyTools, LinkScale } from './HarmonyTools.tsx'
@@ -966,6 +968,7 @@ export function PatchView(props: Props) {
           <button onClick={() => replacePatch(directPatch(), 'Route arrangement')}>
             Arrangement → Mix bus
           </button>
+          <button onClick={() => replacePatch(chamberPatch(), 'Chamber ensemble')}>Chamber ensemble</button>
           <button onClick={() => replacePatch(bandPatch(), 'Load modular band')}>
             Modular band · 4 tracks
           </button>
@@ -1579,6 +1582,8 @@ export function PatchView(props: Props) {
                       overridden(node.kind, k)
                     )
                       return false
+                    if (node.kind === 'acoustic' && (k === 'alternate' || k === 'loop'))
+                      return acousticInfo(node.params.instrument)[k]
                     if (node.kind === 'drumSynth' && (k === 'kit' || /^d[0-7][A-Z]/.test(k))) return false
                     if (
                       node.kind === 'basicEq' &&
@@ -1586,6 +1591,12 @@ export function PatchView(props: Props) {
                     )
                       return false
                     if (node.kind === 'butterworth' && !node.params.mode && k === 'q') return false
+                    if (
+                      node.kind === 'convolutionRoom' &&
+                      node.sample &&
+                      ['length', 'width', 'height', 'position', 'decay', 'damp', 'early'].includes(k)
+                    )
+                      return false
                     if (
                       node.kind === 'multiTapDelay' &&
                       !node.params.mode &&
@@ -1606,6 +1617,13 @@ export function PatchView(props: Props) {
                       )
                         return false
                     }
+                    if (
+                      ['pitchChorus', 'pitchShift'].includes(node.kind) &&
+                      node.params.engine &&
+                      k === 'latency'
+                    )
+                      return false
+                    if (node.kind === 'analogTape' && node.params.circuit && k === 'hysteresis') return false
                     if (node.kind === 'pitchShift' && !node.params.engine && k === 'window') return false
                     if (
                       node.kind === 'distortion' &&

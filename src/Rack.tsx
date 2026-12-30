@@ -19,6 +19,7 @@ import type { Patch } from './Arrangement.tsx'
 import { Slider, Knob } from './Controls.tsx'
 import { steps, clamp, colors, noteName, db, mono } from './util.ts'
 import { instruments } from './Arrangement.tsx'
+import { instruments as acousticNames, acousticPresets } from './voices-acoustic.ts'
 import { drumKits } from './voices-drums.ts'
 
 export type Page = 'Devices' | 'Notes' | 'Mixer'
@@ -288,8 +289,10 @@ function SoundPicker({ track: t, patch, disabled }: DeviceProps) {
   const list = t.id === 'drums' ? [] : sounds[t.id]
   const index = drums
     ? (t.drumKit ?? 0)
-    : list.findIndex((s) => Object.entries(s.controls).every(([k, v]) => t[k as keyof Track] === v))
-  const names = drums ? drumKits.map(tr) : list.map(({ name }) => name)
+    : t.acoustic
+      ? list.length + t.acoustic - 1
+      : list.findIndex((s) => Object.entries(s.controls).every(([k, v]) => t[k as keyof Track] === v))
+  const names = drums ? drumKits.map(tr) : [...list.map(({ name }) => name), ...acousticNames.map(tr)]
   const display = names[index] ?? tr('Custom')
   const title = tr(drums ? 'Drum kit' : 'Instrument preset')
   return (
@@ -314,7 +317,23 @@ function SoundPicker({ track: t, patch, disabled }: DeviceProps) {
         value={index}
         onChange={(e) => {
           const i = Number(e.target.value)
-          patch(t.id, drums ? { drumKit: i } : list[i].controls)
+          if (!drums && i >= list.length) {
+            const selected = i - list.length
+            const recipe = Object.values(acousticPresets).find((s) => s.instrument === selected)!
+            patch(t.id, {
+              acoustic: selected + 1,
+              attack: recipe.attack ?? 0.002,
+              release: recipe.release ?? 0.34,
+              cutoff: 15700,
+              resonance: 0.71,
+              lfoTarget: 'off',
+              lfoDepth: 0,
+            })
+          } else
+            patch(
+              t.id,
+              drums ? { drumKit: i } : { ...list[i].controls, ...(t.acoustic ? { acoustic: 0 } : {}) },
+            )
         }}
       >
         {index === -1 && (
@@ -389,31 +408,33 @@ function Devices({ track: t, patch, disabled }: DeviceProps) {
     <div className="modules">
       {module(
         0,
-        tone ? 'Drum synth' : 'Oscillator',
+        tone ? 'Drum synth' : t.acoustic ? 'Acoustic instruments' : 'Oscillator',
         <>
           <SoundPicker track={t} patch={patch} disabled={disabled} />
-          <label
-            className="mod-select"
-            title={tr(waveNames[t.wave])}
-            style={{ minWidth: 44, height: '100%', maxWidth: '51%', gap: 2 }}
-          >
-            <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
-              {tr(waveNames[t.wave])}
-            </span>
-            <ChevronDown size={13} style={{ flexShrink: 0 }} />
-            <select
-              disabled={disabled}
-              aria-label="Waveform"
-              value={t.wave}
-              onChange={(e) => patch(t.id, { wave: e.target.value as Wave })}
+          {!t.acoustic && (
+            <label
+              className="mod-select"
+              title={tr(waveNames[t.wave])}
+              style={{ minWidth: 44, height: '100%', maxWidth: '51%', gap: 2 }}
             >
-              {WAVES.map((w) => (
-                <option value={w} key={w}>
-                  {tr(waveNames[w])}
-                </option>
-              ))}
-            </select>
-          </label>
+              <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
+                {tr(waveNames[t.wave])}
+              </span>
+              <ChevronDown size={13} style={{ flexShrink: 0 }} />
+              <select
+                disabled={disabled}
+                aria-label="Waveform"
+                value={t.wave}
+                onChange={(e) => patch(t.id, { wave: e.target.value as Wave })}
+              >
+                {WAVES.map((w) => (
+                  <option value={w} key={w}>
+                    {tr(waveNames[w])}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </>,
         <>
           <Knob

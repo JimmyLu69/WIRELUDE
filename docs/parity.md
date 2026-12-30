@@ -4,7 +4,7 @@
 
 逐项核对 [ModuleFactory](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/ModuleFactory.cpp) 与 [EffectFactory](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/Source/EffectFactory.cpp) 的注册标识，参考[官方手册](https://www.bespokesynth.com/docs/)和[上游功能说明](https://github.com/BespokeSynth/BespokeSynth/blob/v1.3.0/autodoc/module_documentation.json)。[库存快照](inventory.json)包含 204 个常规模块、17 个效果和 30 个隐藏项。隐藏项单列，可能含内部工具和实验功能。
 
-WIRELUDE 目前注册 251 种[图节点](../src/patch.ts)。在 Find module 中搜索表内的代码名，或按给出的菜单路径操作。界面名称与代码名差异较大时两者并列。多项可共享入口，同一任务也可能需要多个节点。表中数量按上游条目统计，不能换算成功能或音质还原率。
+WIRELUDE 目前注册 256 种[图节点](../src/patch.ts)。在 Find module 中搜索表内的代码名，或按给出的菜单路径操作。界面名称与代码名差异较大时两者并列。多项可共享入口，同一任务也可能需要多个节点。表中数量按上游条目统计，不能换算成功能或音质还原率。
 
 ## 对接方式
 
@@ -331,6 +331,6 @@ WIRELUDE 目前注册 251 种[图节点](../src/patch.ts)。在 Find module 中�
 
 另有以下注册名没有作为对照表的主入口或接线组成项单列。它们不计入上游条目，也不代表独有功能。
 
-`additive`、`bus`、`chordFollow`、`chorus`、`crossfade`、`diatonicChord`、`flanger`、`noise`、`noteScript`、`noteSwing`、`phaser`、`pitchMirror`、`pulseDivider`、`pulseLogic`、`pulseMultiply`、`randomWalk`、`retrograde`、`sampleHold`、`scale`、`sidechain`、`stereoWidth`、`trackIn`、`trackNotes`
+`acoustic`、`additive`、`analogTape`、`bus`、`chordFollow`、`chorus`、`convolutionRoom`、`crossfade`、`diatonicChord`、`flanger`、`mastering`、`noise`、`noteScript`、`noteSwing`、`phaser`、`pitchMirror`、`pulseDivider`、`pulseLogic`、`pulseMultiply`、`randomWalk`、`retrograde`、`sampleHold`、`scale`、`sidechain`、`stereoSpace`、`stereoWidth`、`trackIn`、`trackNotes`
 
 在项目根目录执行 `node scripts/parity.mjs`，从本地库存和注册表重建此文件。执行 `node scripts/parity.mjs --check` 只核对内容。若升级上游版本，先审阅[库存提取脚本](../scripts/inventory.mjs)和注册变化，再修改[逐项说明](../scripts/parity.mjs)。生成器检查重复、遗漏、入口、引用和已注册名称。对本轮 11 项还会检查对应源码和测试中的关键语句。行为描述仍需人工复核。

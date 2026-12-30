@@ -1,5 +1,6 @@
 import { buildGraph, prepareGraph, type Graph } from './patchAudio.ts'
-import { specs, stepsFor } from './patch.ts'
+import { prepareAcoustic, createAcoustic, acousticPresets } from './voices-acoustic.ts'
+import { specs, stepsFor, makeNode } from './patch.ts'
 import { songClock, type SongClock } from './songClock.ts'
 import { MonitorClick, clickMeter, type ClickMeter, type ClickSettings } from './metronome.ts'
 import type { Note, Project, Track, Wave } from './types.ts'
@@ -133,7 +134,25 @@ export async function instrument(track: Track, bpm: number, rate: number, clock?
         return events
       })
     : track.notes
+  const selected = (track.acoustic ?? 0) - 1
+  let acoustic
+  if (selected >= 0 && notes.length) {
+    await prepareAcoustic(ctx, selected)
+    const initial = Object.values(acousticPresets).find((s) => s.instrument === selected)!
+    const params = makeNode('acoustic', 'instrument', 0, 0, {
+      ...initial,
+      attack: track.attack,
+      release: track.release,
+    }).params
+    if (track.id === 'pad') params.level *= 0.66
+    acoustic = createAcoustic(ctx, params)
+    acoustic.output!.connect(out)
+  }
   for (const note of notes) {
+    if (acoustic) {
+      acoustic.trigger!(note.step * dt, note.length * dt, note.pitch, note.velocity, note)
+      continue
+    }
     if (track.id !== 'drums') {
       pitched(ctx, track, note, dt, out)
       continue
@@ -164,7 +183,11 @@ export async function instrument(track: Track, bpm: number, rate: number, clock?
     level.connect(pan).connect(out)
     hit.start(note.step * dt)
   }
-  return ctx.startRendering()
+  try {
+    return await ctx.startRendering()
+  } finally {
+    acoustic?.dispose?.()
+  }
 }
 
 function masterBus(ctx: BaseAudioContext, output: AudioNode, volume: number) {
@@ -422,6 +445,7 @@ export class Engine {
               attack,
               release,
               track.drumKit,
+              track.acoustic,
               notes,
               clock?.signature,
             ])

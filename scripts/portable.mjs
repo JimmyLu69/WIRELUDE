@@ -66,5 +66,26 @@ html = html.replace(
   '</head>',
   () => '<!-- ' + (notice + '\nThird-party notices\n' + credits).replaceAll('-->', '-- >') + '\n-->\n</head>',
 )
+const recordings = JSON.parse(read('instruments/manifest.json'))
+const banks = Object.keys(recordings.files).map((file) => {
+  const id = file.replace('.ogg', '')
+  if (!/^[a-z]+$/.test(id)) throw Error('Invalid instrument ID')
+  return (
+    '<script type="audio/ogg" id="instrument-' +
+    id +
+    '">' +
+    readFileSync(join(dist, 'instruments', file)).toString('base64') +
+    '</script>'
+  )
+})
+html = html.replace(
+  '</body>',
+  () =>
+    '<!-- CC0 single notes from Versilian Studios VSCO 2 Community Edition. Piano by Simon Dalzell, Ivy Audio. ' +
+    recordings.source +
+    ' -->' +
+    banks.join('') +
+    '</body>',
+)
 writeFileSync(join(dist, 'Wirelude.html'), html)
 console.log('Built dist/Wirelude.html (' + Math.round(Buffer.byteLength(html) / 1024) + ' KiB)')

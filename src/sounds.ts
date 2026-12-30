@@ -1,3 +1,6 @@
+import { acousticPresets } from './voices-acoustic.ts'
+import { spacePresets } from './space-presets.ts'
+import { tapePresets } from './tape-presets.ts'
 import type { PatchNode } from './patchTypes'
 import { makeNode } from './patch.ts'
 
@@ -7,6 +10,9 @@ export type Sound = { name: string; set: Params }
 // Small, editable recipes. Always start from a new node so trying two sounds
 // in succession cannot accidentally inherit the first sound's hidden settings.
 const recipes: Record<string, Record<string, Params>> = {
+  acoustic: acousticPresets,
+  analogTape: tapePresets,
+  ...spacePresets,
   oscillator: {
     'Glass filament': {
       wave: 0,

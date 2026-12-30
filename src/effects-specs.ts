@@ -1,5 +1,6 @@
 import type { ModuleSpec, ParamSpec } from './patchTypes'
 import { formulaParams } from './formula.ts'
+import { spaceSpecs } from './effects-space.ts'
 
 const n = (
   label: string,
@@ -57,7 +58,10 @@ function fx(
   return { name, group, description, params, inputs, modulatable: modulation.split(' ').filter(Boolean) }
 }
 
+import { tapeSpec } from './effects-tape.ts'
 export const effectSpecs: Record<string, ModuleSpec> = {
+  ...spaceSpecs,
+  analogTape: tapeSpec,
   gain: fx(
     'Gain',
     'Utilities',
@@ -480,6 +484,7 @@ export const effectSpecs: Record<string, ModuleSpec> = {
     'Shift stereo audio by a ratio. Spectral keeps chord tones together. Legacy uses overlapping delay windows.',
     {
       engine: menu('Engine', ['Spectral', 'Legacy']),
+      latency: menu('Latency', ['High quality', 'Low latency']),
       ratio: n('Ratio', 0.25, 4, 1.5, 0.001),
       window: sec('Window', 0.06, 0.25),
       mix: mix(0.85),
@@ -531,6 +536,7 @@ export const effectSpecs: Record<string, ModuleSpec> = {
     'Five harmony voices with equal gain and no voice stealing. Extended mode allows eight velocity-sensitive voices. MIDI 60 gives unison by default.',
     {
       engine: menu('Engine', ['Spectral', 'Legacy']),
+      latency: menu('Latency', ['High quality', 'Low latency']),
       polyphony: menu('Voices', ['Classic · 5', 'Extended · 8']),
       reference: n('Unison note', 24, 96, 60, 1),
       attack: sec('Attack', 0.1, 0.3),

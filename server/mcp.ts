@@ -1,3 +1,4 @@
+import { chamberPatch } from '../src/chamber.ts'
 import { soundInfo } from '../src/sounds.ts'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
@@ -75,17 +76,23 @@ server.registerTool(
   'wirelude_modules',
   {
     description:
-      'Discover patch types, parameters and jacks. Omit kind to list names. Use template to obtain a complete working patch. op patch with value {nodes,cables} replaces the graph. op module adjusts params by id. When presets are listed, pass the chosen preset’s set object to op module.',
+      'Discover patch types, parameters and jacks. Omit kind to list names. Use template to obtain a complete working patch, including chamber for recorded instruments and studio effects. For acoustic use instrument 0..9 on a module, or acoustic 1..10 on bass, lead or pad tracks (0 restores synthesis). op patch with value {nodes,cables} replaces the graph. op module adjusts params by id. When presets are listed, pass the chosen preset’s set object to op module.',
     inputSchema: {
       kind: z.string().optional(),
-      template: z.enum(['tracks', 'synth', 'band', 'harmony']).optional(),
+      template: z.enum(['tracks', 'synth', 'band', 'harmony', 'chamber']).optional(),
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   async ({ kind, template }) => {
     if (template)
       return reply(
-        { tracks: directPatch, band: bandPatch, synth: synthPatch, harmony: harmonyPatch }[template](),
+        {
+          tracks: directPatch,
+          band: bandPatch,
+          synth: synthPatch,
+          harmony: harmonyPatch,
+          chamber: chamberPatch,
+        }[template](),
       )
     if (!kind)
       return reply(Object.fromEntries(Object.entries(specs).map(([k, v]) => [k, v.group + ' / ' + v.name])))

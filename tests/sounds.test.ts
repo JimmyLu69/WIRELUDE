@@ -1,9 +1,27 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { chamberPatch } from '../src/chamber.ts'
 import { applyEdits, validateProject } from '../src/core.ts'
 import { demoProject } from '../src/demo.ts'
 import { makeNode, specs, synthPatch } from '../src/patch.ts'
 import { factorySounds, withSound } from '../src/sounds.ts'
+
+test('a chamber patch keeps the arrangement and uses all four new processors', () => {
+  const base = demoProject()
+  const { patch, tracks } = applyEdits(base, [{ op: 'patch', value: chamberPatch() }])
+  assert.deepEqual(tracks, base.tracks)
+  assert.equal(patch?.nodes.filter((n) => n.kind === 'acoustic').length, 3)
+  for (const kind of ['analogTape', 'stereoSpace', 'convolutionRoom', 'mastering'])
+    assert.ok(patch?.nodes.some((n) => n.kind === kind))
+  for (const [track, acoustic] of [
+    ['drums', 3],
+    ['lead', 11],
+    ['bass', 1.6],
+    ['pad', -2],
+  ]) {
+    assert.throws(() => applyEdits(base, [{ op: 'track', track, set: { acoustic } }]))
+  }
+})
 
 test('sessions from before the sound library keep their synthesis engines', () => {
   const base = demoProject()
@@ -69,5 +87,5 @@ test('agent preset edits match the studio and preserve modulation cables and not
       names.add(sound.name)
     }
   }
-  assert.ok(names.size >= 63)
+  assert.ok(names.size >= 93)
 })

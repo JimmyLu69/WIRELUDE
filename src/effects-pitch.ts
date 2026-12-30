@@ -182,10 +182,13 @@ class FormantFilter extends Spectrum {
 // phase rotation is used on both, even for hard-panned or anti-phase sources.
 // All transpositions accumulate into one stereo spectrum before synthesis.
 class StereoShift extends Spectrum {
-  constructor() {
+  constructor(latency = 0) {
     // Keep ~42 ms of history as sample rate increases. A fixed 1024-sample
     // frame at 96 kHz merges neighboring tones of a middle-register triad.
-    const n = sr > 64000 ? 4096 : sr > 32000 ? 2048 : 1024
+    // Monitoring trades low-register separation for one quarter of the
+    // frame delay. Keep all four overlaps and the stereo phase relationship.
+    const full = sr > 64000 ? 4096 : sr > 32000 ? 2048 : 1024
+    const n = latency === 1 ? full / 4 : full
     super(n)
     this.n = n
     this.rightOut = new Float32Array(n)
@@ -194,10 +197,35 @@ class StereoShift extends Spectrum {
     this.energy = new Float32Array(n / 2 + 1)
     this.peaks = new Uint16Array(n / 2 + 1)
     this.seen = false
+    this.fade = 1 / Math.round(.006 * sr)
+    this.warmup = 0
     for (let k = 0; k < n; k++) this.win[k] *= this.win[k]
   }
   voice() {
     return { phase: new Float64Array(this.n / 2 + 1), amp: 0, ratio: 1 }
+  }
+  transpose(l, r, voices, ratio) {
+    // Exact unison has no latency. When automation leaves it, continue
+    // passing the input until the overlap buffer holds a complete frame.
+    // On the return trip, keep the last ratio alive until the fade ends.
+    const shifted = Math.abs(ratio - 1) >= 1e-6
+    if (this.blend === undefined) this.blend = shifted ? 1 : 0
+    if (shifted) {
+      if (!this.blend && !this.warmup) this.warmup = this.n
+      voices[0].ratio = ratio
+      if (this.warmup) this.warmup--
+      if (!this.warmup) this.blend = Math.min(1, this.blend + this.fade)
+    } else {
+      this.warmup = 0
+      this.blend = Math.max(0, this.blend - this.fade)
+      if (!this.blend) voices[0].ratio = 1
+    }
+    this.step(l, r, voices)
+    if (this.blend < 1) {
+      const w = this.blend * this.blend * (3 - 2 * this.blend)
+      this.left = l + (this.left - l) * w
+      this.right = r + (this.right - r) * w
+    }
   }
   step(l, r, voices) {
     const i = this.pos
@@ -222,14 +250,31 @@ class StereoShift extends Spectrum {
     }
     const { ar, ai, br, bi, lastR, lastI, win, pos, energy, peaks, n } = this
     const mask = n - 1, half = n / 2
-    let power = 0
+    let power = 0, strongest = 0
     for (let j = 0; j < n; j++) {
       const i = (j + pos) & mask
       ar[j] = this.a[i] * win[j]
       ai[j] = this.b[i] * win[j]
-      power += ar[j] * ar[j] + ai[j] * ai[j]
+      const square = ar[j] * ar[j] + ai[j] * ai[j]
+      strongest = Math.max(strongest, square)
+      power += square
     }
     if (power < 1e-15) {
+      this.seen = false
+      return
+    }
+    // An isolated impulse has no pitch. A flat spectrum can otherwise
+    // collapse to a spurious Nyquist peak, then vanish on an upward shift.
+    // Preserve the attack on the same clock and through the same overlap.
+    if (strongest > power * .72) {
+      let squaredGain = 0
+      for (const voice of voices) if (voice.shifted) squaredGain += voice.amp * voice.amp
+      const gain = Math.sqrt(squaredGain) / 1.5
+      for (let j = 0; j < n; j++) {
+        const i = (pos + j) & mask
+        this.out[i] += ar[j] * win[j] * gain
+        this.rightOut[i] += ai[j] * win[j] * gain
+      }
       this.seen = false
       return
     }
@@ -308,7 +353,7 @@ class PitchKernel extends SignalKernel {
   constructor(options) {
     super(options)
     this.harmony = this.kind === 'pitchChorus'
-    if (this.harmony && this.p.engine === 0) this.shifter = new StereoShift()
+    if (this.harmony && this.p.engine === 0) this.shifter = new StereoShift(this.p.latency)
     this.tracker = new PeriodTracker()
     this.vibrato = 0
     if (this.p.formant) {

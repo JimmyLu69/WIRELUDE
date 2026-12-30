@@ -1,4 +1,5 @@
 // Validate version metadata without touching the tree or contacting GitHub.
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -26,7 +27,21 @@ if (process.env.GITHUB_REF_TYPE === 'tag') assert.equal(process.env.GITHUB_REF_N
 const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean)
 const excluded =
   /(^|\/)(?:\.wirelude|node_modules|__pycache__|\.venv|dist|artifacts|recordings|samples)(?:\/|$)|(^|\/)\.env(?:$|\.)|\.(?:p12|pfx|key|pem|wav|flac|mp3|midi?|docx|zip|log|pyc)$|^WIRELUDE(-standalone)?\.md$/i
+// Only documented CC0 instrument banks belong in the source distribution.
+const banks = JSON.parse(read('public/instruments/manifest.json'))
+assert.equal(banks.license, 'CC0-1.0')
+const oggs = Object.keys(banks.files).map((key) => 'public/instruments/' + key)
+assert.deepEqual(files.filter((p) => /\.ogg$/i.test(p)).sort(), oggs.slice().sort())
 for (const path of files) {
+  if (oggs.includes(path)) {
+    const meta = banks.files[path.slice('public/instruments/'.length)]
+    assert.equal(
+      createHash('sha256').update(readFileSync(path)).digest('hex'),
+      meta.sha256,
+      'Unexpected instrument bank ' + path,
+    )
+    continue
+  }
   assert.ok(!excluded.test(path), 'Local data in release: ' + path)
   const text = read(path)
   assert.ok(

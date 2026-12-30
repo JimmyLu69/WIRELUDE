@@ -148,11 +148,12 @@ test('all fields and all 32 bars fit in one atomic edit batch with unique, stabl
     lfoDepth: 0.529,
     lfoTarget: 'volume',
     delay: 0.674,
-  } satisfies Required<Omit<TrackPatch, 'drumKit'>>
+  } satisfies Required<Omit<TrackPatch, 'drumKit' | 'acoustic'>>
   for (const t of draft.tracks) Object.assign(t, controls, { notes: [] })
   draft.tracks[0].drumKit = 3
+  draft.tracks[1].acoustic = 2
   const all = changes(base, draft)
-  assert.equal(all.length, 3 + 32 + 4 * Object.keys(controls).length + 1)
+  assert.equal(all.length, 3 + 32 + 4 * Object.keys(controls).length + 2)
   assert.equal(new Set(all.map((c) => c.id)).size, all.length)
   assert.deepEqual(changes(base, structuredClone(draft)), all)
   assert.deepEqual(

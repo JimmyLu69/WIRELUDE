@@ -1,7 +1,10 @@
 import type { PatchNode } from './patchTypes'
 import { createEffect, prepareEffects } from './effects'
 import { createVoice, voiceSpecs } from './voices'
+import { makeNode } from './patch'
+import { prepareAcoustic, acousticPresets } from './voices-acoustic.ts'
 import { prepareStrings } from './voices-strings'
+import { decodeSample } from './samples'
 
 // Use a single isolated note for instruments. The effect input is a fixed,
 // asymmetric test burst with transients and harmonics (no microphone or song).
@@ -36,19 +39,42 @@ export async function soundPreview(
   rate = 48000,
   pitch = 57,
   dry = false,
+  velocity = 0.8,
+  source = -1,
 ) {
   const ctx = new OfflineAudioContext(2, Math.floor(rate * 2.4), rate)
   const voice = Object.hasOwn(voiceSpecs, node.kind)
+  const recording =
+    !voice && source >= 0
+      ? makeNode(
+          'acoustic',
+          'probe',
+          0,
+          0,
+          Object.values(acousticPresets).find((v) => v.instrument === source),
+        )
+      : undefined
+  if (recording) await prepareAcoustic(ctx, source)
+  if (node.kind === 'acoustic') await prepareAcoustic(ctx, node.params.instrument)
   if (node.kind === 'karplusStrong') await prepareStrings(ctx)
   if (!voice && !dry) await prepareEffects(ctx)
+  const byId = new Map<string, AudioBuffer>()
+  if (!dry && node.kind === 'convolutionRoom' && node.sample)
+    byId.set(node.sample, await decodeSample(ctx, node.sample))
   const unit = voice
     ? createVoice(ctx, node)
-    : createEffect(ctx, dry ? { ...node, kind: 'gain', params: { gain: 1 } } : node, bpm)
+    : createEffect(ctx, dry ? { ...node, kind: 'gain', params: { gain: 1 } } : node, bpm, { byId })
   if (!unit?.output) throw Error('Unavailable')
+  const player = recording ? createVoice(ctx, recording) : undefined
   try {
     unit.output.connect(ctx.destination)
-    if (unit.input) probe(ctx).connect(unit.input)
-    if (voice) unit.trigger?.(0.008, 0.77, pitch, 0.8)
+    if (unit.input) {
+      if (player?.output) {
+        player.output.connect(unit.input)
+        player.trigger?.(0.008, 0.77, [57, 40, 69, 52, 72, 64, 72, 52, 64, 64][source], velocity)
+      } else probe(ctx).connect(unit.input)
+    }
+    if (voice) unit.trigger?.(0.008, 0.77, pitch, velocity)
     const buffer = await ctx.startRendering()
     const channels = [buffer.getChannelData(0), buffer.getChannelData(1)]
     let sum = 0,
@@ -66,6 +92,7 @@ export async function soundPreview(
     for (const data of channels) for (let i = 0; i < data.length; i++) data[i] *= trim
     return buffer
   } finally {
+    player?.dispose?.()
     unit.dispose?.()
   }
 }

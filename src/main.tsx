@@ -1,3 +1,4 @@
+import { ListeningTest } from './ListeningTest'
 import { SoundLibrary } from './SoundLibrary'
 import { AudioLines } from 'lucide-react'
 import { getLanguage, setLanguage, languages, moduleTitle, translate as tr, type Language } from './i18n'
@@ -75,7 +76,7 @@ const portable = !!(window as Window & { __WIRELUDE_PORTABLE__?: boolean }).__WI
 import { syncScripts } from './scriptHost.ts'
 const engine = new Engine()
 type Dialog =
-  'sounds' | 'slots' | 'connect' | 'rename' | 'share' | 'new' | 'demo' | 'keyboard' | 'fork' | null
+  'sounds' | 'listen' | 'slots' | 'connect' | 'rename' | 'share' | 'new' | 'demo' | 'keyboard' | 'fork' | null
 type ClockSignal = { bpm: number; beat: number; at: number; running: boolean; source: string }
 type Playback = { command: 'preview' | 'original' | 'stop' | 'play'; step?: number }
 const initial: Session = {
@@ -613,7 +614,7 @@ function App() {
       setAudition(false)
       setStep(0)
     }
-    if (dialog === 'sounds' && location.hash === '#sounds')
+    if ((dialog === 'sounds' || dialog === 'listen') && location.hash === '#' + dialog)
       history.replaceState(null, '', location.pathname + location.search)
     if (dialog === 'fork' && location.hash.startsWith('#patch='))
       history.replaceState(null, '', location.pathname)
@@ -640,6 +641,12 @@ function App() {
   }
   useEffect(() => {
     async function openLink() {
+      if (location.hash === '#listen') {
+        engine.stop()
+        setPlaying(false)
+        setDialog('listen')
+        return
+      }
       if (location.hash === '#sounds') {
         setDialog('sounds')
         return
@@ -680,6 +687,7 @@ function App() {
     setPage(p)
   }
   const projectMenu = (d: Dialog) => {
+    if (d === 'listen') halt(false)
     setMenu(null)
     setDialog(d)
     setTitle(d === 'rename' ? s.project.name : 'Untitled')
@@ -748,6 +756,14 @@ function App() {
         group: 'Transport',
         keywords: '紧急停止 全部静音 all notes off',
         run: panic,
+      },
+      {
+        id: 'listen',
+        label: 'ABX listening test',
+        group: 'Workspace',
+        icon: Headphones,
+        keywords: '盲听 试听 blind test ABX',
+        run: () => projectMenu('listen'),
       },
       {
         id: 'sounds',
@@ -996,6 +1012,10 @@ function App() {
                 <button onClick={() => projectMenu('sounds')}>
                   <AudioLines />
                   Sound library
+                </button>
+                <button onClick={() => projectMenu('listen')}>
+                  <Headphones />
+                  ABX listening test
                 </button>
                 <button onClick={() => projectMenu('slots')}>
                   <Library />
@@ -1344,14 +1364,21 @@ function App() {
               fork: 'Open project',
               connect: 'Connect an agent',
               slots: 'Project slots',
+              listen: 'ABX listening test',
               sounds: 'Sound library',
               keyboard: 'Keyboard shortcuts',
             }[dialog]
           }
           onClose={closeDialog}
         >
-          {dialog === 'sounds' ? (
+          {dialog === 'listen' ? (
+            <ListeningTest engine={engine} bpm={project.bpm} project={project} master={master} />
+          ) : dialog === 'sounds' ? (
             <SoundLibrary
+              compare={() => {
+                closeDialog()
+                projectMenu('listen')
+              }}
               bpm={project.bpm}
               engine={engine}
               disabled={preview || sessionBusy}

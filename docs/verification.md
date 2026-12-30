@@ -25,6 +25,19 @@ OSC 回环测试另见[本机说明](native.md)。可选源码对照先运行 `n
 
 ## 音色与效果器专项
 
+0.6 增加五类扩展模块。它们用于补齐声音制作流程，单独验证，不计入上游模块数量。
+
+| 上游对照 | WIRELUDE 新增能力 | 复核 |
+| --- | --- | --- |
+| Sampler、Sample Player | [实录音色](instruments.md)的多层力度、交替演奏、延音与离线导出 | [逐音区解码与渲染](../tests/acoustic.browser.mjs) |
+| Distortion、Gain Stage | [磁带、电子管、晶体管](tape.md)的非线性处理与抗混叠 | [过采样频谱](../tests/tape.browser.mjs) |
+| Freeverb、Panner | [卷积与立体定位](space.md)，模型和外部脉冲响应 | [反射、耳间延迟和距离衰减](../tests/space.browser.mjs) |
+| Compressor、Output | [母带处理](space.md)，电平、响度、预读与峰值控制 | [已知电平的合成信号](../tests/space.browser.mjs) |
+| Pitch Shift、Pitch Chorus | [低延迟模式与整链性能](latency.md) | [四种采样率](../tests/pitch-latency.browser.mjs) |
+| 听感评测 | [ABX 盲听](listening.md)，工程、实录音色与本地音频 | [盲标、统计和工程不变性](../tests/listening.browser.mjs) |
+
+构建后运行 `npm run test:production`。新算法与自带录音不属于下表的原生逐样本比较，性能数据不代表声卡往返延迟。
+
 本组在[完整对照表](parity.md)中覆盖 15 项，其中 Freeverb、Pitch Chorus 也属于下列首轮核验。测量使用脉冲、噪声和合成测试信号。逐样本比较只适用于列出的参数组合，不能说明两套工作站的所有音色一致或哪套更悦耳。
 
 | 模块 | 核验内容 | 主要边界 |

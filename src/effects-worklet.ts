@@ -1,7 +1,10 @@
+import { tapeWorklet } from './effects-tape.ts'
 import { toneWorklet } from './effects-tone.ts'
 import { isLoop, attachLoop, loopOptions, type EffectGraph } from './effects-loop-control.ts'
 import { loopWorklet } from './effects-loops.ts'
 import { roomWorklet } from './effects-room.ts'
+import { spaceWorklet } from './space-worklet.ts'
+import { attachMaster } from './space-meter.ts'
 import { filterWorklet } from './effects-filters.ts'
 import type { PatchNode, Unit } from './patchTypes.ts'
 import { effectSpecs } from './effects-specs.ts'
@@ -17,6 +20,9 @@ import { routerWorklet } from './audioRouter.ts'
 const toneKinds = ['compressor', 'distortion', 'delay']
 const filterKinds = ['basicEq', 'biquad', 'butterworth', 'multiTapDelay']
 const kernels = [
+  'stereoSpace',
+  'mastering',
+  'analogTape',
   ...filterKinds,
   ...toneKinds,
   'freeverb',
@@ -127,7 +133,11 @@ export function customEffect(
   kernel.parameters.forEach((param, name) => {
     params[name] = param
   })
-  const detach = isLoop(kind) ? attachLoop(ctx, node, kernel) : undefined
+  const detach = isLoop(kind)
+    ? attachLoop(ctx, node, kernel)
+    : kind === 'mastering'
+      ? attachMaster(ctx, node.id, kernel)
+      : undefined
   const unit: Unit = {
     input: kernel,
     output: kernel,
@@ -318,7 +328,9 @@ ${spectralWorklet}
 ${timeWorklet}
 ${loopWorklet}
 ${toneWorklet}
+${tapeWorklet}
 ${roomWorklet}
+${spaceWorklet}
 ${filterWorklet}
 ${formulaWorklet}
 
@@ -389,7 +401,7 @@ class Processor extends AudioWorkletProcessor {
     }
     if (kind === 'fftVocoder') this.spectrum = new Spectrum()
     if (kind === 'pitchShift' && p.engine === 0) {
-      this.shifter = new StereoShift()
+      this.shifter = new StereoShift(p.latency)
       this.voices = [this.shifter.voice()]
       this.voices[0].amp = 1
     }
@@ -501,12 +513,9 @@ class Processor extends AudioWorkletProcessor {
         }
         case 'pitchShift': {
           if (this.shifter) {
-            this.voices[0].ratio = p.ratio
-            this.shifter.step(l, r, this.voices)
-            if (Math.abs(p.ratio - 1) >= 0.000001) {
-              x = this.shifter.left
-              y = this.shifter.right
-            }
+            this.shifter.transpose(l, r, this.voices, p.ratio)
+            x = this.shifter.left
+            y = this.shifter.right
             break
           }
           buffers[0][k] = l
@@ -615,10 +624,13 @@ class Processor extends AudioWorkletProcessor {
 ${routerWorklet}
 for (const [name, descriptors] of Object.entries(descriptions)) {
   const Kernel = {
+    stereoSpace: SpaceKernel,
+    mastering: MasterKernel,
     basicEq: FilterKernel,
     biquad: FilterKernel,
     butterworth: FilterKernel,
     multiTapDelay: TapDelayKernel,
+    analogTape:TapeKernel,
     compressor:ToneKernel,
     distortion:ToneKernel,
     delay:ToneKernel,

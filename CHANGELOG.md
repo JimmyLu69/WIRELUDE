@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## [0.6.0] - 2026-12-30
+
+Open **Wirelude.html** and choose **Sound library** to hear the new instruments. For a full arrangement, open **Patch → Patches → Chamber ensemble**, then press Play. The template uses your current notes and replaces the patch in a single undoable edit.
+
+### Added
+
+- [Ten acoustic instruments](docs/instruments.md), built from 335 stereo CC0 single notes from Versilian Studios. The sound library now offers 39 instrument and 54 effect settings. Audition notes at different velocities and choose a recorded instrument as the input for an effect.
+- [Tape, tube and transistor saturation](docs/tape.md) with filtered oversampling up to 8×, plus low-latency modes for pitch shifting and harmony.
+- [Convolution, spatial positioning and mastering](docs/space.md) with room geometry, custom impulse responses, loudness metering and lookahead peak control.
+- [ABX listening tests](docs/listening.md) for two presets, local audio files, or the current project's dry and processed output. Export scores locally. [Performance measurements](docs/latency.md) cover cold starts, live monitoring and offline throughput.
+- Codex, Claude Code and other MCP clients can request the chamber template, audition a proposal and render built-in recordings offline. The recorded sounds run independently of Bespoke.
+
+### Compatibility and limits
+
+- The standalone HTML is approximately 21 MiB, including all recordings. Chrome and Edge were tested. Restart the local Node studio and MCP clients after upgrading. Existing projects retain their previous sound unless you choose a new instrument or processor.
+- Recording zones are transposed between sampled keys. Low-latency pitch mode trades frequency resolution for quicker response. Hardware round-trip latency and listener preferences were not measured.
+
 ## [0.5.0] - 2026-12-30
 
 Open **Wirelude.html** in Chrome or Edge, choose **Sound library** from the project menu and try **Seven skies**. Switch to **Effects → Blue hall** to compare the dry and processed signal. Use **F8** to stop. [Listening guide and measurements](docs/sound.md)
@@ -85,6 +102,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[0.6.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.6.0
 [0.5.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.5.0
 [0.4.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.4.0
 [0.3.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.3.0

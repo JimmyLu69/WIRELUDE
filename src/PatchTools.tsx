@@ -2,7 +2,9 @@ import { translate as tr } from './i18n'
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { performanceIO as io, stopInput } from './patchAudio.ts'
 import { specs, noteStream, stepsFor, outlet } from './patch.ts'
-import { storeSample, listSamples, type Sample } from './samples.ts'
+import { storeSample, listSamples, decodeSample, type Sample } from './samples.ts'
+import { SpacePanel } from './SpacePanel.tsx'
+import { irError, validImpulse } from './effects-space.ts'
 import { ThresholdCapture } from './ThresholdCapture.tsx'
 import { Controllers } from './Controllers.tsx'
 import { ExtraPanel } from './ExtraPanel.tsx'
@@ -217,8 +219,21 @@ export function PatternEditor({
     </div>
   )
 }
-const sampleNodes: readonly string[] = [...sampleKinds, ...extraSampleKinds, 'sampleFinder', 'beatBloks']
+const sampleNodes: readonly string[] = [
+  ...sampleKinds,
+  ...extraSampleKinds,
+  'sampleFinder',
+  'beatBloks',
+  'convolutionRoom',
+]
 function Recorder({ node, notify, set, playing }: ToolProps) {
+  const selection = useRef(0)
+  useEffect(
+    () => () => {
+      selection.current++
+    },
+    [node.id],
+  )
   const [auto, setAuto] = useState(false)
   const [samples, refresh] = useState<Sample[]>([]),
     [rec, setRec] = useState(false)
@@ -232,10 +247,22 @@ function Recorder({ node, notify, set, playing }: ToolProps) {
     }
   }, [])
   const [captured, take] = useState<Sample>()
+  async function choose(sample: string | undefined, reason: string, request = ++selection.current) {
+    try {
+      if (node.kind === 'convolutionRoom' && sample) {
+        const buffer = await decodeSample(new OfflineAudioContext(2, 1, 48000), sample)
+        if (!validImpulse(buffer)) throw Error(tr(irError))
+      }
+      if (node.kind !== 'convolutionRoom' || selection.current === request) set({ sample }, reason)
+    } catch (e) {
+      if (selection.current === request) notify(msg(e))
+    }
+  }
   async function load(name: string, file: Blob) {
+    const request = ++selection.current
     try {
       const sample = await storeSample(name, file)
-      if (accepts) set({ sample }, 'Assign sample')
+      if (accepts) await choose(sample, 'Assign sample', request)
       else {
         take({ id: sample, name, blob: file })
         notify('Take stored in this browser’s sample library')
@@ -290,7 +317,7 @@ function Recorder({ node, notify, set, playing }: ToolProps) {
           <select
             aria-label="Sample library"
             value={node.sample ?? ''}
-            onChange={(e) => set({ sample: e.target.value || undefined }, 'Choose sample')}
+            onChange={(e) => void choose(e.target.value || undefined, 'Choose sample')}
           >
             <option value="">No sample</option>
             {samples
@@ -424,6 +451,7 @@ export function ModuleTools(props: ToolProps) {
         <SampleLab key={node.sample} {...{ node, set, notify }} />
       )}
       {['eq', 'basicEq', 'biquad', 'butterworth'].includes(node.kind) && <FilterResponse node={node} />}
+      <SpacePanel node={node} />
       <Controllers {...{ node, set, play }} />
       <ExtraPanel {...props} />
       {!node.rings?.length && <SequencerPanel key={node.id} {...props} />}

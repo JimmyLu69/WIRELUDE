@@ -14,6 +14,16 @@ try {
   const page = await browser.newPage({ offline: true })
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
+  await page.evaluate(
+    (b) => {
+      const data = document.createElement('script')
+      data.type = 'audio/ogg'
+      data.id = 'instrument-upright'
+      data.textContent = b
+      document.head.append(data)
+    },
+    (await import('node:fs')).readFileSync('public/instruments/upright.ogg').toString('base64'),
+  )
   await page.addScriptTag({ content: script })
   const report = await page.evaluate(async () => {
     const { voiceSpecs, sourceSpecs, modSpecs, sampleKinds, createVoice } = window.Voices
@@ -41,6 +51,7 @@ try {
           for (let i = 0; i < rate; i++) channel[i] = 0.35 * Math.sin(i * (0.032 + ch * 0.02 + i * 0.000002))
         }
       }
+      if (kind === 'acoustic') await window.Voices.prepareAcoustic(ctx, params.instrument)
       const u = createVoice(ctx, { id: 'n', kind, params, x: 0, y: 0 }, sample, 120, 0.02, offset)
       const check = (ok, msg) => {
         if (!ok) throw new Error(kind + ': ' + msg)

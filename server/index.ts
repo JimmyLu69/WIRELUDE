@@ -19,6 +19,7 @@ if (process.argv.includes('--prod')) {
     '.json': 'application/json',
     '.svg': 'image/svg+xml',
     '.png': 'image/png',
+    '.ogg': 'audio/ogg',
     '.ico': 'image/x-icon',
     '.woff2': 'font/woff2',
   }

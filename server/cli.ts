@@ -1,3 +1,4 @@
+import { chamberPatch } from '../src/chamber.ts'
 import { soundInfo } from '../src/sounds.ts'
 import { readFileSync } from 'node:fs'
 import { parseEdits } from '../src/core.ts'
@@ -10,6 +11,7 @@ const usage = `node --import tsx server/cli.ts <command>
   accept|reject <revision>              Commit or discard the pending draft
   undo|redo <revision>                  Move through committed edits
   playback play|stop|original|preview [step]
+  template chamber                      Print the acoustic ensemble patch
   modules [kind]                        List modules or get one module's ports and parameters
   render <revision> [preview]           Export current project or draft to artifacts/
 
@@ -19,6 +21,7 @@ Read again after a conflict. Browser playback requires a click on Play first.`
 async function main([command, arg, data, ...rest]: string[]) {
   if (!command || ['help', '--help', '-h'].includes(command)) return usage
   if (command === 'read' && arg === undefined) return readSession()
+  if (command === 'template' && arg === 'chamber' && !data) return chamberPatch()
   if (command === 'modules') {
     const { specs, inputs, outlet, taps } = await import('../src/patch.ts')
     if (!arg) return Object.keys(specs)

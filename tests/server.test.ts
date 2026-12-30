@@ -149,6 +149,8 @@ test('stdio MCP, CLI and SSE share one live session', { timeout: 20_000 }, async
   const info = await call('modules', { kind: 'oscillator' })
   assert.match(JSON.stringify(info.content), /@cutoff/)
   assert.match(JSON.stringify(info.content), /Seven skies/)
+  assert.match(JSON.stringify((await call('modules', { template: 'chamber' })).content), /convolutionRoom/)
+  assert.match(JSON.stringify((await call('modules', { kind: 'acoustic' })).content), /Studio upright/)
   assert.match(JSON.stringify((await call('modules', { kind: 'distortion' })).content), /Wave prism/)
   assert.match(JSON.stringify((await call('modules', { template: 'band' })).content), /drumSynth/)
   assert.match(JSON.stringify((await call('modules', { template: 'harmony' })).content), /diatonicChord/)

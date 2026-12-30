@@ -23,6 +23,8 @@ venv/
 *.flac
 *.mp3
 *.ogg
+# Only the documented CC0 instrument banks are public.
+!/public/instruments/*.ogg
 *.mid
 *.midi
 *.zip
