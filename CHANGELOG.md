@@ -6,6 +6,8 @@
 
 First public release of WIRELUDE, a local-first modular music workstation for the browser.
 
+Download **Wirelude.html** and open it in Chrome or Edge for the standalone editor. For MCP and the local studio, extract **WIRELUDE-v0.1.0.zip** and run `npm ci`, `npm run build` and `npm start` in the extracted folder.
+
 ### Added
 
 - Edit a four-track arrangement or build a patch from 250 module types. Route notes, audio, control signals and delayed feedback.

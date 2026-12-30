@@ -11,6 +11,8 @@ Build a patch in the browser, lock a track and ask Codex, Claude Code or another
 
 ### Quick start
 
+**Try it without installing anything.** Download [Wirelude.html](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html) and open it in Chrome or Edge. For live MCP editing, Python and native bridges, run the local studio below.
+
 Use Node.js 22.12+ and Chrome or Edge. From a terminal run
 
 ```sh
@@ -24,6 +26,8 @@ npm start
 Open [the patch canvas](http://127.0.0.1:4317/#modular) and press Play. In a second terminal, run `npm run cli -- read` from this folder to inspect the shared session. See [AGENTS.md](AGENTS.md) for the MCP editing protocol. To use the standalone editor without the local server, open `dist/Wirelude.html` after building.
 
 ### 中文指南
+
+[下载单文件网页版](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html)，用 Chrome 或 Edge 打开即可试用。接入 Codex、Claude Code 或本机扩展请按下方步骤启动本地服务。
 
 WIRELUDE 让你和自己的编码 Agent 编辑同一份音乐工程。你可以先调好贝斯，锁住主旋律，请 Agent 提议一版新结尾，再只留下其中一小节鼓或一个滤波器参数。合成器、鼓声、乐句和界面都在本地运行，不需要 Bespoke、外部音源或插件。
 

@@ -24,8 +24,8 @@ jobs:
         os: [ubuntu-24.04, windows-2025]
     env:
       # The UI and DSP suites use different names for the Playwright channel.
-      BROWSER: chromium
-      WIRELUDE_BROWSER: chromium
+      BROWSER: ${{ matrix.os == 'windows-2025' && 'chrome' || 'chromium' }}
+      WIRELUDE_BROWSER: ${{ matrix.os == 'windows-2025' && 'chrome' || 'chromium' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,5 +37,6 @@ jobs:
       - run: npm run release:check
       - run: npm ci
       - name: Install Chromium and OS media dependencies
+        if: runner.os == 'Linux'
         run: npx playwright install --with-deps --no-shell chromium
       - run: npm run test:studio

@@ -16,7 +16,7 @@ Use Node.js 22.12 or later and a desktop Chrome or Edge installation. Run `npm c
 
 1. On a release branch run `npm version patch --no-git-tag-version` or substitute `minor` or `major`. Add a dated heading in [CHANGELOG.md](CHANGELOG.md), move the notes into it and add the release link.
 2. Stage the package manifest, lockfile and changelog. Run `npm run release:check` and `npm run test:studio`. Merge after both CI jobs pass.
-3. On the clean, updated main branch use `git tag -a vX.Y.Z -m "WIRELUDE vX.Y.Z"` and `git push origin vX.Y.Z`, replacing X.Y.Z with the version. The release workflow checks the tag and metadata, packages only tracked source and publishes the notes, archive and SHA-256 checksum.
+3. On the clean, updated main branch use `git tag -a vX.Y.Z -m "WIRELUDE vX.Y.Z"` and `git push origin vX.Y.Z`, replacing X.Y.Z with the version. The release workflow checks the tag and metadata, runs the full suite and publishes the notes, tracked source archive, tested standalone HTML and SHA-256 checksums.
 4. Keep published tags fixed. Publish corrections as a new patch. To inspect a previous release use `git switch --detach vX.Y.Z` in a clean checkout.
 
 The repository excludes local projects and recordings. Back those up independently before testing a migration.

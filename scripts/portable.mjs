@@ -4,6 +4,14 @@ import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const dist = join(root, 'dist')
+const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+const source = 'https://github.com/JimmyLu69/WIRELUDE/releases/tag/v' + version
+const notice = [
+  'WIRELUDE ' + version + ' · Copyright (C) 2026 WIRELUDE contributors',
+  'GPL-3.0-only. This software comes with no warranty.',
+  'Source code for published versions: ' + source,
+  readFileSync(join(root, 'LICENSE'), 'utf8'),
+].join('\n')
 const read = (path) => readFileSync(join(dist, path), 'utf8')
 
 function embed(path) {
@@ -56,7 +64,7 @@ const credits = packages
   .join('\n\n')
 html = html.replace(
   '</head>',
-  () => '<!-- Third-party notices\n' + credits.replaceAll('-->', '-- >') + '\n-->\n</head>',
+  () => '<!-- ' + (notice + '\nThird-party notices\n' + credits).replaceAll('-->', '-- >') + '\n-->\n</head>',
 )
 writeFileSync(join(dist, 'Wirelude.html'), html)
 console.log('Built dist/Wirelude.html (' + Math.round(Buffer.byteLength(html) / 1024) + ' KiB)')
