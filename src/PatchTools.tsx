@@ -41,6 +41,7 @@ export function Scope({ node }: { node: PatchNode }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const ctx = ref.current!.getContext('2d')!
+    const signal = getComputedStyle(ctx.canvas).color
     const a = new Float32Array(1024),
       b = new Float32Array(1024),
       s = new Uint8Array(512)
@@ -55,7 +56,7 @@ export function Scope({ node }: { node: PatchNode }) {
       const [l, r] = meter
       l.getFloatTimeDomainData(a)
       ctx.lineWidth = 2
-      ctx.strokeStyle = ctx.fillStyle = '#5acfc5'
+      ctx.strokeStyle = ctx.fillStyle = signal
       if (node.kind === 'spectrum') {
         l.getByteFrequencyData(s)
         for (let i = 0; i < 64; i++) {
@@ -70,7 +71,7 @@ export function Scope({ node }: { node: PatchNode }) {
         ctx.font = '19px monospace'
         ;[peak, rms].forEach((v, i) => {
           const db = 20 * Math.log10(Math.max(0.0001, v))
-          ctx.fillStyle = v > 1 ? '#ff9064' : '#5acfc5'
+          ctx.fillStyle = v > 1 ? '#ff9064' : signal
           ctx.fillText((i ? 'RMS  ' : 'Peak ') + db.toFixed(1) + ' dB', 4, 21 + 49 * i)
           ctx.fillRect(4, 27 + 49 * i, clamp(db + 64, 0, 64) * 4.8, 11)
         })

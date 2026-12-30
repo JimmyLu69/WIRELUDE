@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## [2.3.1] - 2026-12-30
+
+**Split a passage and keep composing.** All six composition tools can work on eligible forward instrument clips after Split, including stretched and offset clips. **Use current mix** and **Start from tracks** now support clip-local variations without rewriting the original arrangement.
+
+- Scope a proposal to one repeat. Review the draft, compare playback and use **Follow source** to restore the clip's link to the arrangement. [Try the second repeat](docs/2.3.md#edit-one-repeat-in-231)
+- Scoring, timeline previews, offline renders and streaming playback read local note changes. Reharmonization still requires pitch permission. Track locks and frozen clips remain protected.
+- Light and dark appearances now pair rose Pad clips with cobalt audio connections, instruments, scopes and status indicators. Event ports stay purple and control ports stay orange.
+- [Regression tests](https://github.com/JimmyLu69/WIRELUDE/blob/v2.3.1/tests/clip-development.test.ts) cover all six tools, fractional cuts, locks and repeated sections. [Audio checks](https://github.com/JimmyLu69/WIRELUDE/blob/v2.3.1/tests/audio23.mjs) compare the untouched and edited sections with a streamed window.
+
+**中文更新**　修复时间线切割后六种创作工具可能全部没有候选的问题。「使用当前混音」和「使用四条独立轨」创建的时间线均可单独改写一遍循环。浅色和深色界面统一采用雾玫瑰铺底轨与钴蓝色音频接线。
+
+Open projects with clip-local pattern edits in WIRELUDE 2.3.1 or newer. Earlier project files still load.
+
 ## [2.3.0] - 2026-12-30
 
 **Open Production → Coach → Edit scope** to develop a motif, try a new backing, change the instrumentation, build a transition, vary the groove or humanize a passage. Keep pitch changes opt-in. [Guide and limitations](docs/2.3.md) · [MCP and SDK](docs/agents.md)
@@ -200,6 +213,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.3.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.3.1
 [2.3.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.3.0
 [2.2.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.2.0
 [2.1.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.1.0

@@ -213,6 +213,12 @@ node --import tsx server/cli.ts render $s.revision
 if ($s.draft) { node --import tsx server/cli.ts render $s.revision preview }
 ```
 
+## 2.3.1 片段创作
+
+六个创作工具均可处理 Split 后的正向乐器片段、当前混音和独立分轨。传入时间线的轨道 ID 作为 `only` 数组元素，`from` 和 `to` 使用绝对十六分音符步数。第二遍默认八小节循环对应 `{ "from": 128, "to": 256 }`。重新配和声需显式传入 `allowPitch: true`。
+
+混音或原编曲分轨的局部改动通过 `production` 编辑返回，片段的 `patternNotes` 仅保存被改写声部的完整音符列表。空数组表示静音，缺少的声部继续读取源轨。请使用最新 revision 暂存返回的编辑，避免覆盖其他人的后续修改。普通乐器片段仍优先使用 `region` 编辑。[试听与恢复](2.3.md#edit-one-repeat-in-231)
+
 ## 2.0 听感分析
 
 调用 `wirelude_music`，传入最新 revision、可选 goal、budget 和 budgetMs。分析只读，使用 `wirelude_propose` 试听通过复测的 edits。旧连接刷新工具列表后应有 21 个工具。[完整工作流与 SDK](2.0.md)

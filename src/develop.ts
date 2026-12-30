@@ -1,6 +1,13 @@
 import type { Edit, Note, Project } from './types.ts'
-import type { PerformanceNote } from './production.ts'
-import { replaceRegion, sourceNotes, voices } from './production.ts'
+import type { Clip, PerformanceNote } from './production.ts'
+import {
+  audibleTracks,
+  clipTrackNotes,
+  replaceRegion,
+  sourceNotes,
+  sourceWindow,
+  voices,
+} from './production.ts'
 import type { scoreMap } from './score-map.ts'
 import type { Scope, scoped } from './committee.ts'
 import { conductor } from './conductor.ts'
@@ -50,7 +57,13 @@ export function develop(
     const copy = structuredClone(p.production!)
     let changed = false
     for (const l of selection.lanes) {
-      if (l.pack || l.bank || !voices.some((x) => x === l.source) || l.clips.some((c) => c.samples.length))
+      if (
+        l.pack ||
+        l.bank ||
+        !voices.some((x) => x === l.source) ||
+        l.clips.some((c) => c.samples.length || c.reverse) ||
+        !l.clips.some((c) => c.gain)
+      )
         continue
       const part = score.parts.find((a) => a.id === l.id)
       if (!part) continue
@@ -107,7 +120,8 @@ export function develop(
       const progress = (pos - lo) / Math.max(1, hi - lo)
       const phase = (pos - m.start) / beat
       let note = n
-      const atEnd = pos + stretch * n.length > hi + 1e-6
+      // Keep sustains that extend past a cut on their original pitch and envelope.
+      const atEnd = pos + stretch * n.length > hi + 1e-6 || n.step + n.length > to + 1e-6
       const gap = Math.min(hi, m.end) - pos
       if (!atEnd && idea === 'humanize_performance') {
         const rnd = Math.sin(pos * 17.43 + n.pitch * 2.09 + (scope.seed ?? 1) * 0.43)
@@ -234,7 +248,9 @@ export function develop(
         contour.length >= 2
       ) {
         const model = contour[ix++ % contour.length]
-        const length = Math.max(0.01, Math.min(n.length, model.length / stretch))
+        const length = pattern
+          ? Math.max(1, Math.min(n.length, Math.round(model.length / stretch)))
+          : Math.max(0.01, Math.min(n.length, model.length / stretch))
         let pitch = n.pitch
         if (scope.allowPitch) {
           const candidate = contour[0].pitch * 2 - model.pitch
@@ -268,44 +284,56 @@ export function develop(
     const notes = transform(t.id, t.notes, from, to, 0, 1, true)
     if (notes) result.push({ op: 'replace', track: t.id, from, to, notes: notes as Note[] })
   }
+  const overrides = new Map<string, NonNullable<Clip['patternNotes']>>()
   for (const l of selection.lanes) {
-    if (!l.bank && !voices.some((v) => v === l.source)) continue
-    const clips = l.clips.filter(
-      (c) =>
-        c.gain &&
-        !c.reverse &&
-        !c.trimHead &&
-        !c.trimTail &&
-        !c.samples.length &&
-        c.at < hi &&
-        c.at + c.length > lo,
-    )
-    const line = clips
-      .flatMap((c) =>
-        sourceNotes(p, l, c)
-          .map((n) => ({ ...n, step: c.at + (n.step - c.offset) * c.stretch, length: n.length * c.stretch }))
-          .filter((n) => n.step >= Math.max(c.at, lo) && n.step < Math.min(hi, c.at + c.length)),
-      )
-      .sort((a, b) => a.step - b.step || a.pitch - b.pitch)
-    for (const c of clips) {
-      const from = c.offset + Math.max(0, lo - c.at) / c.stretch,
-        to = Math.min(16384, c.offset + Math.min(c.length, hi - c.at) / c.stretch)
-      const notes = transform(
-        l.id,
-        sourceNotes(p, l, c),
+    const mix = l.source === 'mix'
+    const tracks = mix ? audibleTracks(p) : p.tracks.filter((t) => t.id === l.source)
+    const parts = tracks.length ? tracks : l.bank || voices.some((v) => v === l.source) ? [undefined] : []
+    const clips = l.clips.flatMap((c) => {
+      const range = sourceWindow(c, lo, hi)
+      return range ? [{ c, ...range }] : []
+    })
+    for (const t of parts) {
+      // Keep the contour in song time, but write each change in its own source coordinates.
+      const id = t && mix ? l.id + '/' + t.id : l.id
+      const regions = clips.map(({ c, from, to }) => ({
+        c,
         from,
-        to,
-        c.at - c.offset * c.stretch,
-        c.stretch,
-        false,
-        line,
-      )
-      if (notes) result.push({ op: 'region', lane: l.id, clip: c.id, from, to, notes })
+        to: t ? Math.min(128, to) : to,
+        events: t ? clipTrackNotes(t, c) : sourceNotes(p, l, c),
+      }))
+      const line = regions
+        .flatMap(({ c, from, to, events }) =>
+          events
+            .filter((n) => n.step >= from && n.step < to)
+            .map((n) => ({
+              ...n,
+              step: c.at + (n.step - c.offset) * c.stretch,
+              length: n.length * c.stretch,
+            })),
+        )
+        .sort((a, b) => a.step - b.step || a.pitch - b.pitch)
+      for (const { c, from, to, events } of regions) {
+        const notes = transform(id, events, from, to, c.at - c.offset * c.stretch, c.stretch, !!t, line)
+        if (!notes) continue
+        if (t) {
+          const local = overrides.get(c.id) ?? { ...c.patternNotes }
+          local[t.id] = [...clipTrackNotes(t, c).filter((n) => n.step < from || n.step >= to), ...notes].sort(
+            (a, b) => a.step - b.step || a.pitch - b.pitch,
+          )
+          overrides.set(c.id, local)
+        } else result.push({ op: 'region', lane: l.id, clip: c.id, from, to, notes })
+      }
     }
   }
   // A whole timeline edit is atomic even if a passage spans hundreds of cuts.
-  if (result.length > 128) {
+  if (overrides.size || result.length > 128) {
     const copy = structuredClone(p)
+    for (const l of copy.production!.timeline!.lanes)
+      for (const c of l.clips) {
+        const local = overrides.get(c.id)
+        if (local) c.patternNotes = local
+      }
     for (const e of result) {
       if (e.op !== 'region') throw Error('Select a shorter range (128 edit limit)')
       replaceRegion(copy, e)

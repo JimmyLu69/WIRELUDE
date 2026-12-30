@@ -1,6 +1,6 @@
 /* Semantic port colors remain stable across the canvas, library and routing map. */
 .pt {
-  --pt-audio: #087f80;
+  --pt-audio: var(--audio);
   --pt-events: #7954c6;
   --pt-control: #a7530f;
   --pt-red: #c63a34;
@@ -18,7 +18,6 @@
   font-variant-numeric: tabular-nums;
 }
 :root[data-theme='dark'] .pt {
-  --pt-audio: #50d4cb;
   --pt-events: #b199ff;
   --pt-control: #ffaf61;
   --pt-red: #ff736d;
@@ -504,6 +503,7 @@
   border-radius: 5px;
 }
 .pt .patch-scope {
+  color: var(--scope-ink);
   border-radius: 7px;
   background: #101922;
   border: 1px solid var(--line);

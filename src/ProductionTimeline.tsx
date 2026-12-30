@@ -5,6 +5,7 @@ import { PerformanceGrid, EditAudio, Moves } from './PerformanceGrid.tsx'
 import { Music2, Plus, Copy, Scissors, Snowflake, Lock, Unlock, Trash2 } from 'lucide-react'
 import {
   initialSong,
+  clipTrackNotes,
   sourceNotes,
   makeClip,
   makeLane,
@@ -22,7 +23,13 @@ import { renderSong } from './song-render.ts'
 import type { Project } from './types.ts'
 import { decodeSample, storeSample } from './samples.ts'
 import { installBank, inspectBank } from './voices-bank-files.ts'
-import { download, noteName } from './util.ts'
+import { colors, download, noteName } from './util.ts'
+
+const laneTones = [colors.bass, colors.pad, colors.lead, colors.drums, 'var(--audio)', 'var(--secondary)']
+function laneColor(source: Lane['source'], index: number) {
+  if (source === 'drums' || source === 'bass' || source === 'lead' || source === 'pad') return colors[source]
+  return laneTones[index % laneTones.length]
+}
 
 function Preview({ c, l, p }: { c: Clip; l: Lane; p: Project }) {
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -36,7 +43,9 @@ function Preview({ c, l, p }: { c: Clip; l: Lane; p: Project }) {
     const notes =
       c.localNotes || c.notes.length
         ? c.notes
-        : p.tracks.filter((t) => l.source === 'mix' || t.id === (l.from ?? l.source)).flatMap((t) => t.notes)
+        : p.tracks
+            .filter((t) => l.source === 'mix' || t.id === (l.from ?? l.source))
+            .flatMap((t) => clipTrackNotes(t, c))
     if (c.samples.length) {
       let current = true
       void decodeSample(new OfflineAudioContext(2, 1, 48000), c.samples[c.take])
@@ -113,7 +122,7 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
             <strong>{p.name}</strong>
             <small>{p.bpm} BPM</small>
           </div>
-          {p.tracks.map((track, i) => {
+          {p.tracks.map((track) => {
             const lo = Math.min(...track.notes.map((n) => n.pitch))
             const extent = Math.max(7, Math.max(...track.notes.map((n) => n.pitch)) - lo)
             return (
@@ -122,7 +131,7 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
                 className="wl-overview-lane"
                 style={
                   {
-                    '--tone': ['#1476ec', '#00996e', '#9961d8', '#db7916'][i],
+                    '--tone': colors[track.id],
                     opacity: track.muted ? 0.4 : 1,
                   } as React.CSSProperties
                 }
@@ -441,7 +450,7 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
                 style={
                   {
                     '--cell': zoom + 'px',
-                    '--tone': 'hsl(' + [214, 154, 268, 29, 346, 183][i % 6] + ' 75% 49%)',
+                    '--tone': laneColor(row.source, i),
                   } as React.CSSProperties
                 }
               >
@@ -1027,6 +1036,11 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
                       {l.bank && <button onClick={() => change({ bank: undefined })}>{w('Remove')}</button>}
                     </div>
                   </details>
+                  {c?.patternNotes && !c.samples.length && (l.source === 'mix' || l.source in colors) && (
+                    <button onClick={() => modify({ patternNotes: undefined })}>
+                      {w('Follow source', '跟随源轨')}
+                    </button>
+                  )}
                   {c && !c.samples.length && !['mix', 'bass', 'lead', 'drums', 'pad'].includes(l.source) && (
                     <details>
                       <summary>

@@ -1,6 +1,6 @@
 import { develop, type Strategy } from './develop.ts'
 import type { Project, Edit, Note } from './types.ts'
-import { sourceNotes, type PerformanceNote, type Processor } from './production.ts'
+import { sourceNotes, sourceWindow, type PerformanceNote, type Processor } from './production.ts'
 import type { scoreMap } from './score-map.ts'
 
 export type Goal = 'balanced' | 'warm' | 'clear' | 'punch' | 'natural'
@@ -124,19 +124,10 @@ export async function advise(p: Project, score: ReturnType<typeof scoreMap>, o: 
     for (const l of lanes.slice().sort((a, b) => weight(b.id) - weight(a.id))) {
       if (target === 'compose' && !weight(l.id)) continue
       for (const c of l.clips) {
-        if (
-          !c.gain ||
-          c.samples.length ||
-          c.reverse ||
-          c.trimHead ||
-          c.trimTail ||
-          c.at >= last ||
-          c.at + c.length <= first ||
-          ['mix', 'drums', 'lead', 'pad', 'bass', 'sample'].includes(l.source)
-        )
-          continue
-        const from = c.offset + Math.max(0, first - c.at) / c.stretch,
-          to = c.offset + Math.min(c.length, last - c.at) / c.stretch
+        if (['mix', 'drums', 'lead', 'pad', 'bass', 'sample'].includes(l.source)) continue
+        const range = sourceWindow(c, first, last)
+        if (!range) continue
+        const { from, to } = range
         const original = sourceNotes(p, l, c).filter((n) => n.step >= from && n.step < to)
         const out = original.map(alter)
         if (JSON.stringify(out) !== JSON.stringify(original))

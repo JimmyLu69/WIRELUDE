@@ -1,6 +1,6 @@
 import { conductor } from './conductor.ts'
 import type { Project } from './types.ts'
-import { sourceNotes, type PerformanceNote, type Lane } from './production.ts'
+import { audibleTracks, clipTrackNotes, sourceNotes, type PerformanceNote, type Lane } from './production.ts'
 const names = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B']
 const round = (n: number) => Math.round(n * 100) / 100
 const scale = [0, 2, 4, 5, 7, 9, 11],
@@ -105,7 +105,7 @@ export function scoreMap(p: Project) {
           ? 'accompaniment'
           : 'melody'
   }
-  const live = p.tracks.filter((t) => !t.muted && t.volume > 0 && (!p.tracks.some((x) => x.solo) || t.solo))
+  const live = audibleTracks(p)
   if (song) {
     const byId = new Map(song.lanes.map((l) => [l.id, l]))
     for (const l of song.lanes) {
@@ -139,8 +139,8 @@ export function scoreMap(p: Project) {
         const t = p.tracks.find((t) => t.id === l.source)
         if (l.source === 'mix') {
           if (p.patch) partial = true
-          for (const t of live) place(l.id + '/' + t.id, role(t.id), t.notes)
-        } else if (t) place(l.id, role(t.id), t.notes)
+          for (const t of live) place(l.id + '/' + t.id, role(t.id), clipTrackNotes(t, c))
+        } else if (t) place(l.id, role(t.id), clipTrackNotes(t, c))
         else place(l.id, role(l.source, l.from), sourceNotes(p, l, c))
       }
     }

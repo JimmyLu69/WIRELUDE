@@ -136,7 +136,7 @@ dialog:has(.abx) {
 }
 .abx-console {
   padding: 16px;
-  background: linear-gradient(130deg, #122641, #143858 65%, #19565b);
+  background: linear-gradient(130deg, #122641, #143858 65%, #234a81);
   color: white;
   border-radius: 14px;
 }
@@ -166,11 +166,11 @@ dialog:has(.abx) {
   font: 600 26px var(--mono);
 }
 .abx-refs button[aria-current='true'] {
-  border-color: #b6efff;
+  border-color: #a9ccff;
 }
 .abx-refs button[aria-pressed='true'] {
   color: #0e3250;
-  background: #cbf5ff;
+  background: #d4e6ff;
   border-color: #fff;
 }
 .abx-transport {
@@ -182,7 +182,7 @@ dialog:has(.abx) {
   flex: 1;
   min-width: 48px;
   width: 0;
-  accent-color: #c0f5ff;
+  accent-color: #c8dfff;
 }
 .abx-transport button {
   min-width: 30px;

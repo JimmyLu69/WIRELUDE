@@ -29,9 +29,12 @@
   --drums: #cc560f;
   --bass: #096fd4;
   --lead: #8c48d7;
-  --pad: #00847b;
+  --pad: #b5366a;
+  --audio: #185fc3;
+  /* Scope canvases have a fixed dark background in both appearances. */
+  --scope-ink: #7dbaff;
   --warning: #c83d2e;
-  --ok: #21ad57;
+  --ok: var(--audio);
   --fog: #ffffffba;
   --cap: linear-gradient(155deg, #fff 20%, #edf0f5 90%);
   --cap-shadow: 0 2px 4px #202b3a30, 0 0 0 1px #1b2b4514, inset 0 1px 1px #fff;
@@ -56,9 +59,9 @@
   --drums: #ffa466;
   --bass: #65b1ff;
   --lead: #c39aff;
-  --pad: #54dccb;
+  --pad: #f99cbe;
+  --audio: var(--scope-ink);
   --warning: #ff9588;
-  --ok: #30d159;
   --fog: #1c1c1ec9;
   --cap: linear-gradient(155deg, #515158, #303035);
   --cap-shadow: 0 2px 4px #0009, 0 0 0 1px #0004, inset 0 1px 1px #ffffff40;

@@ -124,14 +124,14 @@ const bundle = await build({
     resolveDir: process.cwd(),
     contents: `
 import {demoProject} from './src/demo.ts'
-import {makeLane,makeClip} from './src/production.ts'
+import {makeLane,makeClip,initialSong,splitClip} from './src/production.ts'
 import {renderSong,clearVoiceCache} from './src/song-render.ts'
 import {storeSample} from './src/samples.ts'
-import {validateProject} from './src/core.ts'
+import {validateProject,applyEdits} from './src/core.ts'
 import {encodeWav} from './src/audio.ts'
 import {scoreMap} from './src/score-map.ts'
 import {advise} from './src/committee.ts'
-window.test={demoProject,makeLane,makeClip,renderSong,clearVoiceCache,storeSample,encodeWav,validateProject,scoreMap,advise}
+window.test={demoProject,makeLane,makeClip,initialSong,splitClip,applyEdits,renderSong,clearVoiceCache,storeSample,encodeWav,validateProject,scoreMap,advise}
 `,
   },
 })
@@ -144,6 +144,46 @@ try {
   await page.goto('https://wirelude.test/')
   await page.context().setOffline(true)
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
+  // The second repeat is split with the real editor action. Only its right half
+  // should change, even when the first three clips share the same source.
+  const repeats = await page.evaluate(async () => {
+    const { demoProject, initialSong, splitClip, applyEdits, advise, scoreMap, renderSong } = window.test
+    const p = demoProject()
+    const timeline = initialSong(p)
+    const lane = timeline.lanes[0]
+    lane.clips.splice(1, 1, ...splitClip(lane.clips[1], 192))
+    p.production = { master: [], timeline }
+    const [plan] = await advise(p, scoreMap(p), {
+      strategy: 'create_variations',
+      goal: 'natural',
+      from: 192,
+      to: 256,
+      seed: 3,
+    })
+    const variation = applyEdits(p, plan.edits)
+    const audio = await renderSong(variation, { rate: 24000, rawLane: true, lane: lane.id })
+    const samples = audio.getChannelData(0)
+    const half = samples.length / 2
+    const delta = [0, 0]
+    for (let i = 0; i < half; i++) {
+      const j = i < half / 2 ? 0 : 1
+      delta[j] = Math.max(delta[j], Math.abs(samples[i] - samples[i + half]))
+    }
+    const segment = await renderSong(variation, {
+      rate: 24000,
+      rawLane: true,
+      lane: lane.id,
+      window: { start: half * 1.5, frames: half / 2 },
+    })
+    const out = segment.getChannelData(0)
+    let err = 0
+    for (let i = 0; i < out.length; i++) err = Math.max(err, Math.abs(samples[half * 1.5 + i] - out[i]))
+    return { delta, err }
+  })
+  assert.equal(repeats.delta[0], 0)
+  assert(repeats.delta[1] > 1e-4)
+  assert(repeats.err < 1e-5)
+  console.log('Current mix · untouched, edited, streaming error', repeats)
   const stats = await page.evaluate(async () => {
     const {
       demoProject,

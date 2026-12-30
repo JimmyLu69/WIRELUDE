@@ -134,9 +134,17 @@ try {
 
   await page.goto(studio)
   await ready()
+  const padColor = () =>
+    page
+      .locator('.lane')
+      .nth(3)
+      .locator('.track-icon')
+      .evaluate((el) => getComputedStyle(el).getPropertyValue('--accent').trim())
   const light = await appearance('system', 'light')
+  assert.equal(await padColor(), '#b5366a')
   await run('Dark appearance')
   const dark = await appearance('dark', 'dark')
+  assert.equal(await padColor(), '#f99cbe')
   assert.notEqual(dark, light, 'Appearance must change the rendered foreground')
   await reload()
   assert.equal(await appearance('dark', 'dark'), dark)
@@ -242,6 +250,33 @@ try {
   await checkWidths('Arrangement')
   await run('Patch')
   await page.locator('.pt-stage').waitFor()
+  for (const [scheme, expected] of [
+    ['light', 'rgb(24, 95, 195)'],
+    ['dark', 'rgb(125, 186, 255)'],
+  ]) {
+    await page.emulateMedia({ colorScheme: scheme })
+    await appearance('system', scheme)
+    const module = page.locator('.pt-node[data-kind="trackIn"]').first()
+    await module.waitFor()
+    await page.waitForFunction((color) => {
+      const port = document.querySelector('.pt-node[data-kind="trackIn"] .pt-port.out')
+      return port && getComputedStyle(port).color === color
+    }, expected)
+    for (const selector of ['.pt-node-title > .pt-glyph', '.pt-port.out', '.pt-lane-preview']) {
+      assert.equal(
+        await module.locator(selector).evaluate((el) => getComputedStyle(el).color),
+        expected,
+        selector,
+      )
+    }
+    assert.equal(
+      await page
+        .locator('.pt-line')
+        .first()
+        .evaluate((el) => getComputedStyle(el).stroke),
+      expected,
+    )
+  }
   const synth = page.locator('.pt-node[data-kind="fmSynth"]')
   const before = await synth.count()
   await run('Add FM Synth', 'fm synth')

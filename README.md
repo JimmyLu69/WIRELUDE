@@ -12,6 +12,8 @@ Build a patch in the browser, lock a track and ask Codex, Claude Code or another
   <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
 </picture>
 
+**[WIRELUDE 2.3.1](docs/2.3.md#edit-one-repeat-in-231)** · Split a clip or start from the current mix, then use any of the six composition tools on a selected passage. Compare an edit to the second repeat while the original arrangement stays intact. Rose Pad notes and cobalt audio cables now work in both appearances.
+
 **[WIRELUDE 2.3](docs/2.3.md)** · Follow sustained harmony and offbeat changes, develop a selected passage, inspect instrumental limits and compare a local reference in Coach. Mix through latency-aligned returns and keep live controls on long timelines. [40 MCP tools](docs/agents.md) · [Signal probes](docs/audio-2.3.json) · [Structure](docs/form-2.3.json) · [Render tests](docs/quality-2.3.json)
 
 **[WIRELUDE 2.2](docs/2.2.md)** · Explore beat-level chord changes, develop a phrase and compare scoped alternatives in Coach. Stream long sessions, inspect sampled articulations, and mix with 48 processors. [Form benchmark](docs/form-2.2.json) · [Audio tasks](docs/quality-2.2.json) · [MCP workflow](docs/agents.md)
@@ -48,6 +50,8 @@ Open [the patch canvas](http://127.0.0.1:4317/#modular) and press Play. In a sec
 
 ### 中文指南
 
+**2.3.1** · 进入制作工作区，点「使用当前混音」。在默认 16 小节时间线上把创作范围设为 128–256 步，即可单独改写第二遍。切割后仍能继续创作。选中已改写的片段，点「跟随源轨」可恢复关联。[使用示例和限制](docs/2.3.md#edit-one-repeat-in-231)
+
 [下载单文件网页版](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html)，用 Chrome 或 Edge 打开即可试用。接入 Codex、Claude Code 或本机扩展请按下方步骤启动本地服务。
 
 **1.0 制作工作区** · 在本机打开[时间线](http://127.0.0.1:4317/#production)，把循环扩展成整首歌。可录多遍并拼接、制作乐器声部、自动化编组和发送、对比三份混音，或并行保存 Codex 和 Claude Code 的方案。[操作与验证指南](docs/production.md)
@@ -75,7 +79,10 @@ WIRELUDE 让你和自己的编码 Agent 编辑同一份音乐工程。你可以�
 
 ## 进入模块化工作站
 
-![Modular band 四轨接线和模块检查器](docs/studio.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/studio-dark.png">
+  <img alt="Modular band 四轨接线和模块检查器" src="docs/studio.png">
+</picture>
 
 **试用 0.2 的音阶联动**　进入 **Patch → Patches → Scale lab · Lead + chords**，点播放后在右侧将 Minor 切换到 Dorian，或点根音按钮比较和弦。预设会替换接线，可撤销。原有 Lead 音符保持不变。
 

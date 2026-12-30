@@ -47,7 +47,7 @@ dialog:has(.sound-library) {
 .sl-monitor {
   display: flex;
   align-items: center;
-  background: linear-gradient(112deg, #0c213a, #103d62 68%, #116673);
+  background: linear-gradient(112deg, #0c213a, #103d62 68%, #1a4d91);
   color: white;
   padding: 18px;
   gap: 13px;
@@ -63,7 +63,7 @@ dialog:has(.sound-library) {
   justify-content: center;
 }
 .sl-monitor button:hover {
-  background: #dcf7ff;
+  background: #e1efff;
 }
 .sl-monitor div,
 .sl-grid button {
@@ -85,7 +85,7 @@ dialog:has(.sound-library) {
   min-width: 0;
   flex: 1;
   height: 56px;
-  color: #74e5fb;
+  color: #9bceff;
   direction: ltr;
 }
 .sl-controls {

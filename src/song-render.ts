@@ -147,21 +147,21 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
       opts.signal?.throwIfAborted()
     }
   }
-  async function pattern(id: string) {
-    let b = patterns.get(id)
+  // Keep the common shared loops hot without retaining an audio buffer per variation.
+  const variants = new Map<string, AudioBuffer>()
+  async function pattern(id: string, overrides?: Clip['patternNotes']) {
+    const cache = overrides ? variants : patterns
+    const key = overrides ? id + JSON.stringify(overrides) : id
+    let b = cache.get(key)
     if (!b) {
-      b = await renderPattern(
-        id === 'mix'
-          ? base
-          : {
-              ...base,
-              patch: undefined,
-              tracks: base.tracks.map((t) => ({ ...t, solo: false, muted: t.id !== id })),
-            },
-        1,
-        rate,
-      )
-      patterns.set(id, b)
+      const tracks = base.tracks.map((t) => {
+        const notes = overrides?.[t.id]
+        const part = notes ? { ...t, notes } : t
+        return id === 'mix' ? part : { ...part, solo: false, muted: t.id !== id }
+      })
+      b = await renderPattern({ ...base, patch: id === 'mix' ? base.patch : undefined, tracks }, 1, rate)
+      if (overrides && cache.size >= 2) cache.delete(cache.keys().next().value!)
+      cache.set(key, b)
     }
     return b
   }
@@ -241,7 +241,7 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
         let source: AudioBuffer
         if (c.samples.length) source = await decodeSample(decode, c.samples[c.take])
         else if (lane.source === 'mix' || IDS.some((id) => id === lane.source))
-          source = await pattern(lane.source)
+          source = await pattern(lane.source, c.patternNotes)
         else if (opts.window && length > rate * 10) {
           // Bound long clips too. Keep held notes, release tails and stretch grains.
           const step = (frame: number) => (clock ? clock.step(frame / rate) : frame / rate / dt)

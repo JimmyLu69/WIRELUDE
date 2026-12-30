@@ -15,7 +15,6 @@ type Props = { node: PatchNode; set: (next: Partial<PatchNode>, name?: string) =
 const depth = 100
 const width = 1000
 const negative = '#ff978d'
-const positive = '#86e7cb'
 
 function SpectrumHistory({ node }: { node: PatchNode }) {
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -26,6 +25,7 @@ function SpectrumHistory({ node }: { node: PatchNode }) {
     const element = canvas.current
     const ctx = element?.getContext('2d')
     if (!ctx || !element || paused) return
+    const positive = getComputedStyle(element).color
     const history = frames.current
     const preview = profile(node, 55, 24000)
     let idle = false
@@ -51,7 +51,7 @@ function SpectrumHistory({ node }: { node: PatchNode }) {
       ctx.textAlign = 'center'
       for (const hz of [32, 125, 500, 2000, 8000]) {
         const x = 44 + spectrumBin(hz, maxHz, width)
-        ctx.fillStyle = '#283439'
+        ctx.fillStyle = '#293444'
         ctx.fillRect(x, 20, 2, 420)
         ctx.fillStyle = '#9daeb5'
         ctx.fillText(hz >= 1000 ? hz / 1000 + 'k' : String(hz), x, 488)
@@ -60,7 +60,7 @@ function SpectrumHistory({ node }: { node: PatchNode }) {
       for (let age = history.length - 1; age > 0; age--) {
         const older = history[age],
           newer = history[age - 1]
-        ctx.strokeStyle = 'rgba(89,192,224,' + 0.84 * (1 - age / depth) + ')'
+        ctx.strokeStyle = 'rgba(95,158,245,' + 0.84 * (1 - age / depth) + ')'
         ctx.lineWidth = 4
         ctx.beginPath()
         for (let bin = 0; bin < width; bin++) {
@@ -98,7 +98,13 @@ function SpectrumHistory({ node }: { node: PatchNode }) {
         height={510}
         role="img"
         aria-label="Harmonic spectrum history"
-        style={{ background: '#10171a', borderRadius: 6, width: '100%', display: 'block' }}
+        style={{
+          color: 'var(--scope-ink)',
+          background: '#101922',
+          borderRadius: 6,
+          width: '100%',
+          display: 'block',
+        }}
         title="100 frames · log frequency · coral marks inverted partials"
       />
     </>
@@ -201,7 +207,7 @@ export function Harmonics({ node, set }: Props) {
             >
               <i
                 style={{
-                  background: level < 0 ? 'var(--warning)' : 'var(--pad)',
+                  background: level < 0 ? 'var(--warning)' : 'var(--audio)',
                   height: 100 * Math.abs(level) + '%',
                   width: '100%',
                 }}

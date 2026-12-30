@@ -1,14 +1,12 @@
+import { STEPS, MAX_NOTES, patternNotes as notes, checkNotes } from './pattern-notes.ts'
 import { conductor } from './conductor.ts'
-import { expressions, patchSchema, paramMap, nodeId, harmonySchema } from './patch.ts'
+import { patchSchema, paramMap, nodeId, harmonySchema } from './patch.ts'
 import { harmonyLabel } from './harmony.ts'
 import { selectSong } from './songClock.ts'
 import { z } from 'zod'
 import { productionSchema, checkProductionEdit, regionSchema, replaceRegion } from './production.ts'
-import { IDS, WAVES, type Edit, type Note, type Project, type TrackId } from './types.ts'
+import { IDS, WAVES, type Edit, type Note, type Project } from './types.ts'
 
-const STEPS = 128
-const MAX_NOTES = 512
-const drumPitches = new Set([36, 38, 42, 46])
 const trackId = z.enum(IDS)
 const value = (min: number, max: number) => z.number().finite().min(min).max(max)
 const text = (max: number) =>
@@ -37,41 +35,6 @@ const controls = {
   lfoTarget: z.enum(['cutoff', 'volume', 'off']),
   delay: value(0, 1),
 }
-const notes = z
-  .array(
-    z
-      .object({
-        ...expressions,
-        step: value(0, STEPS - 1).int(),
-        pitch: value(24, 96).int(),
-        length: value(1, STEPS).int(),
-        velocity: value(0.01, 1),
-      })
-      .strict()
-      .refine((n) => n.step + n.length <= STEPS, 'Note extends beyond the loop'),
-  )
-  .max(MAX_NOTES)
-
-function checkNotes(ctx: z.RefinementCtx, id: TrackId, events: Note[], from = 0, to = STEPS) {
-  const seen = new Set<number>()
-  for (const [index, { step, pitch }] of events.entries()) {
-    const code = step * 128 + pitch
-    const message =
-      step < from || step >= to
-        ? 'Note onset outside the replacement range'
-        : id === 'drums' && !drumPitches.has(pitch)
-          ? 'Drums accept only pitches 36, 38, 42 and 46'
-          : seen.has(code)
-            ? 'Duplicate note at the same step and pitch'
-            : ''
-    if (message) {
-      ctx.addIssue({ code: 'custom', path: ['notes', index], message })
-      return
-    }
-    seen.add(code)
-  }
-}
-
 const trackSchema = z
   .object({ id: trackId, locked: z.boolean(), ...controls, notes })
   .strict()

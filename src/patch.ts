@@ -1,3 +1,5 @@
+import { expressions } from './pattern-notes.ts'
+export { expressions } from './pattern-notes.ts'
 import { z } from 'zod'
 import { modes, harmonicNode, overridden } from './harmony.ts'
 import { taps, streamId, eventsAtTap } from './taps.ts'
@@ -337,17 +339,6 @@ export const nodeId = z
   .refine((v) => !Object.hasOwn(Object.prototype, v), 'Reserved name')
 export const paramMap = z.record(nodeId, z.number().finite())
 const finite = z.number().finite()
-export const expressions = {
-  pan: z.number().min(-1).max(1).optional(),
-  pressure: z.number().min(0).max(1).optional(),
-  wheel: z.number().min(0).max(1).optional(),
-  bend: z.number().min(-96).max(96).optional(),
-  bendStart: z.number().min(-96).max(96).optional(),
-  bendTime: z.number().min(0).max(60000).optional(),
-  vibrato: z.number().min(0).max(24).optional(),
-  vibratoRate: z.number().min(0).max(100).optional(),
-  voice: z.number().int().min(0).max(15).optional(),
-}
 export const noteSchema = z
   .object({
     ...expressions,

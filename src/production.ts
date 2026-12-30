@@ -2,7 +2,8 @@ import { packs, packSource } from './packs.ts'
 import { z } from 'zod'
 import { conductor } from './conductor.ts'
 import { instrumentSchema } from './voices-regions.ts'
-import { IDS, type Project } from './types.ts'
+import { IDS, type Project, type Track } from './types.ts'
+import { checkNotes, patternNotes } from './pattern-notes.ts'
 const number = (a: number, b: number) => z.number().finite().min(a).max(b)
 const unit = number(0, 1)
 const name = z
@@ -198,6 +199,8 @@ const clipSchema = z
     samples: z.array(id).max(128),
     notes: z.array(note).max(8192),
     localNotes: z.boolean().optional(),
+    // Only overridden source tracks are stored. An empty array is an intentional rest.
+    patternNotes: z.record(z.enum(IDS), patternNotes).optional(),
   })
   .strict()
 export const regionSchema = z
@@ -211,6 +214,22 @@ export const regionSchema = z
   })
   .strict()
 export type RegionEdit = z.infer<typeof regionSchema>
+export function clipTrackNotes(t: Track, c: Clip) {
+  return c.patternNotes?.[t.id] ?? t.notes
+}
+export function audibleTracks(p: Project) {
+  const solo = p.tracks.some((t) => t.solo)
+  return p.tracks.filter((t) => !t.muted && t.volume > 0 && (!solo || t.solo))
+}
+
+// Split keeps the source notes intact. offset already includes the cut, while
+// trimHead/trimTail describe the original audio envelope and must not be added again.
+export function sourceWindow(c: Clip, start: number, end: number) {
+  if (!c.gain || c.reverse || c.samples.length || c.at >= end || c.at + c.length <= start) return
+  const from = c.offset + Math.max(0, start - c.at) / c.stretch
+  const to = Math.min(16384, c.offset + Math.min(c.length, end - c.at) / c.stretch)
+  if (from < to) return { from, to }
+}
 export function sourceNotes(p: Project, l: Lane, c: Clip): PerformanceNote[] {
   if (c.localNotes || c.notes.length) return c.notes
   return (
@@ -352,6 +371,11 @@ export const productionSchema = z
         if (route && map.get(route)?.source !== 'group') fail('Missing group')
 
       for (const c of l.clips) {
+        if (c.patternNotes)
+          for (const key of IDS) {
+            const notes = c.patternNotes[key]
+            if (notes) checkNotes(ctx, key, notes)
+          }
         if (clips.has(c.id)) fail('Duplicate clip ID')
         clips.add(c.id)
         if (c.at + c.length > limit + 1e-6) fail('Clip exceeds the song')
@@ -470,6 +494,21 @@ export function productionSamples(p?: Project) {
 export function checkProductionEdit(p: Project, value: Production | undefined, studio: boolean) {
   const before = p.production?.timeline,
     after = value?.timeline
+  // A production edit cannot replace a protected source through a local copy.
+  if (!studio) {
+    const locked = p.tracks.filter((t) => t.locked)
+    if (locked.length) {
+      const existing = new Map(before?.lanes.flatMap((l) => l.clips.map((c) => [c.id, c] as const)))
+      for (const l of after?.lanes ?? [])
+        for (const c of l.clips) {
+          const prior = existing.get(c.id)
+          for (const t of locked) {
+            if (JSON.stringify(c.patternNotes?.[t.id]) !== JSON.stringify(prior?.patternNotes?.[t.id]))
+              throw Error(t.name + ' is locked')
+          }
+        }
+    }
+  }
   for (const l of before?.lanes ?? []) {
     const next = after?.lanes.find((n) => n.id === l.id)
     if (!studio && l.locked !== !!next?.locked) throw Error('Only the studio can change track locks')
