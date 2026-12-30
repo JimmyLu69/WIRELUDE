@@ -70,6 +70,7 @@ export function clickSamples(
 type Voice = {
   source: AudioBufferSourceNode
   gain: GainNode
+  start: number
   end: number
 }
 
@@ -90,12 +91,17 @@ export class MonitorClick {
   }
 
   private retire(voice: Voice, time: number) {
-    if (voice.end <= time) return
-    const end = Math.min(voice.end, time + 0.002)
-    if (end <= this.destination.context.currentTime) return
+    // The audio thread may have advanced since the stop request. Never lose
+    // the stop if its short fade would now lie entirely in the past.
+    const at = Math.max(time, this.destination.context.currentTime)
+    if (voice.end <= at) return
     const gain = voice.gain.gain
-    gain.cancelAndHoldAtTime(time)
-    gain.setTargetAtTime(0, time, 0.00032)
+    gain.cancelAndHoldAtTime(at)
+    // For a cancelled future click, silence it before its first frame and
+    // give the source a non-empty lifetime so it reliably dispatches ended.
+    if (at <= voice.start) gain.setValueAtTime(0, at)
+    else gain.setTargetAtTime(0, at, 0.00032)
+    const end = Math.min(voice.end, Math.max(voice.start, at) + 0.002)
     voice.source.stop(end)
     voice.end = end
   }
@@ -171,7 +177,7 @@ export class MonitorClick {
     source.playbackRate.value = timing.speed
     source.connect(gain).connect(this.destination)
     gain.gain.value = level
-    const voice = { source, gain, end: time + timing.duration }
+    const voice = { source, gain, start: time, end: time + timing.duration }
     this.voices.add(voice)
     this.active = voice
     source.onended = () => {

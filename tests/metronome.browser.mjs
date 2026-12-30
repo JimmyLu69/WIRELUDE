@@ -29,7 +29,7 @@ const bundle = await build({
 const browser = await chromium.launch({
   headless: true,
   channel: process.env.WIRELUDE_BROWSER || 'chrome',
-  args: ['--autoplay-policy=no-user-gesture-required'],
+  args: ['--mute-audio', '--autoplay-policy=no-user-gesture-required'],
 })
 try {
   const page = await browser.newPage({ locale: 'en-US', offline: true })
@@ -62,8 +62,13 @@ try {
       click.sync({ bpm: 120, beats: 4, unit: 4 }, 0.2, 1.6, true, 0.8)
       click.sync({ bpm: 150, beats: 3, unit: 8 }, 0.75, 6, false, 0.4, 12)
     })
-    return { seek, changes }
+    const cancelled = await render((click) => {
+      click.sync(meter, 0.06, 0, true, 1)
+      click.stop()
+    })
+    return { seek, changes, cancelled }
   })
+  assert.deepEqual(pcm.cancelled, [], 'stopping during startup cannot leak a delayed click')
   assert.deepEqual(
     pcm.seek.map((x) => x.time),
     [125, 375, 625, 875, 1125, 1375, 1625, 1875],
