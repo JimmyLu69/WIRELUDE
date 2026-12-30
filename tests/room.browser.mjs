@@ -135,6 +135,14 @@ await withRoom(async (render) => {
       [16384, { mode: 1, freeze: 0, tone: 4500 }],
     ]
     const offline = await render(hz, data, active, { events })
+    if (hz === 96000) {
+      // Both the 3,072 and 16,384-frame changes used to depend on the
+      // absolute start of a take. Include offsets that reproduced this.
+      for (const blocks of [86, 93, 96, 107, 110, 113, 124, 127]) {
+        const delayed = await render(hz, data, active, { events, preroll: blocks * 128 })
+        assert.ok(difference(offline, delayed) < 1e-6, 'automation drift at block ' + blocks)
+      }
+    }
     const live = await render(hz, data, active, { events, live: true })
     const delta = difference(offline, live)
     assert.ok(energy(offline, 6550, frames) > 1e-7)

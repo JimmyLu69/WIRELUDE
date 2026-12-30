@@ -72,13 +72,15 @@ export async function withRoom(fn) {
       rate,
       input,
       params,
-      { events = [], live = false, legacy = false, kind = 'freeverb' } = {},
+      { events = [], live = false, legacy = false, kind = 'freeverb', preroll = 0 } = {},
     ) {
       const result = await page.evaluate(
-        async ({ rate, data, params, events, legacy, live, capture, kind }) => {
+        async ({ rate, data, params, events, legacy, live, capture, kind, preroll }) => {
           const pcm = new Float32Array(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)).buffer)
           const length = pcm.length / 2
-          const ctx = live ? new AudioContext({ sampleRate: rate }) : new OfflineAudioContext(2, length, rate)
+          const ctx = live
+            ? new AudioContext({ sampleRate: rate })
+            : new OfflineAudioContext(2, length + preroll, rate)
           await fx.prepareEffects(ctx)
           if (live) {
             await ctx.audioWorklet.addModule('data:text/javascript,' + encodeURIComponent(capture))
@@ -102,10 +104,10 @@ export async function withRoom(fn) {
           src.buffer.copyToChannel(pcm.subarray(0, length), 0)
           src.buffer.copyToChannel(pcm.subarray(length), 1)
           src.connect(unit.input)
-          const start = live ? 128 * Math.ceil(((ctx.currentTime + 0.12) * rate) / 128) : 0
+          const start = live ? 128 * Math.ceil(((ctx.currentTime + 0.12) * rate) / 128) : preroll
           for (const [frame, changes] of events) {
             for (const [key, value] of Object.entries(changes)) {
-              unit.params[key].setValueAtTime(value, (start + frame) / rate)
+              fx.setParameterStep(unit.params[key], value, (start + frame) / rate, rate)
             }
           }
           let output
@@ -127,11 +129,11 @@ export async function withRoom(fn) {
               monitor.disconnect()
             } else {
               unit.output.connect(ctx.destination)
-              src.start()
+              src.start(start / rate)
               const result = await ctx.startRendering()
               output = new Float32Array(2 * length)
-              output.set(result.getChannelData(0))
-              output.set(result.getChannelData(1), length)
+              output.set(result.getChannelData(0).subarray(start))
+              output.set(result.getChannelData(1).subarray(start), length)
             }
           } finally {
             unit.dispose()
@@ -149,6 +151,7 @@ export async function withRoom(fn) {
           params,
           kind,
           events,
+          preroll,
           live,
           legacy,
           capture,

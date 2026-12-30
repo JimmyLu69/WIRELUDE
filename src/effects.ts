@@ -9,6 +9,20 @@ import { formulaUnit, presetControls } from './formula-worklet.ts'
 export { effectSpecs }
 export { prepareEffects } from './effects-worklet.ts'
 
+// k-rate controls are sampled once at the start of each 128-frame block.
+// Seconds can round just past that sample, deferring a step by an entire
+// block. Put an exact boundary step between the last sample and this one.
+// Leave a-rate controls, ramps and deliberately fractional times alone.
+export function setParameterStep(param: AudioParam, value: number, time: number, sampleRate: number) {
+  const frame = time * sampleRate
+  const boundary = Math.round(frame / 128) * 128
+  const at =
+    param.automationRate === 'k-rate' && boundary > 0 && Math.abs(frame - boundary) < 1e-6
+      ? (boundary - 0.5) / sampleRate
+      : time
+  param.setValueAtTime(value, at)
+}
+
 function noise() {
   let seed = 4213
   return () => {

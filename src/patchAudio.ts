@@ -10,7 +10,7 @@ import { sliceUnit } from './slices.ts'
 import { miscUnit } from './sections.ts'
 import { audioRouterUnit } from './audioRouter.ts'
 import { createHardware, hardwareSpecs } from './hardware.ts'
-import { prepareEffects, createEffect } from './effects.ts'
+import { prepareEffects, createEffect, setParameterStep } from './effects.ts'
 import { latencyPlan, padded } from './effects-latency.ts'
 import { connectRewriteSends } from './effects-loop-control.ts'
 import { createVoice, prepareAcoustic } from './voices.ts'
@@ -350,7 +350,8 @@ export function buildGraph(
   }
   function change(c: Command, time: number) {
     if (c.key === '$enabled') permissions.get(c.target)?.setValueAtTime(c.value, time)
-    else for (const param of paramsFor(c.target, c.key)) param.setValueAtTime(c.value, time)
+    else
+      for (const param of paramsFor(c.target, c.key)) setParameterStep(param, c.value, time, ctx.sampleRate)
   }
   const held = new Map<string, number>()
   const watched = new Map<string, number>()
@@ -510,10 +511,11 @@ export function buildGraph(
             const first = sorted.findLast((p) => base + p.step <= scheduled)
             const origin = timeOf(scheduled)
             for (const param of params) {
-              param.setValueAtTime(first?.value ?? n.params[key], origin)
+              setParameterStep(param, first?.value ?? n.params[key], origin, ctx.sampleRate)
               for (const p of sorted)
                 if (base + p.step > scheduled) {
-                  if (isRoute(n.id, key)) param.setValueAtTime(p.value, timeOf(base + p.step))
+                  if (isRoute(n.id, key))
+                    setParameterStep(param, p.value, timeOf(base + p.step), ctx.sampleRate)
                   else param.linearRampToValueAtTime(p.value, timeOf(base + p.step))
                 }
             }

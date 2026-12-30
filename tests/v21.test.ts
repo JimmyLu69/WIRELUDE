@@ -162,3 +162,27 @@ test('listening reports exclude ties, deduplicate exports, and omit private note
   assert.equal(summarizeBallots([]).overall.meanDraftMinusOriginal.melody, null)
   assert.equal(voteSchema.safeParse({ ...v, role: v.note }).success, false)
 })
+
+test('only exact positive k-rate block boundaries need rounding protection', async () => {
+  const { setParameterStep } = await import('../src/effects.ts')
+  const times: number[] = []
+  for (const [rate, frame] of [
+    ['k-rate', 0],
+    ['k-rate', 128],
+    ['k-rate', 128.1],
+    ['k-rate', 127],
+    ['a-rate', 128],
+  ] as const) {
+    const p = {
+      automationRate: rate,
+      setValueAtTime(_value: number, time: number) {
+        times.push(time * 96000)
+      },
+    } as unknown as AudioParam
+    setParameterStep(p, 0.4, frame / 96000, 96000)
+  }
+  assert.deepEqual(
+    times.map((t) => +t.toFixed(5)),
+    [0, 127.5, 128.1, 127, 128],
+  )
+})
