@@ -7,6 +7,7 @@ import {
   restore,
   saveVotes,
   preferenceFor,
+  tasteModel,
   memoryKey,
   shareKey,
   tasteChanged,
@@ -40,6 +41,10 @@ const localDecision = (value: string) => {
     'tonic substitute': '主功能替代',
     chromatic: '调外和弦',
     'Vary accents': '变化重音',
+    'Thin the opening and bring layers back': '精简开头配器，逐步加入声部',
+    'Answer the beat with a quiet pickup': '用轻奏弱起回应节拍',
+    'Invert the motif against local harmony': '按局部和声倒影发展动机',
+    'Echo the opening articulation': '用开头的演奏方式回应尾句',
     'Keep phrasing': '保留乐句',
     'Try a narrow cut': '尝试窄频段衰减',
     'Check balance': '检查平衡',
@@ -114,7 +119,9 @@ export function Coach({
     if (!on) localStorage.removeItem(shareKey)
     window.dispatchEvent(new Event(tasteChanged))
   }
-  const [scope, restrict] = useState<Pick<MusicOptions, 'only' | 'from' | 'to' | 'allowPitch'>>({})
+  const [scope, restrict] = useState<
+    Pick<MusicOptions, 'only' | 'from' | 'to' | 'allowPitch' | 'development'>
+  >({})
   const limits = p.production?.timeline?.lanes.filter((l) => l.source !== 'group') ?? p.tracks
   function limit(options: typeof scope) {
     show(undefined)
@@ -140,6 +147,7 @@ export function Coach({
             ...scope,
             budget,
             master,
+            weights: remember ? tasteModel(votes, config.goal ?? 'balanced').priorities : undefined,
             preferredRole: remember ? preferenceFor(votes, config.goal ?? 'balanced') : undefined,
           },
           ac.signal,
@@ -274,6 +282,14 @@ export function Coach({
                 />
                 {w('Allow pitch edits', '允许改动音高')}
               </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!scope.development}
+                  onChange={(e) => limit({ development: e.target.checked })}
+                />
+                {w('Develop a phrase', '发展乐句与配器')}
+              </label>
               <Numeric
                 name={w('Time limit', '时间限制') + ' (s)'}
                 min={1}
@@ -342,6 +358,19 @@ export function Coach({
               </small>
             </div>
             <div className="wl-row">
+              {!!report.score.music.changes.length && (
+                <details>
+                  <summary>
+                    {w('Chord changes', '和弦变化')} · {report.score.music.changes.length}
+                  </summary>
+                  {report.score.music.changes.map((c) => (
+                    <small key={c.start}>
+                      {c.bar} · {c.start}–{c.end}　{c.chord}
+                      {c.inversion ? '/' + c.bass : ''} {c.cadence} · {Math.round(c.confidence * 100)}%　
+                    </small>
+                  ))}
+                </details>
+              )}
               {report.score.music.arrangement.map((r) => (
                 <span key={r.from} title={r.active.join(' · ')}>
                   {r.from}–{r.to} {localDecision(r.label)} · {Math.round(r.confidence * 100)}%
@@ -420,7 +449,21 @@ export function Coach({
                   {report.roles.map((r, i) => (
                     <tr key={r.role}>
                       <th>
-                        {w(r.role, ['作曲', '编曲', '音色设计', '演奏', '混音', '母带', '审听', '制作人'][i])}
+                        {w(
+                          r.role,
+                          (
+                            {
+                              Composer: '作曲',
+                              Arranger: '编曲',
+                              'Sound designer': '音色设计',
+                              Performer: '演奏',
+                              'Mix engineer': '混音',
+                              Mastering: '母带',
+                              Critic: '审听',
+                              Producer: '制作人',
+                            } as Record<string, string>
+                          )[r.role],
+                        )}
                       </th>
                       <td>{i === 7 ? display(r.evidence) : localDecision(r.evidence)}</td>
                       <td>{localDecision(r.decision)}</td>

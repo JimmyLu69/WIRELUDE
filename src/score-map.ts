@@ -169,7 +169,7 @@ export function scoreMap(p: Project) {
     mechanical: notes >= 6 && grid / notes > 0.98 && square / notes - (sum / notes) ** 2 < 0.001,
   }))
   return {
-    music: readMusic(events, summary, sections, harmony(pcs), p.bpm),
+    music: readMusic(events, summary, sections, harmony(pcs), p.bpm, clock),
     declaredKey: p.key,
     inferredKey: harmony(pcs),
     tempo: p.bpm,
@@ -198,6 +198,7 @@ function readMusic(
   sections: { bar: number; chord: Key; notes: number; repeatOf?: number }[],
   key: Key,
   bpm: number,
+  clock: ReturnType<typeof conductor>,
 ) {
   const tonic = key ? rootOf(key.name) : -1
   const mode = key?.name.endsWith('minor') ? minor : scale
@@ -271,6 +272,96 @@ function readMusic(
         local.coverage > 0.85,
     }
   })
+  // Integrate sustained notes by their overlap with each beat, not just their onset.
+  const beats = clock.markers.map((m) =>
+    Array.from({ length: m.beats }, (_, i) => ({
+      start: m.start + (i * 16) / m.unit,
+      end: m.start + ((i + 1) * 16) / m.unit,
+      hist: bins(),
+      bass: 128,
+    })),
+  )
+  const energy = bars.map(() => 0)
+  for (const e of events) {
+    energy[e.bar] += e.v * e.v
+    if (e.role === 'rhythm') continue
+    for (let j = e.bar; j < beats.length && clock.markers[j].start < e.at + e.length; j++) {
+      for (const beat of beats[j]) {
+        const overlap = Math.min(beat.end, e.at + e.length) - Math.max(beat.start, e.at)
+        if (overlap <= 0) continue
+        beat.hist[e.pitch % 12] += overlap * e.v
+        beat.bass = Math.min(beat.bass, e.pitch)
+      }
+    }
+  }
+  const changes: {
+    bar: number
+    start: number
+    end: number
+    chord: string
+    bass: string
+    inversion: number | null
+    confidence: number
+    cadence: string | null
+    borrowedCandidate: boolean
+  }[] = []
+  let prevRoot = -1
+  let prevEnd = -1
+  for (const [i, row] of beats.entries()) {
+    const seq: string[] = []
+    for (const b of row) {
+      const c = harmony(b.hist, true)
+      if (!c || c.coverage < 0.64 || b.hist.filter((v) => v > 0).length < 3) continue
+      const root = rootOf(c.name),
+        bass = names[b.bass % 12]
+      const last = changes.at(-1)
+      if (last && last.bar === i + 1 && last.chord === c.name && last.bass === bass && last.end === b.start) {
+        last.end = b.end
+        prevEnd = b.end
+        continue
+      }
+      const inversion = [[0], [3, 4], [6, 7], [10, 11]].findIndex((x) =>
+        x.includes((b.bass - root + 12) % 12),
+      )
+      const cadence =
+        prevEnd === b.start && root === tonic
+          ? prevRoot === (tonic + 7) % 12
+            ? 'V–I'
+            : prevRoot === (tonic + 5) % 12
+              ? 'IV–I'
+              : null
+          : null
+      changes.push({
+        bar: i + 1,
+        start: b.start,
+        end: b.end,
+        chord: c.name,
+        bass,
+        inversion: inversion < 0 ? null : inversion,
+        confidence: round(Math.min(1, c.coverage * (0.5 + 2 * c.margin))),
+        cadence,
+        borrowedCandidate:
+          tonic >= 0 && b.hist.some((v, j) => v > 0 && !mode.includes((j - tonic + 12) % 12)),
+      })
+      prevRoot = root
+      prevEnd = b.end
+      if (seq.at(-1) !== c.name) seq.push(c.name)
+    }
+    if (seq.length > 1) {
+      // Legacy callers still receive exactly one summary row per bar.
+      const name = seq.join(' → ')
+      functions[i] = {
+        ...functions[i],
+        chord: name,
+        fn: null,
+        degree: null,
+        cadence: null,
+        fit: null,
+        tension: null,
+      }
+      if (sections[i].chord) sections[i].chord = { ...sections[i].chord!, name }
+    }
+  }
   const sorted = events.sort((a, b) => a.at - b.at || b.pitch - a.pitch)
   const leads = new Map<string, ScoredEvent[]>(),
     kicks: number[] = [],
@@ -285,6 +376,12 @@ function readMusic(
     if (e.role === 'melody') {
       const line = leads.get(e.id) ?? []
       if (line.at(-1)?.at !== e.at) line.push(e)
+      else if (line.length >= 2) {
+        const last = line.at(-1)!,
+          prev = line.at(-2)!
+        const cost = (x: ScoredEvent) => Math.abs(x.pitch - prev.pitch) - x.v * 3
+        if (cost(e) < cost(last)) line[line.length - 1] = e
+      }
       leads.set(e.id, line)
     }
     if (e.role === 'bass') bass.push(e.at)
@@ -331,6 +428,10 @@ function readMusic(
     return {
       id,
       phrases,
+      phraseStarts: line
+        .filter((e, i) => !i || e.at > line[i - 1].at + line[i - 1].length + 2)
+        .map((e) => e.at)
+        .slice(0, 128),
       maxLeap,
       unanswered,
       contour: intervals.slice(0, 48),
@@ -357,44 +458,82 @@ function readMusic(
     offbeatPct: drums ? round((100 * sync) / drums) : null,
     accents: accents.map(round),
   }
-  const size = bars.length <= 8 ? 2 : bars.length <= 32 ? 4 : 8
   const parts = sections.map(() => new Set<string>())
   for (const e of events) parts[e.bar].add(e.id)
+  const peak = Math.max(0.001, ...energy)
+  const arc = energy.map((v, i) => ({
+    bar: i + 1,
+    activity: round(Math.sqrt(v / peak)),
+    tension: functions[i].tension,
+    change: round((v - (energy[i - 1] ?? v)) / peak),
+  }))
+  const cuts = [0]
+  for (let i = 1; i < bars.length; i++) {
+    const a = parts[i - 1],
+      b = parts[i]
+    const overlap = [...a].filter((k) => b.has(k)).length
+    const turnover = 1 - overlap / Math.max(1, a.size + b.size - overlap)
+    const shift = Math.abs(arc[i].activity - arc[i - 1].activity)
+    const returnToTheme = sections[i].repeatOf === 1 && sections[i - 1].repeatOf !== 1
+    const gap = i - cuts.at(-1)!
+    if (
+      (a.size === 0) !== (b.size === 0) ||
+      (gap >= 2 &&
+        (turnover >= 0.45 ||
+          shift >= 0.32 ||
+          (returnToTheme && gap >= 4) ||
+          (gap >= 4 && functions[i].modulationCandidate !== functions[i - 1].modulationCandidate)))
+    )
+      cuts.push(i)
+  }
+  cuts.push(bars.length)
   const average = sum(sections.map((s) => s.notes)) / sections.length
-  const arrangement = []
-  for (let i = 0; i < sections.length; i += size) {
-    const group = sections.slice(i, i + size),
-      density = sum(group.map((s) => s.notes)) / group.length
-    const recurrence = group.filter((v) => v.repeatOf && v.repeatOf <= i).length / group.length
-    const active = new Set(parts.slice(i, i + size).flatMap((t) => [...t]))
-    const prev = sections[Math.max(i - 1, 0)].notes
+  const arrangement = cuts.slice(0, -1).map((i, k) => {
+    const to = cuts[k + 1],
+      group = sections.slice(i, to)
+    const density = sum(group.map((s) => s.notes)) / group.length
+    const recurrence = group.filter((s) => s.repeatOf && s.repeatOf <= i).length / group.length
+    const active = [...new Set(parts.slice(i, to).flatMap((t) => [...t]))]
     const label = !density
       ? 'rest'
       : !i && density < average * 0.8
         ? 'intro'
-        : i > 0 && prev < average * 0.6 && density > average * 1.2
-          ? 'drop'
+        : to === bars.length && i > 0 && density < average * 0.7
+          ? 'outro'
           : recurrence >= 0.5 && density >= average
             ? 'chorus'
-            : i >= bars.length * 0.55 && recurrence === 0 && density < average * 0.85
-              ? 'bridge'
-              : 'verse'
-    arrangement.push({
+            : i > 0 && sections[i - 1].notes < average * 0.6 && density > average * 1.2
+              ? 'drop'
+              : i >= bars.length * 0.5 && !recurrence && density < average * 0.9
+                ? 'bridge'
+                : cuts.length === 2
+                  ? 'unresolved'
+                  : 'verse'
+    return {
       from: i + 1,
-      to: i + group.length,
+      to,
       label,
       density: round(density),
       recurrence: round(recurrence),
-      active: [...active],
-      confidence: !density ? 1 : label === 'verse' ? 0.35 : round(0.5 + 0.35 * recurrence),
-    })
-  }
+      active,
+      confidence: !density
+        ? 1
+        : label === 'unresolved'
+          ? 0.2
+          : label === 'verse'
+            ? 0.35
+            : round(0.5 + 0.35 * recurrence),
+    }
+  })
   return {
     harmony: functions,
+    changes,
+    arc,
     melody,
     groove,
     arrangement,
     tempo: bpm,
-    method: 'Heuristic section and function estimates. Motifs use relative intervals and onset spacing.',
+    method:
+      'Beat estimates require three pitch classes. Ranges are absolute sixteenths. Boundaries use voice activity, recurrence and energy. Confidence is heuristic.',
   }
 }

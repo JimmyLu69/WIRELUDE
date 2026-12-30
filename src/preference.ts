@@ -20,6 +20,14 @@ export const voteSchema = z
     original: z.array(z.number().int().min(1).max(5)).length(5),
     draft: z.array(z.number().int().min(1).max(5)).length(5),
     note: z.string().max(250),
+    listener: z
+      .string()
+      .regex(/^[a-zA-Z0-9_-]{1,48}$/)
+      .optional(),
+    piece: z
+      .string()
+      .regex(/^[a-zA-Z0-9_-]{1,48}$/)
+      .optional(),
   })
   .strict()
 export type Vote = z.infer<typeof voteSchema>
@@ -53,13 +61,38 @@ export function summarizeVotes(votes: Vote['choice'][]) {
     interval: n ? [Math.max(0, center - width), Math.min(1, center + width)] : null,
   }
 }
-export function preferenceFor(votes: Vote[], goal: Goal) {
-  const roles = new Map<string, number>()
-  for (const v of votes.filter((x) => x.goal === goal).slice(-50)) {
-    const score = v.choice === 'tie' ? 0 : v.choice === 'draft' ? 1 : -1
-    roles.set(v.role, (roles.get(v.role) ?? 0) + score)
+export function tasteModel(votes: Vote[], goal: Goal) {
+  const recent = [...new Map(votes.map((v) => [v.id, v])).values()]
+    .filter((v) => v.goal === goal)
+    .sort((a, b) => a.at - b.at)
+    .slice(-200)
+  const scores = new Map<string, { sum: number; weight: number }>()
+  const axes = [0, 0, 0, 0, 0]
+  let total = 0
+  for (const [i, v] of recent.entries()) {
+    const w = 2 ** ((i + 1 - recent.length) / 32)
+    const r = scores.get(v.role) ?? { sum: 0, weight: 0 }
+    const vote = v.choice === 'tie' ? 0 : v.choice === 'draft' ? 1 : -1
+    let quality = 0
+    for (let k = 0; k < 5; k++) {
+      const diff = (v.draft[k] - v.original[k]) / 4
+      quality += diff / 5
+      axes[k] += diff * w * vote
+    }
+    total += w
+    r.sum += w * vote * (1 + 0.25 * quality * vote)
+    r.weight += w
+    scores.set(v.role, r)
   }
-  return [...roles].sort((a, b) => b[1] - a[1]).find((x) => x[1] > 0)?.[0]
+  const priorities = Object.fromEntries(
+    [...scores].map(([name, r]) => [name, +((r.sum / (r.weight + 3)) * 4).toFixed(3)]),
+  )
+  return { count: recent.length, priorities, axes: axes.map((x) => +(x / (total + 3)).toFixed(3)) }
+}
+export function preferenceFor(votes: Vote[], goal: Goal) {
+  return Object.entries(tasteModel(votes, goal).priorities)
+    .sort((a, b) => b[1] - a[1])
+    .find((x) => x[1] > 0)?.[0]
 }
 export function matchLevels(levels: [number, number]) {
   const target = Math.min(...levels)
@@ -81,6 +114,51 @@ export function sharedRoles() {
   return Object.fromEntries(pairs.filter(([, role]) => !!role))
 }
 
+// Deterministic two-way cluster bootstrap on explicitly labelled, decisive votes.
+export function panel(votes: Vote[]) {
+  const labelled = votes.filter((v) => v.listener && v.piece)
+  const rows = labelled.filter((v) => v.choice !== 'tie')
+  const listeners = [...new Set(rows.map((v) => v.listener!))],
+    pieces = [...new Set(rows.map((v) => v.piece!))]
+  const info = {
+    labelled: labelled.length,
+    decisive: rows.length,
+    listeners: listeners.length,
+    pieces: pieces.length,
+  }
+  if (listeners.length < 3 || pieces.length < 3) return { ...info, interval: null }
+  let seed = 2163
+  function weights(keys: string[]) {
+    const w = new Map<string, number>()
+    for (let i = 0; i < keys.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      const k = keys[Math.floor((seed / 4294967296) * keys.length)]
+      w.set(k, (w.get(k) ?? 0) + 1)
+    }
+    return w
+  }
+  const estimates: number[] = []
+  for (let n = 0; n < 1000; n++) {
+    const a = weights(listeners),
+      b = weights(pieces)
+    let won = 0,
+      total = 0
+    for (const v of rows) {
+      const weight = (a.get(v.listener!) ?? 0) * (b.get(v.piece!) ?? 0)
+      if (v.choice === 'draft') won += weight
+      total += weight
+    }
+    if (total) estimates.push(won / total)
+  }
+  estimates.sort((a, b) => a - b)
+  return {
+    ...info,
+    interval:
+      estimates.length < 800
+        ? null
+        : [estimates[Math.floor(estimates.length * 0.025)], estimates[Math.floor(estimates.length * 0.975)]],
+  }
+}
 export function summarizeBallots(rows: Vote[]) {
   const votes = Array.from(new Map(rows.map((v) => [v.id, v])).values())
   const axes = ['melody', 'groove', 'timbre', 'space', 'expression']
@@ -105,6 +183,7 @@ export function summarizeBallots(rows: Vote[]) {
   return {
     duplicates: rows.length - votes.length,
     overall: summarize(votes),
+    panel: panel(votes),
     byGoal: group('goal'),
     byRole: group('role'),
   }

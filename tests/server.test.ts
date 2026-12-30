@@ -139,8 +139,10 @@ test('stdio MCP, CLI and SSE share one live session', { timeout: 20_000 }, async
   )
   t.after(() => client.close())
   const { tools } = await client.listTools()
-  assert.equal(tools.length, 30)
+  assert.equal(tools.length, 32)
   for (const name of [
+    'instruments',
+    'performance',
     'analyze_harmony',
     'analyze_melody',
     'analyze_arrangement',

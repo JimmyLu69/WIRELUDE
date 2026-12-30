@@ -2,6 +2,10 @@ import type { musicReview } from '../src/music-critic.ts'
 import { listenSchema, listen, analyzeStudio } from './render.ts'
 import { request } from './client.ts'
 import { designSound } from '../src/design.ts'
+import { directSong, streamSong } from '../src/live-song.ts'
+import { splitInserts, realtime } from '../src/live-rack.ts'
+import { conductor } from '../src/conductor.ts'
+import { packs, packSource, describePack } from '../src/packs.ts'
 import { makeLane, makeClip, laneSources, styles, processorNames } from '../src/production.ts'
 import { chamberPatch } from '../src/chamber.ts'
 import { soundInfo } from '../src/sounds.ts'
@@ -256,6 +260,63 @@ server.registerTool(
     return reply({ last, ageMs: last ? Date.now() - last.received : null })
   },
 )
+server.registerTool(
+  'wirelude_instruments',
+  {
+    description:
+      'Inspect optional recordings without downloading. Specify pack, MIDI pitch and desired articulation for actual sample, layers, model and fallback.',
+    annotations: inspect,
+    inputSchema: {
+      pack: z.enum(packs).optional(),
+      pitch: z.number().int().min(21).max(108).optional(),
+      style: z.enum(styles).optional(),
+      velocity: z.number().min(0.001).max(1).optional(),
+    },
+  },
+  async ({ pack, pitch, style, velocity }) =>
+    reply(
+      pack
+        ? describePack(pack, makeLane(packSource[pack]), pitch, style, velocity)
+        : packs.map((p) => describePack(p, makeLane(packSource[p])).library),
+    ),
+)
+server.registerTool(
+  'wirelude_performance',
+  {
+    description:
+      'Predict the timeline render path and offline blockers. Returns per-lane routing, memory estimate and latest matching browser counters. Does not start audio.',
+    annotations: inspect,
+    inputSchema: { revision },
+  },
+  async ({ revision }) => {
+    const s = await readSession()
+    if (s.revision !== revision) throw Error('Stale revision')
+    const p = s.project,
+      t = p.production?.timeline
+    const active = await request<{ revision: number; received: number } | null>('monitor')
+    const matching = active?.revision === revision ? { ...active, ageMs: Date.now() - active.received } : null
+    const dryMiB = t
+      ? (conductor(t, p.bpm).duration * 48000 * 8 * t.lanes.filter((l) => l.source !== 'group').length) /
+        1048576
+      : 0
+    return reply({
+      revision,
+      mode: !t ? 'graph' : !directSong(p) ? 'print' : streamSong(p) ? 'stream' : 'stems',
+      dryMiB,
+      masterOffline: p.production?.master.filter((f) => !f.bypass && !realtime(f)).map((f) => f.kind),
+      lanes: t?.lanes.map((l) => {
+        const { live, print } = splitInserts(l)
+        return {
+          id: l.id,
+          live: live.map((f) => f.kind),
+          print: print.map((f) => f.kind),
+          detectors: [...new Set(live.flatMap((f) => (f.key ? [f.key] : [])))],
+        }
+      }),
+      monitor: matching,
+    })
+  },
+)
 const musicSchema = {
   revision,
   goal: z.enum(['balanced', 'warm', 'clear', 'punch', 'natural']).optional(),
@@ -281,6 +342,12 @@ const musicSchema = {
     .boolean()
     .optional()
     .describe('Allow the composer to reduce large octave leaps. Off by default.'),
+  development: z
+    .boolean()
+    .optional()
+    .describe(
+      'Try section-layer, pickup and melodic response edits. Budget 4 also checks a combination. Pitch preserved unless allowPitch.',
+    ),
   preferredRole: z.string().max(40).optional(),
   usePreferences: z
     .boolean()
@@ -330,6 +397,8 @@ for (const [name, description] of Object.entries({
           return reply({
             ...view,
             harmony,
+            changes: score.music.changes,
+            harmonicHints: audio.harmonicHints,
             declared: score.declaredKey,
             score: score.inferredKey,
             audio: audio.audioKey,
@@ -339,7 +408,7 @@ for (const [name, description] of Object.entries({
         case 'analyze_groove':
           return reply({ ...view, groove, tempo: score.tempo, attacksPerSecond: audio.attacksPerSecond })
         case 'analyze_arrangement':
-          return reply({ ...view, arrangement, barDb: audio.barDb })
+          return reply({ ...view, arrangement, arc: score.music.arc, barDb: audio.barDb })
         case 'analyze_timbre':
           return reply({ ...view, timbre, sources })
         case 'analyze_emotion':

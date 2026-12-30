@@ -1,3 +1,4 @@
+import { makeStage, stageKinds } from './stage-dsp.ts'
 import { renderInsert, kernelKinds } from './kernel.ts'
 import { multiband, reflections, rejectHum } from './mastering.ts'
 import { processRack } from './studio-dsp.ts'
@@ -242,6 +243,8 @@ export function alignPhase(reference: Float32Array, target: Float32Array, rate: 
 }
 export function processEffect(buf: AudioBuffer, p: Processor, key?: AudioBuffer) {
   if (!p.amount || p.bypass) return
+  if (stageKinds.includes(p.kind))
+    return makeStage(buf.sampleRate, p)(buf.getChannelData(0), buf.getChannelData(1), buf.length)
   if (kernelKinds.includes(p.kind)) return renderInsert(buf, p, key)
   const rate = buf.sampleRate,
     L = buf.getChannelData(0),

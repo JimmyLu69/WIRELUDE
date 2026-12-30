@@ -3,6 +3,7 @@ import {
   packs,
   packSource,
   packInfo,
+  describePack,
   packNames,
   zones,
   install,
@@ -42,6 +43,12 @@ export function PackShelf({
   const preview = useRef<{ key: string; buffer: AudioBuffer } | null>(null)
   const abort = useRef<AbortController | null>(null)
   const info = packInfo(name)
+  const voice = describePack(
+    name,
+    lane,
+    lane.clips[0]?.notes[0]?.pitch ?? (name === 'virtuosity' ? 38 : 60),
+    lane.style,
+  )
   const [enabled, toggle] = useState(false)
   const update = () => {
     toggle(consent(name))
@@ -124,6 +131,16 @@ export function PackShelf({
           </>
         )}
       </p>
+      <details>
+        <summary>
+          {w('Recording map', '录音映射')} · {'MIDI'} {voice.pitch} · {voice.requested} → {voice.sample}
+        </summary>
+        <small>
+          {voice.method} · {voice.library.roles.join(' / ')} · {w('Layers', '力度层')} {voice.layers.length} ·{' '}
+          {w('Transpose', '移调')} {voice.transpose} · {'RR'}{' '}
+          {Math.max(0, ...voice.layers.map((v) => v.roundRobins))}
+        </small>
+      </details>
       <small>
         {w('Recorded roots', '采样根音')} {roots} · {w('Velocity layers', '力度层')}{' '}
         {new Set(base.map((z) => z.layer)).size} · {progress} / {info.count} · {Math.round(info.bytes / 1e6)}{' '}

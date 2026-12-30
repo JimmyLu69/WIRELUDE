@@ -15,14 +15,15 @@ import {Engine} from './src/audio.ts'
 import {stereo,processEffect} from './src/production-fx.ts'
 import {makeClip,makeLane} from './src/production.ts'
 import {measureMaster} from './src/space-meter.ts'
-import {makeSpace} from './src/studio-dsp.ts'
+import {makeSpace,convolve} from './src/studio-dsp.ts'
+import {RackRoute} from './src/rack-route.ts'
 import {renderPlayer} from './src/players.ts'
 import {renderSong,clearVoiceCache} from './src/song-render.ts'
 import {prepareRack,LiveRack} from './src/live-rack.ts'
 import {conductor} from './src/conductor.ts'
 import {scoreMap} from './src/score-map.ts'
 import {zones,plan,packs,packSource} from './src/packs.ts'
-window.lab={demoProject,Engine,stereo,makeClip,makeLane,processEffect,measureMaster,makeSpace,renderSong,renderPlayer,clearVoiceCache,LiveRack,prepareRack,conductor,scoreMap,zones,plan,packs,packSource}`,
+window.lab={RackRoute,convolve,demoProject,Engine,stereo,makeClip,makeLane,processEffect,measureMaster,makeSpace,renderSong,renderPlayer,clearVoiceCache,LiveRack,prepareRack,conductor,scoreMap,zones,plan,packs,packSource}`,
   },
 })
 const browser = await chromium.launch({
@@ -58,6 +59,8 @@ try {
       renderSong,
       renderPlayer,
       clearVoiceCache,
+      RackRoute,
+      convolve,
       LiveRack,
       prepareRack,
       conductor,
@@ -192,6 +195,53 @@ try {
     for (let i = sr * 0.1; i < sr; i++)
       diff = Math.max(diff, Math.abs(dry.getChannelData(0)[i] - result.getChannelData(0)[i]))
     test(rms(result) > 0.01 && diff < 1e-5, 'insert playback drift ' + diff)
+    const routedDrift = []
+    for (const rate of [44100, 48000, 96000]) {
+      const frames = Math.ceil(rate * 0.48)
+      const session = new OfflineAudioContext(2, frames, rate)
+      await prepareRack(session)
+      const inlet = session.createGain()
+      const route = new RackRoute(session, inlet, true)
+      const ir = session.createBuffer(1, Math.ceil(rate * 0.075), rate)
+      ir.getChannelData(0)[0] = 1
+      ir.getChannelData(0)[113] = 0.5
+      const input = stereo(frames, rate)
+      for (let c = 0; c < 2; c++) {
+        const x = input.getChannelData(c)
+        for (let i = Math.floor(rate * 0.051); i < rate * 0.32; i++)
+          x[i] = 0.32 * tone(441, i / rate) + 0.18 * tone(6703, i / rate)
+      }
+      const list = [
+        { kind: 'compressor', amount: 0.72 },
+        { kind: 'hall', ir: 'room', amount: 0.37 },
+        { kind: 'bandComp', amount: 0.56 },
+        { kind: 'grainDelay', amount: 0.23, at: 0.05 },
+        { kind: 'modalBody', amount: 0.12 },
+        { kind: 'djFilter', amount: 0.27 },
+        { kind: 'studioDrive', amount: 0.73 },
+        { kind: 'deEss', amount: 0.61 },
+        { kind: 'tube', amount: 0.26 },
+      ]
+      const signal = session.createBufferSource()
+      signal.buffer = input
+      signal.connect(inlet)
+      route.node.connect(session.destination)
+      route.set(list, conductor({ bars: 1 }, 120), 0, 0, () => undefined, new Map([['room', ir]]))
+      signal.start()
+      const actual = await session.startRendering()
+      for (const fx of list) {
+        processEffect(input, fx)
+        if (fx.ir) await convolve(input, ir, fx)
+      }
+      let error = 0
+      for (let c = 0; c < 2; c++) {
+        const x = actual.getChannelData(c),
+          ref = input.getChannelData(c)
+        for (let j = 0; j < x.length; j++) error = Math.max(error, Math.abs(x[j] - ref[j]))
+      }
+      test(rms(actual) > 0.001 && error < 1e-5, 'IR + worklet difference ' + rate + ' ' + error)
+      routedDrift.push({ rate, error })
+    }
     const packsChecked = {}
     for (const pack of packs) {
       const lane = makeLane(packSource[pack])
@@ -350,6 +400,7 @@ try {
       compressors,
       rooms,
       diff,
+      routedDrift,
       articulation,
       packsChecked,
       render: { first, second, last },
@@ -367,6 +418,7 @@ try {
       repair: data.repair,
       peak: data.peak,
       drift: data.diff,
+      routed: data.routedDrift,
       render: data.render,
     }),
   )

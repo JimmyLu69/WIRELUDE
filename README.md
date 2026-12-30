@@ -12,9 +12,9 @@ Build a patch in the browser, lock a track and ask Codex, Claude Code or another
   <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
 </picture>
 
-**[WIRELUDE 2.1](docs/2.1.md)** · Inspect harmony, phrasing, groove and timbre in Coach. Give Codex or Claude Code an edit range, compare measured alternatives and rate both takes blind. Try nine optional recording libraries and 43 processors. [Quality results](docs/quality-2.1.json) · [MCP workflow](docs/agents.md)
+**[WIRELUDE 2.2](docs/2.2.md)** · Explore beat-level chord changes, develop a phrase and compare scoped alternatives in Coach. Stream long sessions, inspect sampled articulations, and mix with 48 processors. [Form benchmark](docs/form-2.2.json) · [Audio tasks](docs/quality-2.2.json) · [MCP workflow](docs/agents.md)
 
-**[2.1 使用指南](docs/2.1.md)** · 在制作工作区打开音乐分析，限定可修改的声部和小节，试听等响度的 A/B，决定保留哪个版本。时间线可按需加载九套实录库，实时调节常用效果、侧链和自动化。盲听记录由你控制。
+**[2.2 使用指南](docs/2.2.md)** · 在制作工作区打开音乐分析，选择音轨和小节范围，启用「发展乐句与配器」。试听等响度候选，决定保留哪些修改。时间线支持长工程分块播放、九套可选实录库、模态键盘和实时卷积。盲听记录由你控制。
 
 **[WIRELUDE 2.0](docs/2.0.md)** · Analyze the score and rendered audio in Coach. Try edits with a bounded render budget, compare at matched loudness and send the best take to review. Explore 25 timeline voices, 34 rack effects, the live mixer and 24-bit lossless exports. Use `wirelude_music` through MCP or the [Node SDK](sdk/wirelude.mjs).
 

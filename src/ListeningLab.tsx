@@ -10,6 +10,7 @@ import {
   tasteChanged,
   matchLevels,
   preferenceFor,
+  tasteModel,
   summarizeVotes,
   type Vote,
 } from './preference.ts'
@@ -47,6 +48,8 @@ export function BlindTest({
   const [heard, mark] = useState(0),
     [revealed, reveal] = useState(false)
   const [ratings, rate] = useState<number[][]>(() => [Array(5).fill(0), Array(5).fill(0)])
+  const [listener, setListener] = useState(''),
+    [piece, setPiece] = useState('')
   const [note, annotate] = useState('')
   if (!rows.length || report.before.integratedLufs == null) return null
   const t = rows[choice] ?? rows[0]
@@ -77,6 +80,8 @@ export function BlindTest({
         goal: report.goal,
         choice: which < 0 ? 'tie' : which === swap ? 'original' : 'draft',
         matchLufs: pair.target,
+        listener: listener || undefined,
+        piece: piece || undefined,
         original: ratings[swap],
         draft: ratings[1 - swap],
         note,
@@ -178,6 +183,25 @@ export function BlindTest({
           </tbody>
         </table>
       </div>
+      <details>
+        <summary>{w('Anonymous panel codes (optional)', '匿名盲听编号（可选）')}</summary>
+        <label>
+          {w('Listener code', '听众编号')}
+          <input
+            maxLength={48}
+            value={listener}
+            onChange={(e) => setListener(e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''))}
+          />
+        </label>
+        <label>
+          {w('Work code', '作品编号')}
+          <input
+            maxLength={48}
+            value={piece}
+            onChange={(e) => setPiece(e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''))}
+          />
+        </label>
+      </details>
       <div className="wl-row">
         <input
           aria-label={w('Notes')}
@@ -226,6 +250,7 @@ export function Taste({
   const [share, toggle] = useState(() => localStorage.getItem(shareKey) === 'yes')
   const info = summarizeVotes(votes.map((v) => v.choice))
   const role = preferenceFor(votes, goal)
+  const model = tasteModel(votes, goal)
   return (
     <details className="wl-taste">
       <summary>
@@ -271,6 +296,13 @@ export function Taste({
             : ''}
         </span>
         <small>
+          {remember && model.count > 0 && (
+            <span>
+              {w('Melody · Groove · Timbre · Space · Expression', '旋律 · 律动 · 音色 · 空间 · 表现力')}　
+              {model.axes.join(' / ')}
+              <br />
+            </span>
+          )}
           {w('Preferred role', '优先角色')} · {remember ? (role ?? '—') : '—'}
         </small>
         <button

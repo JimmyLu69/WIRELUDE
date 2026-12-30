@@ -29,6 +29,8 @@ export async function connect({ port = 4317, name = 'Studio SDK' } = {}) {
         throw Error('Unknown analysis')
       return call('analyze_' + aspect, { ...options, revision })
     },
+    instruments: (options = {}) => call('instruments', options),
+    performance: (revision) => call('performance', { revision }),
     critique: (revision, options = {}) => call('critique', { ...options, revision }),
     improve: (revision, options = {}) => call('improve', { ...options, revision }),
     compare: (revision, options = {}) => call('compare', { ...options, revision }),

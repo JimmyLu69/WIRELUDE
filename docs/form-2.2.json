@@ -1,0 +1,348 @@
+{
+  "kind": "Symbolic controls only. Style names denote fixture parameters, not human annotations.",
+  "works": 18,
+  "beats": 2576,
+  "correct": 2576,
+  "meanBoundaryF1": 0.9185185185185184,
+  "violations": 0,
+  "cases": [
+    {
+      "style": "electronic",
+      "bars": 16,
+      "beats": 64,
+      "correct": 64,
+      "accuracy": 1,
+      "expected": [
+        3,
+        8,
+        12
+      ],
+      "detected": [
+        3,
+        8,
+        12
+      ],
+      "f1": 1,
+      "edits": 12
+    },
+    {
+      "style": "pop",
+      "bars": 16,
+      "beats": 64,
+      "correct": 64,
+      "accuracy": 1,
+      "expected": [
+        3,
+        8,
+        12
+      ],
+      "detected": [
+        3,
+        8,
+        12
+      ],
+      "f1": 1,
+      "edits": 12
+    },
+    {
+      "style": "rock",
+      "bars": 16,
+      "beats": 64,
+      "correct": 64,
+      "accuracy": 1,
+      "expected": [
+        3,
+        8,
+        12
+      ],
+      "detected": [
+        3,
+        8,
+        12
+      ],
+      "f1": 1,
+      "edits": 12
+    },
+    {
+      "style": "jazz",
+      "bars": 16,
+      "beats": 48,
+      "correct": 48,
+      "accuracy": 1,
+      "expected": [
+        3,
+        8,
+        12
+      ],
+      "detected": [
+        3,
+        12
+      ],
+      "f1": 0.8,
+      "edits": 12
+    },
+    {
+      "style": "classical",
+      "bars": 16,
+      "beats": 48,
+      "correct": 48,
+      "accuracy": 1,
+      "expected": [
+        3,
+        8,
+        12
+      ],
+      "detected": [
+        3,
+        12
+      ],
+      "f1": 0.8,
+      "edits": 12
+    },
+    {
+      "style": "film",
+      "bars": 16,
+      "beats": 80,
+      "correct": 80,
+      "accuracy": 1,
+      "expected": [
+        3,
+        8,
+        12
+      ],
+      "detected": [
+        3,
+        8,
+        12
+      ],
+      "f1": 1,
+      "edits": 12
+    },
+    {
+      "style": "electronic",
+      "bars": 32,
+      "beats": 128,
+      "correct": 128,
+      "accuracy": 1,
+      "expected": [
+        6,
+        17,
+        25
+      ],
+      "detected": [
+        6,
+        17,
+        25
+      ],
+      "f1": 1,
+      "edits": 24
+    },
+    {
+      "style": "pop",
+      "bars": 32,
+      "beats": 128,
+      "correct": 128,
+      "accuracy": 1,
+      "expected": [
+        6,
+        17,
+        25
+      ],
+      "detected": [
+        6,
+        17,
+        25
+      ],
+      "f1": 1,
+      "edits": 24
+    },
+    {
+      "style": "rock",
+      "bars": 32,
+      "beats": 128,
+      "correct": 128,
+      "accuracy": 1,
+      "expected": [
+        6,
+        17,
+        25
+      ],
+      "detected": [
+        6,
+        17,
+        25
+      ],
+      "f1": 1,
+      "edits": 24
+    },
+    {
+      "style": "jazz",
+      "bars": 32,
+      "beats": 96,
+      "correct": 96,
+      "accuracy": 1,
+      "expected": [
+        6,
+        17,
+        25
+      ],
+      "detected": [
+        6,
+        25
+      ],
+      "f1": 0.8,
+      "edits": 24
+    },
+    {
+      "style": "classical",
+      "bars": 32,
+      "beats": 96,
+      "correct": 96,
+      "accuracy": 1,
+      "expected": [
+        6,
+        17,
+        25
+      ],
+      "detected": [
+        6,
+        25
+      ],
+      "f1": 0.8,
+      "edits": 24
+    },
+    {
+      "style": "film",
+      "bars": 32,
+      "beats": 160,
+      "correct": 160,
+      "accuracy": 1,
+      "expected": [
+        6,
+        17,
+        25
+      ],
+      "detected": [
+        6,
+        17,
+        25
+      ],
+      "f1": 1,
+      "edits": 24
+    },
+    {
+      "style": "electronic",
+      "bars": 64,
+      "beats": 256,
+      "correct": 256,
+      "accuracy": 1,
+      "expected": [
+        12,
+        34,
+        51
+      ],
+      "detected": [
+        12,
+        34,
+        51
+      ],
+      "f1": 1,
+      "edits": 49
+    },
+    {
+      "style": "pop",
+      "bars": 64,
+      "beats": 256,
+      "correct": 256,
+      "accuracy": 1,
+      "expected": [
+        12,
+        34,
+        51
+      ],
+      "detected": [
+        12,
+        34,
+        51
+      ],
+      "f1": 1,
+      "edits": 49
+    },
+    {
+      "style": "rock",
+      "bars": 64,
+      "beats": 256,
+      "correct": 256,
+      "accuracy": 1,
+      "expected": [
+        12,
+        34,
+        51
+      ],
+      "detected": [
+        12,
+        34,
+        51
+      ],
+      "f1": 1,
+      "edits": 49
+    },
+    {
+      "style": "jazz",
+      "bars": 64,
+      "beats": 192,
+      "correct": 192,
+      "accuracy": 1,
+      "expected": [
+        12,
+        34,
+        51
+      ],
+      "detected": [
+        12,
+        51,
+        56
+      ],
+      "f1": 0.6666666666666666,
+      "edits": 49
+    },
+    {
+      "style": "classical",
+      "bars": 64,
+      "beats": 192,
+      "correct": 192,
+      "accuracy": 1,
+      "expected": [
+        12,
+        34,
+        51
+      ],
+      "detected": [
+        12,
+        40,
+        51
+      ],
+      "f1": 0.6666666666666666,
+      "edits": 49
+    },
+    {
+      "style": "film",
+      "bars": 64,
+      "beats": 320,
+      "correct": 320,
+      "accuracy": 1,
+      "expected": [
+        12,
+        34,
+        51
+      ],
+      "detected": [
+        12,
+        34,
+        51
+      ],
+      "f1": 1,
+      "edits": 49
+    }
+  ]
+}

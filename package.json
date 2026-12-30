@@ -1,6 +1,6 @@
 {
   "name": "wirelude",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -34,7 +34,9 @@
     "test:workstation": "node --import tsx tests/production.browser.mjs && node tests/audio21.mjs && node --import tsx tests/coach.browser.mjs",
     "test:agents": "node --import tsx tests/coach.browser.mjs --agents",
     "bench:packs": "node tests/packs.mjs",
-    "bench:quality": "node tests/quality.mjs",
+    "bench:form": "node --import tsx scripts/form-quality.ts",
+    "bench:quick": "node tests/soak.mjs 7 --stream",
+    "bench:quality": "node tests/quality.mjs && npm run bench:form",
     "bench:votes": "node --import tsx scripts/ballots.mjs",
     "bench:soak": "node tests/soak.mjs",
     "build:kernel": "node scripts/build-kernel.mjs"

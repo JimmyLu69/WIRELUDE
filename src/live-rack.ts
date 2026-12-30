@@ -1,9 +1,11 @@
+import { makeStage, stageKinds } from './stage-dsp.ts'
 import { makeSpace, rooms } from './studio-dsp.ts'
 import { coefficients, kernelModule, kernelKinds } from './kernel.ts'
 import { curveValue, type Conductor } from './conductor.ts'
 import type { Lane, Processor } from './production.ts'
 
-export const realtime = (p: Processor) => !p.ir && (kernelKinds.includes(p.kind) || rooms.includes(p.kind))
+export const realtime = (p: Processor) =>
+  kernelKinds.includes(p.kind) || rooms.includes(p.kind) || stageKinds.includes(p.kind)
 export function splitInserts(l: Lane) {
   if (l.frozen) return { print: [], live: [] }
   const at = l.chain.findLastIndex((f) => !f.bypass && !realtime(f)) + 1
@@ -45,6 +47,7 @@ function controls(l: Lane, vca: Lane | undefined, clock: Conductor) {
 // Two fixed banks let us change a live insert without a discontinuity or
 // allocating backing stores in process(). Timing is in render frames.
 const source = `
+const stageFactory=${makeStage.toString()}
 const roomFactory=${makeSpace.toString()}
 class WLStrip extends AudioWorkletProcessor{
  constructor({processorOptions:{mod}}){
@@ -59,7 +62,7 @@ class WLStrip extends AudioWorkletProcessor{
  this.port.onmessage=({data})=>{if(data.stop)this.dead=true;else if(data.eco!==undefined)this.eco=data.eco;else{
  if(data.fx!==this.prepared){
   this.prepared=data.fx
-  this.rooms=data.rooms.map(item=>({at:item.at,render:roomFactory(sampleRate,item.fx)}))
+  this.rooms=data.rooms.map(item=>({at:item.at,render:(item.stage?stageFactory:roomFactory)(sampleRate,item.fx)}))
  }
  data.rooms=this.rooms
  this.pending=data
@@ -156,6 +159,9 @@ export class LiveRack {
     })
   }
   set(chain: Processor[], clock: Conductor, time: number, offset: number, l?: Lane, vca?: Lane) {
+    chain = chain.map((f) =>
+      f.kind === 'grainDelay' && f.syncBeats ? { ...f, at: (f.syncBeats * 60) / clock.bpm(0) } : f,
+    )
     const fx = JSON.stringify(chain)
     const sig = JSON.stringify([
       fx,
@@ -181,7 +187,9 @@ export class LiveRack {
       params: this.outstanding,
       fx,
       rooms: chain.flatMap((f, at) =>
-        rooms.includes(f.kind) && !f.bypass && f.amount ? [{ at, fx: f }] : [],
+        (rooms.includes(f.kind) || stageKinds.includes(f.kind)) && !f.bypass && f.amount
+          ? [{ at, fx: f, stage: stageKinds.includes(f.kind) }]
+          : [],
       ),
       frame,
       at: frame - Math.round(offset * this.c.sampleRate),

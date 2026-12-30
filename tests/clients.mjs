@@ -23,6 +23,13 @@ export async function verifyClients(page, port, get) {
       assert.equal(view.revision, revision)
       assert.ok(view[aspect])
     }
+    const instruments = await a.call('instruments', { pack: 'tenorSax', pitch: 60, style: 'breath' })
+    assert.equal(instruments.sample, 'vibrato')
+    const performance = await b.call('performance', { revision })
+    assert.equal(performance.revision, revision)
+    const phrase = await b.call('improve', { revision, development: true, budget: 3 })
+    assert.ok(phrase.score.music.arc.length)
+    assert.ok(phrase.trials.every((t) => t.levelMatchedDeltaDb.length === phrase.score.sections.length))
     const critique = await a.critique(revision)
     assert.equal(critique.roles.length, 8)
     const result = await b.improve(revision, {
@@ -66,7 +73,7 @@ export async function verifyClients(page, port, get) {
     const ui = page.locator('.wl-production')
     await ui.locator('nav button').nth(0).click()
     const shelf = ui.locator('.wl-packs')
-    if (!(await shelf.evaluate((el) => el.open))) await shelf.locator('summary').click()
+    if (!(await shelf.evaluate((el) => el.open))) await shelf.locator(':scope > summary').click()
     await shelf.getByRole('checkbox', { name: 'On demand' }).check()
     await shelf.getByRole('button', { name: 'Use instrument' }).click()
     await page.waitForFunction(async () =>

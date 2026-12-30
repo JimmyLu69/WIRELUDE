@@ -1,9 +1,16 @@
+import { develop } from './develop.ts'
 import type { Project, Edit, Note } from './types.ts'
 import { sourceNotes, type PerformanceNote, type Processor } from './production.ts'
 import type { scoreMap } from './score-map.ts'
 
 export type Goal = 'balanced' | 'warm' | 'clear' | 'punch' | 'natural'
-export type Scope = { only?: string[]; from?: number; to?: number; allowPitch?: boolean }
+export type Scope = {
+  only?: string[]
+  from?: number
+  to?: number
+  allowPitch?: boolean
+  development?: boolean
+}
 export type Proposal = {
   role: string
   decision: string
@@ -24,6 +31,7 @@ type Context = Scope & {
   peak?: number | null
   budget?: number
   preferredRole?: string
+  weights?: Record<string, number>
 }
 export function wins(safe: boolean, previousCost: number, candidateCost: number, musicalImprovement: number) {
   return safe && candidateCost < previousCost - 0.001 && musicalImprovement > 0.001
@@ -76,7 +84,8 @@ export function scoped(p: Project, opts: Scope) {
   return { lanes, tracks, range, global }
 }
 export async function advise(p: Project, score: ReturnType<typeof scoreMap>, o: Context) {
-  const { lanes, tracks, range, global } = scoped(p, o)
+  const selection = scoped(p, o)
+  const { lanes, tracks, range, global } = selection
   const first = o.from ?? 0,
     last = o.to ?? 16384
   if (first >= last) throw Error('Choose a nonempty range')
@@ -170,7 +179,7 @@ export async function advise(p: Project, score: ReturnType<typeof scoreMap>, o: 
     evidence,
     edits,
     focus,
-    priority: priority + (role === o.preferredRole ? 3 : 0),
+    priority: priority + (o.weights?.[role] ?? (role === o.preferredRole ? 3 : 0)),
   })
   const hz = clip(o.hz ?? 320, 45, 14000)
   const warm = o.goal === 'warm',
@@ -270,6 +279,30 @@ export async function advise(p: Project, score: ReturnType<typeof scoreMap>, o: 
       'compatibility',
       3,
     )
+  if (o.development) {
+    const ideas = [
+      ['Arranger', 'layers', 'Thin the opening and bring layers back'],
+      ['Performer', 'pulse', 'Answer the beat with a quiet pickup'],
+      [
+        'Composer',
+        'answer',
+        o.allowPitch ? 'Invert the motif against local harmony' : 'Echo the opening articulation',
+      ],
+    ] as const
+    return [
+      ...ideas.map(([role, idea, label], i) =>
+        audition(
+          role,
+          label,
+          (o.from ?? 0) + '–' + (o.to ?? 'end') + ' · ' + idea,
+          develop(p, score, selection, o, idea),
+          'development',
+          16 - i,
+        ),
+      ),
+      critic(),
+    ]
+  }
   return Promise.all(
     [composer, arranger, designer, performer, mixer, mastering, critic, producer].map(async (role) => role()),
   )

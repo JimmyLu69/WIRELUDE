@@ -56,6 +56,11 @@ export const processorNames = [
   'breathControl',
   'matchEq',
   'earlyRoom',
+  'bandComp',
+  'grainDelay',
+  'djFilter',
+  'modalBody',
+  'studioDrive',
 ] as const
 export const voices = [
   'piano',
@@ -83,6 +88,7 @@ export const voices = [
   'dizi',
   'shakuhachi',
   'choir',
+  'modalKeys',
 ] as const
 export const styles = [
   'natural',
@@ -129,6 +135,7 @@ export const processorSchema = z
     threshold: number(-70, 0).optional(),
     ratio: number(1, 30).optional(),
     decay: number(0.1, 12).optional(),
+    syncBeats: number(0.0625, 8).optional(),
     ir: id.optional(),
     target: number(-36, -6).optional(),
     ceiling: number(-18, 0).optional(),
@@ -243,7 +250,12 @@ const laneSchema = z
     chain,
     style: z.enum(styles),
     human: unit,
+    polyphony: number(1, 128).int().optional(),
     pedal: unit,
+    pedalCurve: z
+      .array(z.object({ step: number(0, 16384), value: unit }).strict())
+      .max(1024)
+      .optional(),
     room: unit,
     position: unit,
     noise: unit,

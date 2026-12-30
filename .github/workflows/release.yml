@@ -13,6 +13,10 @@ concurrency:
 
 jobs:
   verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [editor, audio, production, parity, quality]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -31,9 +35,42 @@ jobs:
       - run: npm run release:check
       - run: npm ci
       - run: npx playwright install --with-deps --no-shell chromium
-      - run: npm run test:studio
-      - run: npm run bench:quality
+      - run: npm run build
+      # Run the same gates as test:studio in independent runners. Only the
+      # editor runner uploads a build. Publishing still depends on all jobs.
+      - name: Verify ${{ matrix.suite }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.suite }}" in
+            editor)
+              npm test
+              npm run test:ui
+              npm run test:patch
+              npm run test:locales
+              ;;
+            audio)
+              npm run test:audio
+              npm run test:modules
+              npm run test:sound
+              ;;
+            production)
+              npm run test:production
+              npm run test:mix
+              ;;
+            parity)
+              npm run test:parity
+              node scripts/parity.mjs --check
+              npm run test:workstation
+              ;;
+            quality)
+              npm run bench:quality
+              npm run test:agents
+              ;;
+            *) exit 1 ;;
+          esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.suite == 'editor'
         with:
           name: portable-editor
           path: dist/Wirelude.html

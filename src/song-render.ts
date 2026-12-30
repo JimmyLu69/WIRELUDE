@@ -13,7 +13,15 @@ export const songDuration = (p: Project) =>
 
 // Overlap adjacent grains at the original playback speed to keep pitch when
 // stretching. Exact 1x edits use one sample read and retain the splice point.
-export function placeClip(dest: AudioBuffer, source: AudioBuffer, c: Clip, dt: number, clock?: Conductor) {
+export function placeClip(
+  dest: AudioBuffer,
+  source: AudioBuffer,
+  c: Clip,
+  dt: number,
+  clock?: Conductor,
+  offsetFrame = 0,
+  sourceFrame = 0,
+) {
   const rate = dest.sampleRate,
     at = (step: number) => Math.round((clock ? clock.at(step) : step * dt) * rate),
     start = at(c.at),
@@ -37,8 +45,8 @@ export function placeClip(dest: AudioBuffer, source: AudioBuffer, c: Clip, dt: n
   for (let ch = 0; ch < 2; ch++) {
     const out = dest.getChannelData(ch),
       x = source.getChannelData(Math.min(ch, source.numberOfChannels - 1))
-    const read = (n: number) => x[offset + Math.round(n * ratio)] ?? 0
-    for (let i = 0; i < frames && start + i < dest.length; i++) {
+    const read = (n: number) => x[offset + Math.round(n * ratio) - sourceFrame] ?? 0
+    for (let i = Math.max(0, offsetFrame - start); i < frames && start + i < dest.length + offsetFrame; i++) {
       const n = c.reverse ? tail + frames - 1 - i : head + i
       let value = 0
       if (c.stretch === 1 && !clock) value = read(n)
@@ -54,7 +62,7 @@ export function placeClip(dest: AudioBuffer, source: AudioBuffer, c: Clip, dt: n
         fadeIn ? (i + head) / fadeIn : 1,
         fadeOut ? (tail + frames - i - 1) / fadeOut : 1,
       )
-      out[i + start] += value * fade * c.gain
+      out[i + start - offsetFrame] += value * fade * c.gain
     }
   }
 }
@@ -106,6 +114,7 @@ export type RenderOptions = {
   inspect?: Diagnostic[]
   lane?: string
   rawLane?: boolean
+  window?: { start: number; frames: number }
   signal?: AbortSignal
 }
 export async function renderSong(p: Project, opts: RenderOptions = {}) {
@@ -118,7 +127,10 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
   const clock = song?.changes?.length ? conductor(song, p.bpm) : undefined
   const seconds = songDuration(p)
   if (seconds && seconds > 1200) throw Error('Render up to twenty minutes at a time.')
-  const frames = Math.round((seconds ?? 0) * rate)
+  const frames = opts.window?.frames ?? Math.round((seconds ?? 0) * rate)
+  const offsetFrame = opts.window?.start ?? 0
+  if (opts.window && (!opts.rawLane || song?.lanes.length !== 1 || song.lanes[0].chain.length))
+    throw Error('Window rendering requires a dry strip')
   const keys = new Map<string, AudioBuffer>(),
     buses = new Map<string, AudioBuffer>()
   const base = { ...p, production: undefined }
@@ -156,13 +168,20 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
       if (fx.bypass) continue
       await deadline()
       const t = performance.now()
-      await applyProcessor(b, fx, fx.key ? keys.get(fx.key) : undefined, opts.signal)
+      await applyProcessor(
+        b,
+        fx.kind === 'grainDelay' && fx.syncBeats
+          ? { ...fx, at: (fx.syncBeats * 60) / (clock?.bpm(0) ?? p.bpm) }
+          : fx,
+        fx.key ? keys.get(fx.key) : undefined,
+        opts.signal,
+      )
       if (fx.ir && fx.amount) await convolve(b, await decodeSample(decode, fx.ir), fx)
       opts.inspect?.push(inspectSignal(id + '/' + (i + 1) + ' ' + fx.kind, b, performance.now() - t))
     }
     return b
   }
-  const out = song ? stereo(frames, rate) : await pattern('mix')
+  const out = song ? (opts.window ? undefined : stereo(frames, rate)) : await pattern('mix')
   const lanes = song?.lanes ?? []
   const keep = new Set([...lanes.flatMap((l) => l.chain), ...(prod?.master ?? [])].map((f) => f.key))
   const byId = new Map(lanes.map((l) => [l.id, l]))
@@ -199,9 +218,17 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
           fadeOut: 0,
         },
         dt,
+        undefined,
+        offsetFrame,
       )
     } else
       for (const c of lane.clips) {
+        const at = (s: number) => (clock ? clock.at(s) : s * dt)
+        if (
+          opts.window &&
+          (at(c.at + c.length) * rate <= offsetFrame || at(c.at) * rate >= offsetFrame + frames)
+        )
+          continue
         const notes = sourceNotes(p, lane, c)
         const length = Math.ceil(
           (c.offset + (c.length + ((c.reverse ? c.trimHead : c.trimTail) ?? 0)) / c.stretch) * dt * rate,
@@ -211,8 +238,29 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
         if (c.samples.length) source = await decodeSample(decode, c.samples[c.take])
         else if (lane.source === 'mix' || IDS.some((id) => id === lane.source))
           source = await pattern(lane.source)
-        else source = await cachedVoice(lane, notes, dt, length, rate)
-        placeClip(b, source, c, dt, clock)
+        else if (opts.window && length > rate * 10) {
+          // Bound long clips too. Keep held notes, release tails and stretch grains.
+          const step = (frame: number) => (clock ? clock.step(frame / rate) : frame / rate / dt)
+          const logical = (f: number) =>
+            c.offset + (c.reverse ? c.at + c.length - step(f) : step(f) - c.at) / c.stretch
+          const a = logical(offsetFrame),
+            z = logical(offsetFrame + frames)
+          const lo = Math.max(0, Math.min(a, z) - 7 / dt),
+            hi = Math.max(0, Math.max(a, z) + 0.2 / dt)
+          const subset = notes.filter((n) => n.step + n.length * 1.4 >= lo && n.step < hi)
+          if (!subset.length) continue
+          const start = Math.floor(Math.max(0, Math.min(lo, ...subset.map((n) => n.step))) * dt * rate)
+          source = await cachedVoice(
+            lane,
+            subset.map((n) => ({ ...n, step: n.step - start / (rate * dt) })),
+            dt,
+            Math.max(1, Math.min(length, Math.ceil(hi * dt * rate)) - start),
+            rate,
+          )
+          placeClip(b, source, c, dt, clock, offsetFrame, start)
+          continue
+        } else source = await cachedVoice(lane, notes, dt, length, rate)
+        placeClip(b, source, c, dt, clock, offsetFrame)
       }
     opts.inspect?.push(inspectSignal(lane.id, b, performance.now() - begin))
     if (!lane.frozen) await apply(b, lane.chain, lane.id)
@@ -226,12 +274,12 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
       if (!buses.has(id)) buses.set(id, stereo(frames, rate))
       return buses.get(id)!
     }
-    add(lane.parent ? bus(lane.parent) : out, b)
+    add(lane.parent ? bus(lane.parent) : out!, b)
     if (lane.send) add(bus(lane.send), b, lane.sendGain ?? 0.25, dt, lane.sendAutomation, clock)
   }
   if (opts.lane) throw Error('Unknown track')
-  opts.inspect?.push(inspectSignal('sum', out))
-  return apply(out, prod?.master ?? [], 'master')
+  opts.inspect?.push(inspectSignal('sum', out!))
+  return apply(out!, prod?.master ?? [], 'master')
 }
 
 // Bound the dry stem cache by bytes. Modelled and bundled voices are

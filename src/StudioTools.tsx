@@ -9,6 +9,12 @@ import { Equalizer } from './Equalizer.tsx'
 import { Minus, ArrowUp, Plus } from 'lucide-react'
 export const word = (s: string, cn?: string) => (cn && getLanguage() === 'zh-Hans' ? cn : translate(s))
 const names: Record<string, string> = {
+  bandComp: 'Three-band compressor',
+  grainDelay: 'Grain delay',
+  modalBody: 'Modal resonator',
+  modalKeys: 'Modal keys',
+  djFilter: 'DJ filter',
+  studioDrive: 'Studio drive · 4×',
   silicon: 'Silicon diode',
   deHum: 'Hum removal',
   spectralRepair: 'Spectral repair',
@@ -115,6 +121,11 @@ export function RackTools({
     '呼吸声控制',
     '匹配均衡',
     '房间反射',
+    '三段压缩',
+    '颗粒延迟',
+    'DJ 滤波',
+    '模态共鸣',
+    '录音室驱动 · 4×',
   ]
   const caption = (n: Processor['kind']) => word(title(n), names[processorNames.indexOf(n)])
   return (
@@ -194,6 +205,69 @@ export function RackTools({
           save(chain.map((x, k) => (i === k ? { ...x, ...fields } : x)))
         return (
           <div className="wl-strip" key={i + fx.kind}>
+            {fx.kind === 'grainDelay' && (
+              <>
+                <Numeric
+                  name={word('Sync beats', '同步拍数')}
+                  min={0}
+                  max={8}
+                  step={0.125}
+                  value={fx.syncBeats ?? 0}
+                  save={(v) => change({ syncBeats: v || undefined })}
+                />
+                <Numeric
+                  name={word('Delay') + ' (s)'}
+                  value={fx.at ?? 0.235}
+                  min={0.01}
+                  max={2}
+                  step={0.001}
+                  save={(at) => change({ at })}
+                />
+                <Numeric
+                  name={word('Feedback')}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={fx.depth ?? 0.35}
+                  save={(depth) => change({ depth })}
+                />
+              </>
+            )}
+            {fx.kind === 'djFilter' && (
+              <button onClick={() => change({ gain: (fx.gain ?? -1) > 0 ? -1 : 1 })}>
+                {(fx.gain ?? -1) > 0 ? 'HP' : 'LP'}
+              </button>
+            )}
+            {['modalBody', 'djFilter'].includes(fx.kind) && (
+              <Numeric
+                name="Hz"
+                value={fx.frequency ?? (fx.kind === 'modalBody' ? 220 : 1200)}
+                min={20}
+                max={15000}
+                step={1}
+                save={(frequency) => change({ frequency })}
+              />
+            )}
+            {fx.kind === 'modalBody' && (
+              <Numeric
+                name="T60 (s)"
+                value={fx.decay ?? 0.85}
+                min={0.1}
+                max={12}
+                step={0.05}
+                save={(decay) => change({ decay })}
+              />
+            )}
+            {fx.kind === 'studioDrive' && (
+              <Numeric
+                name="Drive (dB)"
+                min={-18}
+                max={18}
+                step={0.1}
+                value={fx.gain ?? 9}
+                save={(gain) => change({ gain })}
+              />
+            )}
             <div className="wl-row">
               <button
                 className={fx.bypass ? '' : 'selected'}
@@ -389,6 +463,7 @@ export function RackTools({
                 'multiband',
                 'sidechain',
                 'compressor',
+                'bandComp',
                 'breathControl',
                 'dynamicEq',
                 ...dynamics,
@@ -415,7 +490,7 @@ export function RackTools({
                 />
               )}
               {(dynamics.includes(fx.kind) ||
-                ['multiband', 'compressor', 'dynamicEq', 'sidechain'].includes(fx.kind)) && (
+                ['multiband', 'bandComp', 'compressor', 'dynamicEq', 'sidechain'].includes(fx.kind)) && (
                 <>
                   <Numeric
                     name={word('Attack')}

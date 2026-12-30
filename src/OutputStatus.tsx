@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { ShieldCheck, TriangleAlert, Shield } from 'lucide-react'
 import type { Engine } from './audio.ts'
+import { modeKey, bufferMode } from './latency-probe.ts'
 import { translate as tr } from './i18n.ts'
 import './output-status.css'
 
@@ -8,6 +9,11 @@ export function OutputStatus({ engine }: { engine: Engine }) {
   const [value, setValue] = useState(() => engine.getOutputStatus())
   const [blocked, setBlocked] = useState<number>()
   const id = useId()
+  const [measured, record] = useState<number>()
+  const [lat, setLat] = useState(''),
+    [busy, wait] = useState(false)
+
+  const streamed = engine.getRenderStatus().stream
   useEffect(() => {
     const intervals: PerformanceEntry[] = []
     const observer =
@@ -114,6 +120,61 @@ export function OutputStatus({ engine }: { engine: Engine }) {
               ))}
           </details>
         )}
+        {streamed && (
+          <small>
+            {tr('Windows / late / errors')} · {streamed.windows} / {streamed.late} / {streamed.errors}
+          </small>
+        )}
+        <details>
+          <summary>{tr('Buffer & loopback')}</summary>
+          <label>
+            {tr('After reload')}{' '}
+            <select
+              defaultValue={bufferMode()}
+              onChange={(e) => localStorage.setItem(modeKey, e.target.value)}
+            >
+              <option value="auto">{tr('Auto')}</option>
+              <option value="live">{tr('Interactive')}</option>
+              <option value="studio">{tr('Studio · 40 ms')}</option>
+            </select>
+          </label>
+          <p>
+            {tr(
+              'Stop and connect a loopback cable. Sends a quiet pulse and reads the default input without saving audio.',
+            )}
+          </p>
+          <button
+            disabled={busy}
+            onClick={async () => {
+              wait(true)
+              record(undefined)
+              setLat('…')
+              try {
+                const m = await engine.measureLoopback()
+                record(m?.ms)
+                setLat(m ? m.ms + ' ms · ' + m.frames + ' frames' : tr('No reliable return'))
+              } catch (err) {
+                setLat(String(err))
+              } finally {
+                wait(false)
+              }
+            }}
+          >
+            {tr('Measure round trip')}
+          </button>
+          <output>{lat}</output>
+          {measured != null && measured <= 500 && (
+            <button
+              onClick={() => {
+                localStorage.setItem('wirelude.input.ms', String(Math.round(measured)))
+                window.dispatchEvent(new Event('wirelude-input-offset'))
+                record(undefined)
+              }}
+            >
+              {tr('Input offset (ms)')} ← {Math.round(measured)}
+            </button>
+          )}
+        </details>
         {warning && <strong role="status">{alert}</strong>}
         {mode === 'basic' && <strong>{basic}</strong>}
       </section>

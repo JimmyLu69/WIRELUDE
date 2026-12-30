@@ -20,61 +20,126 @@ const recorded: Partial<Record<Lane['source'], number>> = {
 }
 const tau = Math.PI * 2
 const hz = (p: number) => 440 * 2 ** ((p - 69) / 12)
+// Damper state in clip-source steps. A quick re-pedal can catch a decaying note.
+export function dampers(l: Lane, at: number, dt: number) {
+  const points = l.pedalCurve?.toSorted((a, b) => a.step - b.step) ?? []
+  let pedal = l.pedal,
+    hold = 0,
+    cursor = at
+  for (const point of points) {
+    if (point.step <= at) {
+      pedal = point.value
+      continue
+    }
+    const gap = (point.step - cursor) * dt
+    if (gap > 0.085 + 2.4 * pedal ** 1.6) break
+    hold += gap
+    cursor = point.step
+    pedal = point.value
+  }
+  return Math.min(6, hold + 2.4 * pedal ** 1.6)
+}
+export function fingering(notes: PerformanceNote[], bass: boolean) {
+  const open = bass ? [28, 33, 38, 43] : [40, 45, 50, 55, 59, 64]
+  const busy = open.map(() => -1)
+  let hand = 3,
+    last = -1
+  return notes.map((n) => {
+    const choices = open
+      .map((o, i) => ({ string: i, fret: n.pitch - o }))
+      .filter((x) => x.fret >= 0 && x.fret <= 24)
+    const cost = (x: (typeof choices)[number]) =>
+      Math.abs(x.fret - hand) +
+      (busy[x.string] > n.step ? 40 : 0) +
+      (x.string !== last && ['slide', 'pull', 'hammer'].includes(n.style ?? '') ? 12 : 0)
+    const pick = choices.sort((a, b) => cost(a) - cost(b))[0]
+    if (!pick) return null
+    const travel = Math.abs(pick.fret - hand)
+    hand = pick.fret
+    last = pick.string
+    busy[last] = n.step + n.length
+    return { ...pick, travel }
+  })
+}
+// Prefer a free slot. On overflow, release the quietest, oldest sounding voice.
+export function allocate<T extends { t: number; length: number; v: number; pitch: number }>(
+  hits: T[],
+  limit: number,
+) {
+  const active: T[] = [],
+    all: T[] = []
+  for (const h of hits) {
+    for (let i = active.length - 1; i >= 0; i--)
+      if (active[i].t + active[i].length <= h.t) active.splice(i, 1)
+    if (active.length >= limit) {
+      active.sort((a, b) => a.v - b.v || a.t - b.t)
+      const old = active[0]
+      if (old.t === h.t && old.v >= h.v) continue
+      old.length = Math.max(0, h.t - old.t)
+      active.shift()
+    }
+    const note = { ...h }
+    active.push(note)
+    all.push(note)
+  }
+  return all.filter((h) => h.length > 0)
+}
 export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
   let seed = 3457,
     slot = 0,
     previous = -1
   const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) | 0) / 2147483648
-  return notes
-    .toSorted((a, b) => a.step - b.step || a.pitch - b.pitch)
-    .map((n, i) => {
-      const requested = n.style ?? lane.style
-      const style = requested === 'palmMute' ? 'mute' : requested
-      slot = previous === n.step ? slot + 1 : 0
-      previous = n.step
-      const t = Math.max(
-        0,
-        n.step * dt + rand() * 0.018 * lane.human + (style === 'strum' ? slot * 0.017 : 0),
-      )
-      const length =
-        n.length *
-        dt *
+  const sorted = notes.toSorted((a, b) => a.step - b.step || a.pitch - b.pitch)
+  const positions = ['guitar', 'electricBass'].includes(lane.source)
+    ? fingering(sorted, lane.source === 'electricBass')
+    : []
+  return sorted.map((n, i) => {
+    const requested = n.style ?? lane.style
+    const style = requested === 'palmMute' ? 'mute' : requested
+    slot = previous === n.step ? slot + 1 : 0
+    previous = n.step
+    const t = Math.max(0, n.step * dt + rand() * 0.018 * lane.human + (style === 'strum' ? slot * 0.017 : 0))
+    const length =
+      n.length *
+      dt *
+      (style === 'ghost'
+        ? 0.19
+        : style === 'spiccato'
+          ? 0.32
+          : style === 'sustain'
+            ? 1.34
+            : style === 'staccato'
+              ? 0.39
+              : style === 'mute'
+                ? 0.26
+                : style === 'legato'
+                  ? 1.15
+                  : 0.98)
+    const v = Math.min(
+      1,
+      n.velocity *
         (style === 'ghost'
-          ? 0.19
-          : style === 'spiccato'
-            ? 0.32
-            : style === 'sustain'
-              ? 1.34
-              : style === 'staccato'
-                ? 0.39
-                : style === 'mute'
-                  ? 0.26
-                  : style === 'legato'
-                    ? 1.15
-                    : 0.98)
-      const v = Math.min(
-        1,
-        n.velocity *
-          (style === 'ghost'
-            ? 0.32
-            : style === 'finger'
-              ? 0.88
-              : style === 'pop'
-                ? 1.1
-                : style === 'soft'
-                  ? 0.65
-                  : 1) *
-          (1 + lane.human * (rand() * 0.12 + (i % 4 === 0 ? 0.045 : -0.02))),
-      )
-      return {
-        style,
-        t,
-        length,
-        v,
-        pitch: n.pitch,
-        expression: n.expression?.map((e) => ({ ...e, at: e.at * dt })),
-      }
-    })
+          ? 0.32
+          : style === 'finger'
+            ? 0.88
+            : style === 'pop'
+              ? 1.1
+              : style === 'soft'
+                ? 0.65
+                : 1) *
+        (1 + lane.human * (rand() * 0.12 + (i % 4 === 0 ? 0.045 : -0.02))),
+    )
+    return {
+      style,
+      ...(positions[i] ? { position: positions[i] } : {}),
+      ...(lane.source === 'piano' ? { damper: dampers(lane, n.step + length / dt, dt) } : {}),
+      t,
+      length,
+      v,
+      pitch: n.pitch,
+      expression: n.expression?.map((e) => ({ ...e, at: e.at * dt })),
+    }
+  })
 }
 
 // Fractional delay string with a damped travelling wave, or a bank of
@@ -99,14 +164,14 @@ function model(
     out = b.getChannelData(0)
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) | 0) / 2147483648
   const open = bass ? [28, 33, 38, 43] : [40, 45, 50, 55, 59, 64]
-  const fret = Math.max(0, pitch - (open.findLast((s) => s <= pitch) ?? open[0]))
+  const fret = hit.position?.fret ?? Math.max(0, pitch - (open.findLast((s) => s <= pitch) ?? open[0]))
   const ring = new Float32Array(Math.ceil(rate / 20) + 4)
   const tap = (delay: number, i: number) => {
     const pos = (i + ring.length - (delay % ring.length)) % ring.length,
       k = Math.floor(pos)
     return ring[k] + (ring[(k + 1) % ring.length] - ring[k]) * (pos - k)
   }
-  const pick = 0.05 + lane.position * 0.43
+  const pick = 0.05 + lane.position * 0.43 + (hit.position?.string ?? 0) * 0.012
   const cutoff =
     style === 'finger'
       ? 0.49
@@ -128,6 +193,7 @@ function model(
   const vowel = style === 'ee' ? 0 : style === 'ah' ? 1 : style === 'oh' ? 0.4 : lane.position
   const f1 = style === 'oh' ? 470 : 330 + 450 * vowel,
     f2 = style === 'oh' ? 860 : 2250 - 950 * vowel
+  const modeRatios = [1, 2.008, 3.02, 4.19, 5.54, 7.7]
   const harmonics =
     lane.source === 'choir'
       ? Float64Array.from({ length: Math.min(23, Math.floor(rate / (2 * f0))) }, (_, j) => {
@@ -159,7 +225,11 @@ function model(
     const raw = wave - tap(delay * pick, i)
     low += 0.16 * (raw - low)
     body += 0.025 * (low - body)
-    const buzz = n * lane.noise * Math.exp(-t * 50) * (0.25 + fret / 48)
+    const buzz =
+      n *
+      lane.noise *
+      (Math.exp(-t * 50) * (0.25 + fret / 48) +
+        Math.min(1, (hit.position?.travel ?? 0) / 8) * Math.sin(t * 9200) * 0.32 * Math.exp(-t * 22))
     let s = (bass ? low * 1.25 + body * 0.55 : raw * 0.64 + low * 0.32) + buzz
     if (slur) s *= style === 'hammer' ? 0.72 : 0.86
     if (style === 'pop') s += 0.48 * n * Math.exp(-t * 240) + 0.27 * Math.sin(phase * 3) * Math.exp(-t * 28)
@@ -191,7 +261,20 @@ function model(
         n * (metallic ? 1 : pitch === 38 ? 0.65 : 0.1) * Math.exp(-t * (22 - opening * 19))
     }
     // Detuned modes of the bridge, pitch pressure, bamboo air and a vowel tract.
-    if (lane.source === 'erhu') {
+    if (lane.source === 'modalKeys') {
+      s = 0
+      for (let j = 0; j < modeRatios.length; j++) {
+        const ratio = modeRatios[j]
+        if (f0 * ratio > rate * 0.46) break
+        const strike = Math.sin(Math.PI * (0.12 + lane.position * 0.36) * (j + 1))
+        s +=
+          (strike *
+            Math.sin(ratio * phase) *
+            Math.exp(-t * (1.15 + ratio * 0.83) * (style === 'mute' ? 5 : 1))) /
+          ratio
+      }
+      s += lane.noise * n * Math.exp(-t * 210)
+    } else if (lane.source === 'erhu') {
       const bow = phase + Math.sin(tau * 5.6 * t) * Math.min(1, t * 3) * 0.46
       s =
         (Math.tanh(2.7 * Math.sin(bow)) +
@@ -253,7 +336,8 @@ export async function renderPlayer(
   frames: number,
   rate: number,
 ) {
-  const notesWithTime = phrased(notes, lane, dt)
+  const hits = phrased(notes, lane, dt)
+  const notesWithTime = lane.polyphony ? allocate(hits, lane.polyphony) : hits
   if (lane.pack && !lane.bank) {
     const rendered = await renderPack(lane, notesWithTime, frames, rate)
     if (lane.pack !== 'virtuosity' && lane.room)
@@ -297,7 +381,7 @@ export async function renderPlayer(
     for (const [i, h] of notesWithTime.entries()) {
       const { pitch, t, v, style } = h
       if (t >= frames / rate) continue
-      const duration = h.length + (lane.source === 'piano' ? lane.pedal * 1.45 : 0)
+      const duration = h.length + (lane.source === 'piano' ? (h.damper ?? 0) : 0)
       const bank = patches.get('bank')
       const index =
         style === 'pizzicato' && ['strings', 'violin', 'cello'].includes(lane.source)
@@ -308,7 +392,9 @@ export async function renderPlayer(
       } else if (live) {
         live(h, previous)
       } else if (index !== undefined) {
-        const key = index + style
+        const bowed = ['strings', 'violin', 'cello'].includes(lane.source) && style !== 'pizzicato'
+        const down = bowed && i % 2 === 0
+        const key = index + style + (down ? 'down' : 'up')
         if (!patches.has(key)) {
           await prepareAcoustic(ctx, index)
           const p = makeNode('acoustic', 'player', 0, 0, {
@@ -316,7 +402,7 @@ export async function renderPlayer(
             legato: +(style === 'legato'),
             glide: style === 'legato' ? 0.04 : 0,
             bow: style === 'bow' ? 1 : style === 'spiccato' || style === 'staccato' ? 2 : 0,
-            friction: lane.position,
+            friction: Math.min(1, lane.position + (down ? 0.07 : 0)),
             releaseSound: release ? 0 : lane.noise,
             release: 0.25 + 0.55 * lane.pedal,
           }).params
@@ -327,7 +413,7 @@ export async function renderPlayer(
         const n = style === 'tremolo' ? Math.max(1, Math.min(128, Math.round(duration * 10))) : 1
         for (let k = 0; k < n; k++) {
           const at = t + (k * duration) / n,
-            amp = v * (n === 1 ? 1 : k % 2 ? 0.68 : 0.83)
+            amp = v * (bowed && !down ? 0.93 : 1) * (n === 1 ? 1 : k % 2 ? 0.68 : 0.83)
           const gate = (duration / n) * (style === 'spiccato' ? 0.58 : n === 1 ? 1 : 0.76)
           patches.get(key)!.trigger!(at, gate, pitch, amp, {
             pitch,

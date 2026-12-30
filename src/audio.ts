@@ -11,6 +11,7 @@ import { decodeSample, sampleIds } from './samples.ts'
 export type { OutputStats } from './output-safety.ts'
 import { renderSong } from './song-render.ts'
 import { conductor } from './conductor.ts'
+import { hint, measureLoopback } from './latency-probe.ts'
 import { directSong, LiveSong } from './live-song.ts'
 import { stereo } from './production-fx.ts'
 
@@ -419,10 +420,14 @@ export class Engine {
   private cache: { key: string; buffer: Promise<AudioBuffer> }[] = []
 
   private preview?: { cancel: () => void }
+  async measureLoopback() {
+    if (this.run) throw Error('Stop playback first')
+    return measureLoopback(this.audioContext())
+  }
   private audioContext(lanes = 0) {
     // A long timeline needs more device headroom than a keyboard audition.
     // Web Audio fixes the output buffer at context construction time.
-    const ctx = (this.ctx ??= new AudioContext({ latencyHint: lanes >= 16 ? 0.04 : 'interactive' }))
+    const ctx = (this.ctx ??= new AudioContext({ latencyHint: hint(lanes) }))
     if (!this.mix) {
       this.meter = ctx.createAnalyser()
       this.meter.fftSize = 2048
@@ -841,6 +846,7 @@ export class Engine {
   getRenderStatus() {
     return {
       mode: this.run?.live ? 'stems' : this.run?.print ? 'print' : this.run ? 'graph' : 'idle',
+      stream: this.run?.live?.streaming ? { ...this.run.live.stats } : undefined,
       renders: this.run?.live?.renders ?? 0,
       changes: this.run?.live?.changes ?? 0,
     }

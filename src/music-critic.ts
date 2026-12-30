@@ -10,6 +10,7 @@ export const goals = ['balanced', 'warm', 'clear', 'punch', 'natural'] as const
 export type MusicOptions = Scope & {
   compareWith?: Project
   preferredRole?: string
+  weights?: Record<string, number>
   goal?: (typeof goals)[number]
   target?: number
   ceiling?: number
@@ -29,6 +30,8 @@ export function evidence(b: AudioBuffer, bars: number, offsets?: number[]) {
   const n = 8192,
     frame = new Float64Array(n)
   const win = Float64Array.from(frame, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n))
+  const perBar = Array.from({ length: bars }, () => Array<number>(12).fill(0))
+  let soundBar = 0
   let voiced = 0,
     transients = 0,
     previous = 0,
@@ -59,6 +62,8 @@ export function evidence(b: AudioBuffer, bars: number, offsets?: number[]) {
       c += (y[i + j] ?? 0) ** 2
     }
     if (a + c < 0.001) continue
+    if (offsets) while (soundBar + 1 < bars && i >= offsets[soundBar + 1] * b.sampleRate) soundBar++
+    else soundBar = Math.floor((i * bars) / x.length)
     const channel = a > c ? x : y
     for (let j = 0; j < n; j++) frame[j] = (channel[i + j] ?? 0) * win[j]
     const { real, imag } = spectrum(frame)
@@ -74,11 +79,16 @@ export function evidence(b: AudioBuffer, bars: number, offsets?: number[]) {
       const hz = ((j + (0.5 * (l - r)) / (l - 2 * m + r)) * b.sampleRate) / n
       const pc = Math.round(69 + 12 * Math.log2(hz / 440)) % 12
       chroma[pc] += m ** 1.6
+      perBar[soundBar][pc] += m ** 1.6
       voiced++
     }
   }
   return {
     audioKey: harmony(chroma),
+    harmonicHints: perBar.map((h, i) => ({
+      bar: i + 1,
+      estimate: h.filter((v) => v > 0).length >= 3 ? harmony(h, true) : null,
+    })),
     spectralPeaks: voiced,
     barDb: levels.map((v, i) =>
       v
@@ -197,7 +207,14 @@ export async function musicReview(
     const clarity = Math.max(0, m.bands[2].percent - 12) * 0.09 + Math.max(0, 7 - high) * 0.04
     const warm = high * 0.11 + Math.max(0, 35 - bass) * 0.025
     const performance = -expression * 3 + Math.min(6, jumps) * 0.02 - Math.min(5, contrast) * 0.06
+    const development = opts.development
+      ? Math.abs(3.5 - contrast) * 0.22 +
+        Math.min(8, jumps) * 0.045 +
+        (0.24 * s.sections.filter((t) => t.repeatOf).length) / s.sections.length -
+        expression
+      : 0
     const art =
+      development +
       (goal === 'warm'
         ? warm
         : goal === 'clear'
@@ -236,6 +253,8 @@ export async function musicReview(
     reason: string
     edits: Edit[]
     matchedGainDb: number | null
+    affectedBars: number[]
+    levelMatchedDeltaDb: (number | null)[]
   }[] = []
   const seen = new Set<string>()
   let comparison: ReturnType<typeof compareReports> | undefined
@@ -266,6 +285,29 @@ export async function musicReview(
       reason = 'silence'
       break
     }
+    // Re-audition compatible layers together only after independent safe trials.
+    if (opts.development && i === candidates.length && i === 3) {
+      const viable = trials.filter((t) => t.safe && t.musicalDelta > 0)
+      const used = new Set<string>(),
+        joint: Edit[] = []
+      for (const t of viable)
+        for (const e of t.edits) {
+          const k = e.op === 'region' ? e.lane + '/' + e.clip : e.op === 'replace' ? e.track : ''
+          if (k && !used.has(k)) {
+            used.add(k)
+            joint.push(e)
+          }
+        }
+      if (viable.length > 1 && joint.length)
+        candidates.push({
+          role: 'Producer',
+          decision: 'Combine compatible edits',
+          focus: 'development',
+          evidence: 'safe independent trials',
+          edits: joint,
+          priority: 0,
+        })
+    }
     const branch = candidates[i]
     if (!branch) {
       reason = !i ? 'locked' : 'converged'
@@ -274,7 +316,7 @@ export async function musicReview(
     const round = performance.now()
     show?.(branch.role + ' · ' + (i + 1) + ' / ' + budget)
     const candidate = structuredClone(branch.edits)
-    if (global) {
+    if (global && !opts.development) {
       const insert = candidate.find((e) => e.op === 'production')
       const value = insert?.value ?? structuredClone(p.production ?? { master: [] })
       const gain = clamp(
@@ -321,6 +363,19 @@ export async function musicReview(
       lufs: m.integratedLufs,
       peak: m.inputPeakDbtp,
       safe,
+      affectedBars: snapshot.sections
+        .filter(
+          (s, i) =>
+            s.notes !== score.sections[i].notes ||
+            s.chord?.name !== score.sections[i].chord?.name ||
+            snapshot.music.arc[i].activity !== score.music.arc[i].activity,
+        )
+        .map((s) => s.bar),
+      levelMatchedDeltaDb: acoustic.barDb.map((db, i) =>
+        db == null || audio.barDb[i] == null || m.integratedLufs == null
+          ? null
+          : rounded(db - audio.barDb[i]! + before.integratedLufs! - m.integratedLufs),
+      ),
       musicalDelta: Math.round((original.art - test.art) * 10000) / 10000,
       elapsedMs: Math.round(performance.now() - round),
       reason: expired

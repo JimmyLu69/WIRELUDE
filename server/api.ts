@@ -201,6 +201,14 @@ export function createHandler(directory: string, web?: RequestListener, harness?
               render: z
                 .object({
                   mode: z.enum(['stems', 'print', 'graph', 'idle']),
+                  stream: z
+                    .object({
+                      windows: z.number().int(),
+                      cacheHits: z.number().int(),
+                      late: z.number().int(),
+                      errors: z.number().int(),
+                    })
+                    .optional(),
                   renders: z.number().int(),
                   changes: z.number().int(),
                 })

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## [2.2.0] - 2026-12-30
+
+**Open Production → Coach → Edit scope → Develop a phrase.** Compare three alternatives for an editable passage or use Codex and Claude Code through the same local MCP session. See the [guide and limitations](docs/2.2.md).
+
+- Read beat-level chord changes, inversions, phrase boundaries, section confidence, acoustic hints and matched per-bar changes. Enable pitch edits separately. Safe independent candidates can be combined and measured again.
+- Inspect instrument mappings with `wirelude_instruments`. Explore damper curves, fret choices, bow alternation, wind attacks, legato transitions, polyphony limits and a new modal keyboard.
+- Route local impulse responses and separate detector sources through live inserts. Add granular delay, a DJ filter, modal resonance, three-band compression or 4× studio drive. De-essing now runs live.
+- Stream eligible long timelines in overlapping windows. Check `wirelude_performance`, choose the buffer profile and opt into local round-trip measurement with a loopback cable.
+- Learn local role priorities from opt-in ratings. Panel statistics support anonymous listener and work codes. [100 render tasks](docs/quality-2.2.json) and [18 generated form exercises](docs/form-2.2.json) report machine results separately from human preference.
+
+The quick streaming test samples a three-minute timeline for seven seconds. Physical loopback, extended soak and human preference were not measured for this release. Optional recording libraries still require separate downloads. Existing projects and sessions stay local.
+
 ## [2.1.0] - 2026-12-30
 
 Open **Production → Coach** to inspect a phrase, limit the edit to one lane and rate a matched A/B. See the [guide and test protocol](docs/2.1.md) or the [100-task report](docs/quality-2.1.json).
@@ -178,6 +190,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.2.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.2.0
 [2.1.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.1.0
 [2.0.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.0.0
 [1.0.0]: https://github.com/JimmyLu69/WIRELUDE/tree/03b18a4

@@ -117,6 +117,12 @@ try {
       if (!protectedRead) throw Error('Pack must require permission')
       consent(p, true)
       const b = await render()
+      if(p==='tenorSax'){
+        const attack=async(style)=> (await renderPlayer(lane,[{pitch:60,length:3.6,velocity:.7,step:0,style}],.125,36000,48000)).getChannelData(0)
+        const breath=await attack('breath'),legato=await attack('legato')
+        const distance=breath.reduce((s,v,i)=>s+(v-legato[i])**2,0)/breath.length
+        if(!(distance>1e-7))throw Error('Identical wind attacks')
+      }
       const measure = async (velocity) => {
         const b = await renderPlayer(lane, [{ pitch, step: 0, length: 5, velocity }], 0.125, 48000, 48000)
         let sum = 0,
@@ -212,7 +218,7 @@ try {
       stats[name].audit = audit
     }
   }
-  writeFileSync(join(dir, 'report.json'), JSON.stringify({ hits, stats }, null, 2))
+  writeFileSync(process.env.WIRELUDE_PACK_REPORT || join(dir, 'report.json'), JSON.stringify({ hits, stats }, null, 2))
 } finally {
   await browser.close()
 }

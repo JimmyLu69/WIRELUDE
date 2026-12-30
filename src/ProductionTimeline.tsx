@@ -95,7 +95,13 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
     [end, setEnd] = useState(16),
     [take, pick] = useState(0)
   const [program, programId] = useState(0)
+  const [pedalStep, setPedalStep] = useState(0)
   const [latency, setLatency] = useState(() => Number(localStorage.getItem('wirelude.input.ms') ?? 0))
+  useEffect(() => {
+    const update = () => setLatency(Number(localStorage.getItem('wirelude.input.ms') ?? 0))
+    window.addEventListener('wirelude-input-offset', update)
+    return () => window.removeEventListener('wirelude-input-offset', update)
+  }, [])
   const [curve, setCurve] = useState<'automation' | 'panAutomation' | 'sendAutomation'>('automation')
   if (!song)
     return (
@@ -327,6 +333,7 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
     '笛子 · 建模',
     '尺八 · 建模',
     '人声合唱 · 建模',
+    '模态键盘',
   ]
   const label = (src: Lane['source']) => w(title(src), sourceNames[laneSources.indexOf(src)])
   const locked = l?.locked || !!l?.frozen
@@ -838,6 +845,51 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
                           </option>
                         ))}
                       </select>
+                      {l.source === 'piano' && (
+                        <details>
+                          <summary>
+                            {w('Pedal', '踏板')} · {l.pedalCurve?.length ?? 0}
+                          </summary>
+                          <Numeric
+                            name={w('Step', '步')}
+                            min={0}
+                            max={16384}
+                            step={0.25}
+                            value={pedalStep}
+                            save={setPedalStep}
+                          />
+                          <Numeric
+                            name={w('Pedal', '踏板')}
+                            value={l.pedalCurve?.find((v) => v.step === pedalStep)?.value ?? l.pedal}
+                            save={(value) =>
+                              change({
+                                pedalCurve: [
+                                  ...(l.pedalCurve ?? []).filter((v) => v.step !== pedalStep),
+                                  { step: pedalStep, value },
+                                ].sort((a, b) => a.step - b.step),
+                              })
+                            }
+                          />
+                          {l.pedalCurve?.map((point) => (
+                            <button
+                              key={point.step}
+                              onClick={() =>
+                                change({ pedalCurve: l.pedalCurve?.filter((v) => v.step !== point.step) })
+                              }
+                            >
+                              {point.step} · {point.value} ×
+                            </button>
+                          ))}
+                        </details>
+                      )}
+                      <Numeric
+                        name={w('Voice limit', '复音上限')}
+                        value={l.polyphony ?? 0}
+                        min={0}
+                        max={128}
+                        step={1}
+                        save={(polyphony) => change({ polyphony: polyphony || undefined })}
+                      />
                       {['drumRoom', 'rustykit'].includes(l.source) &&
                         (['bleed', 'overhead', 'openness'] as const).map((k, i) => (
                           <Numeric
