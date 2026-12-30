@@ -1,5 +1,9 @@
 # WIRELUDE 本机 Agent 接入指南
 
+## 1.0 制作工作区
+
+[时间线与多 Agent 操作说明](production.md)涵盖三方案混音、诊断、分支和局部编辑。并行工作时，每个客户端先用 `wirelude_branch` 保存独立改动。用 `wirelude_versions` 预检合并，只把无冲突的 edits 送进用户的试听草稿。不要用多次 propose 充当并行分支，后一次会覆盖之前的草稿。
+
 ## 让 Agent 听到修改结果
 
 使用 [混音检查与复测](feedback.md) 串起读取、渲染、调整、试听和保留。用 `wirelude_read` 拿最新修订号，在 `wirelude_listen` 指定 `passes: 0` 只测量，或用 `propose: true` 把复测通过的调整放入草稿。已有草稿时用 `compare: true, exportPair: true` 渲染两份等响度 WAV，不改工程。

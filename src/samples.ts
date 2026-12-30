@@ -40,8 +40,10 @@ function bank<T>(op: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
     }
   })
 }
-export async function storeSample(name: string, blob: Blob) {
-  if (!blob.size || blob.size > 64 * 1024 * 1024) throw Error('Choose a nonempty recording under 64 MiB')
+export async function storeSample(name: string, blob: Blob, frozen = false) {
+  const max = frozen ? 112 : 64
+  if (!blob.size || blob.size > max * 1024 * 1024)
+    throw Error('Choose a nonempty recording under ' + max + ' MiB')
   const id = crypto.randomUUID()
   const item = { id, name, blob }
   const probe = new OfflineAudioContext(2, 1, 48000)
@@ -96,8 +98,11 @@ export async function storeInstrument(entries: { name: string; blob: Blob; buffe
   }
   return items.map((s) => s.id)
 }
+import { productionSamples } from './production.ts'
 export async function bundleSamples(...projects: (Project | undefined)[]) {
-  const ids = new Set(projects.flatMap((p) => p?.patch?.nodes.flatMap(sampleIds) ?? []))
+  const ids = new Set(
+    projects.flatMap((p) => [...(p?.patch?.nodes.flatMap(sampleIds) ?? []), ...productionSamples(p)]),
+  )
   const embedded: { id: string; name: string; data: string }[] = []
   for (const id of ids)
     if (id) {

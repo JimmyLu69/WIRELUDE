@@ -2,6 +2,7 @@ import { expressions, patchSchema, paramMap, nodeId, harmonySchema } from './pat
 import { harmonyLabel } from './harmony.ts'
 import { selectSong } from './songClock.ts'
 import { z } from 'zod'
+import { productionSchema, checkProductionEdit, regionSchema, replaceRegion } from './production.ts'
 import { IDS, WAVES, type Edit, type Note, type Project, type TrackId } from './types.ts'
 
 const STEPS = 128
@@ -84,6 +85,7 @@ const projectSchema = z
   .object({
     version: z.literal(1),
     patch: patchSchema.optional(),
+    production: productionSchema.optional(),
     ...header,
     tracks: z
       .array(trackSchema)
@@ -99,6 +101,8 @@ const region = { track: trackId, from: value(0, STEPS - 1).int(), to: value(1, S
 const hasValues = (fields: object) =>
   Object.keys(fields).length > 0 && !Object.values(fields).includes(undefined)
 const agentOps = [
+  regionSchema,
+  z.object({ op: z.literal('production'), value: productionSchema.nullable() }).strict(),
   z.object({ op: z.literal('patch'), value: patchSchema.nullable() }).strict(),
   z.object({ op: z.literal('harmony'), value: harmonySchema.nullable() }).strict(),
   z
@@ -160,8 +164,14 @@ function read<T>(schema: z.ZodType<T>, input: unknown, label: string): T {
   throw new Error([label, ...path].join('.') + ': ' + message)
 }
 
+function checkDuration(p: Project) {
+  const song = p.production?.timeline
+  if (song && song.bars * 240 > p.bpm * 300)
+    throw Error('The timeline cannot exceed five minutes at this tempo')
+  return p
+}
 export function validateProject(input: unknown): Project {
-  return read(projectSchema, input, 'project')
+  return checkDuration(read(projectSchema, input, 'project'))
 }
 
 export function parseEdits(input: unknown): Edit[] {
@@ -179,6 +189,16 @@ export function applyEdits(
     if (edit.op === 'project') {
       const { op, ...changes } = edit
       Object.assign(next, changes)
+      continue
+    }
+    if (edit.op === 'region') {
+      replaceRegion(next, edit)
+      continue
+    }
+    if (edit.op === 'production') {
+      checkProductionEdit(next, edit.value ?? undefined, !!options.allowLocks)
+      if (edit.value) next.production = edit.value
+      else delete next.production
       continue
     }
     if (edit.op === 'patch') {
@@ -237,10 +257,12 @@ export function applyEdits(
       }
     }
   }
-  return next
+  return checkDuration(next)
 }
 
 function describe(edit: Edit): string {
+  if (edit.op === 'region') return 'Clip · ' + edit.from + '–' + edit.to
+  if (edit.op === 'production') return 'Production · ' + (edit.value?.timeline?.lanes.length ?? 0) + ' tracks'
   if (edit.op === 'project') {
     const { op, ...changes } = edit
     return 'Project · ' + Object.keys(changes).join(', ')

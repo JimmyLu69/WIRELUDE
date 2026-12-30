@@ -54,10 +54,13 @@ export type Project = {
   bpm: number // integer 60..180
   key: string // display metadata
   patch?: Patch
+  production?: import('./production.ts').Production
   tracks: Track[] // IDS order
 }
 export type TrackPatch = Partial<Omit<Track, 'id' | 'notes' | 'locked'>>
 export type Edit =
+  | import('./production.ts').RegionEdit
+  | { op: 'production'; value: import('./production.ts').Production | null }
   | { op: 'harmony'; value: Harmony | null }
   | { op: 'patch'; value: Patch | null }
   | { op: 'module'; id: string; set: Record<string, number> }

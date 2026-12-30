@@ -1,0 +1,875 @@
+import { useEffect, useState, useRef } from 'react'
+import { Music2, Plus, Copy, Scissors, Snowflake, Lock, Unlock, Trash2 } from 'lucide-react'
+import {
+  initialSong,
+  sourceNotes,
+  makeClip,
+  makeLane,
+  compTake,
+  splitClip,
+  laneSources,
+  styles,
+  type Lane,
+  type Clip,
+  type Production,
+} from './production.ts'
+import { word as w, title, Numeric, RackTools, TakeRecorder } from './StudioTools.tsx'
+import { encodeWav } from './audio.ts'
+import { renderSong } from './song-render.ts'
+import type { Project } from './types.ts'
+import { decodeSample, storeSample } from './samples.ts'
+import { installBank, inspectBank } from './voices-bank-files.ts'
+import { download, noteName } from './util.ts'
+
+function Preview({ c, l, p }: { c: Clip; l: Lane; p: Project }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const el = canvas.current!,
+      g = el.getContext('2d')!
+    const ww = el.width,
+      hh = el.height
+    g.clearRect(0, 0, ww, hh)
+    g.fillStyle = getComputedStyle(el).color
+    const notes =
+      c.localNotes || c.notes.length
+        ? c.notes
+        : p.tracks.filter((t) => l.source === 'mix' || t.id === (l.from ?? l.source)).flatMap((t) => t.notes)
+    if (c.samples.length) {
+      let current = true
+      void decodeSample(new OfflineAudioContext(2, 1, 48000), c.samples[c.take])
+        .then((b) => {
+          if (!current) return
+          const x = b.getChannelData(0)
+          for (let i = 0; i < ww; i++) {
+            let peak = 0
+            for (let k = 0; k < 16; k++) {
+              const f = (i + k / 16) / ww
+              const pos = Math.floor(
+                (((c.offset + ((c.reverse ? 1 - f : f) * c.length) / c.stretch) * 15) / p.bpm) * b.sampleRate,
+              )
+              peak = Math.max(peak, Math.abs(x[pos] ?? 0))
+            }
+            g.fillRect(i, ((1 - peak) * hh) / 2, 1, Math.max(1, peak * hh))
+          }
+        })
+        .catch(() => {})
+      return () => {
+        current = false
+      }
+    }
+    for (const n of notes)
+      g.fillRect(
+        (((n.step - c.offset) * c.stretch) / c.length) * ww,
+        hh - ((n.pitch - 20) * hh) / 90,
+        Math.max(2, ((n.length * c.stretch) / c.length) * ww - 1),
+        2,
+      )
+  }, [c, l, p])
+  return <canvas ref={canvas} width={480} height={34} />
+}
+type Props = {
+  p: Project
+  prod: Production
+  save: (value: Production) => void
+  run: (job: () => Promise<void>) => void
+  fail: (s: string) => void
+  position: number
+  seek: (step: number) => void
+}
+export function ProductionTimeline({ p, prod, save, run, fail, position, seek }: Props) {
+  const song = prod.timeline
+  const [source, selectSource] = useState<Lane['source']>('piano')
+  const drag = useRef<{ clip: Clip; pointer: number; x: number; edge: number; result?: Clip }>(undefined)
+  const [active, select] = useState(''),
+    [clip, focus] = useState(''),
+    [zoom, scale] = useState(64)
+  const [at, setAt] = useState(0),
+    [pitch, setPitch] = useState(60),
+    [length, setLength] = useState(2),
+    [velocity, setVelocity] = useState(0.8)
+  const [start, setStart] = useState(0),
+    [end, setEnd] = useState(16),
+    [take, pick] = useState(0)
+  const [program, programId] = useState(0)
+  const [curve, setCurve] = useState<'automation' | 'panAutomation' | 'sendAutomation'>('automation')
+  if (!song)
+    return (
+      <div className="wl-intro">
+        <div className="wl-overview">
+          <div className="wl-caption">
+            <Music2 size={16} />
+            <strong>{p.name}</strong>
+            <small>{p.bpm} BPM</small>
+          </div>
+          {p.tracks.map((track, i) => {
+            const lo = Math.min(...track.notes.map((n) => n.pitch))
+            const extent = Math.max(7, Math.max(...track.notes.map((n) => n.pitch)) - lo)
+            return (
+              <div
+                key={track.id}
+                className="wl-overview-lane"
+                style={
+                  {
+                    '--tone': ['#1476ec', '#00996e', '#9961d8', '#db7916'][i],
+                    opacity: track.muted ? 0.4 : 1,
+                  } as React.CSSProperties
+                }
+              >
+                <b>{track.name}</b>
+                <svg role="img" aria-label={track.name} viewBox="0 0 512 42" preserveAspectRatio="none">
+                  {track.notes.map((n, j) => (
+                    <rect
+                      key={j}
+                      x={n.step * 4}
+                      y={34 - ((n.pitch - lo) * 28) / extent}
+                      width={Math.max(2, n.length * 4 - 1)}
+                      height={3.5}
+                      rx={1.5}
+                      fill="currentColor"
+                      opacity={0.4 + n.velocity * 0.6}
+                    />
+                  ))}
+                  <path
+                    d={'M' + (position % 128) * 4 + ' 0v42'}
+                    stroke="var(--ink)"
+                    opacity=".65"
+                    strokeWidth="1.5"
+                  />
+                </svg>
+              </div>
+            )
+          })}
+        </div>
+        <h2>{w('Build a song', '把当前工程扩展成整首歌')}</h2>
+        <p>
+          {w(
+            'Start with a repeating mix or edit the four parts separately. The original pattern stays editable.',
+            '把当前混音铺到时间线上，或把四条编曲轨分开编辑。原有音符和接线会保留。',
+          )}
+        </p>
+        <div className="wl-row">
+          <button className="primary" onClick={() => save({ ...prod, timeline: initialSong(p) })}>
+            {w('Use current mix', '使用当前混音')}
+          </button>
+          <button
+            onClick={() =>
+              save({
+                ...prod,
+                timeline: {
+                  bars: 16,
+                  lanes: p.tracks.map((t) => ({
+                    ...makeLane(t.id, t.name),
+                    clips: [makeClip(0, 128), makeClip(128, 128)],
+                  })),
+                },
+              })
+            }
+          >
+            {w('Start from tracks', '使用四条独立轨')}
+          </button>
+          <button onClick={() => save({ ...prod, timeline: { bars: 16, lanes: [] } })}>
+            {w('Blank timeline', '空白时间线')}
+          </button>
+        </div>
+      </div>
+    )
+  const lanes = song.lanes
+  const l = lanes.find((row) => row.id === active) ?? lanes[0]
+  const c = l?.clips.find((row) => row.id === clip) ?? l?.clips[0]
+  const span = song.bars * 16
+  const choose = (l: Lane, c?: Clip) => {
+    select(l.id)
+    focus(c?.id ?? '')
+    setStart(c?.at ?? 0)
+    setAt(c ? Math.floor(c.at + c.length / 2) : 0)
+    setEnd(c ? c.at + c.length : 16)
+    pick(c?.take ?? 0)
+  }
+  const update = (rows: Lane[]) => save({ ...prod, timeline: { ...song, lanes: rows } })
+  const change = (partial: Partial<Lane>, target = l) =>
+    update(lanes.map((row) => (row.id === target.id ? { ...target, ...partial } : row)))
+  const splice = (...next: Clip[]) => change({ clips: l.clips.flatMap((x) => (x.id === c.id ? next : x)) })
+  const modify = (part: Partial<Clip>) => splice({ ...c, ...part })
+  function dragClip(e: React.PointerEvent<HTMLButtonElement>, lane: Lane, clip: Clip) {
+    if (e.button !== 0 || lane.frozen || lane.locked) return
+    const el = e.currentTarget
+    const rect = el.getBoundingClientRect()
+    const margin = Math.min(9, rect.width / 4)
+    const edge = e.clientX - rect.left < margin ? -1 : rect.right - e.clientX < margin ? 1 : 0
+    drag.current = { clip, pointer: e.pointerId, edge, x: e.clientX }
+    el.setPointerCapture(e.pointerId)
+  }
+  function moveClip(e: React.PointerEvent<HTMLButtonElement>, lane: Lane, clip: Clip) {
+    const d = drag.current
+    if (!d || d.pointer !== e.pointerId || d.clip !== clip || lane.locked || lane.frozen) return
+    if (Math.abs(e.clientX - d.x) < 3 && !d.result) return
+    const delta = Math.round(((e.clientX - d.x) * 16) / zoom)
+    const updated = { ...clip }
+    if (!d.edge) updated.at = Math.max(0, Math.min(span - clip.length, clip.at + delta))
+    else if (d.edge === -1) {
+      const shift = Math.max(
+        -clip.at,
+        clip.reverse ? -Infinity : -clip.offset * clip.stretch,
+        Math.min(clip.length - 0.01, delta),
+      )
+      updated.at += shift
+      updated.length -= shift
+      if (!clip.reverse) updated.offset = Math.max(0, clip.offset + shift / clip.stretch)
+    } else {
+      const length = Math.min(
+        span - clip.at,
+        Math.max(0.01, clip.length + delta),
+        clip.reverse ? clip.length + clip.offset * clip.stretch : Infinity,
+      )
+      updated.length = length
+      if (clip.reverse) updated.offset = Math.max(0, clip.offset + (clip.length - length) / clip.stretch)
+    }
+    const el = e.currentTarget
+    el.style.left = (updated.at * zoom) / 16 + 'px'
+    el.style.width = Math.max(4, (updated.length * zoom) / 16 - 1) + 'px'
+    d.result = updated
+  }
+  function dropClip(e: React.PointerEvent<HTMLButtonElement>, lane: Lane, clip: Clip, commit: boolean) {
+    const d = drag.current
+    if (!d || d.pointer !== e.pointerId) return
+    drag.current = undefined
+    const el = e.currentTarget
+    el.style.left = (clip.at * zoom) / 16 + 'px'
+    el.style.width = Math.max(4, (clip.length * zoom) / 16 - 1) + 'px'
+    if (!d.result || !commit || lane.locked || lane.frozen || d.clip !== clip) return
+    if (d.result.at === clip.at && d.result.length === clip.length) return
+    change({ clips: lane.clips.map((v) => (v === clip ? d.result! : v)) }, lane)
+  }
+  const add = (src: Lane['source']) => {
+    const row = makeLane(src, label(src) + ' ' + (lanes.length + 1))
+    if (src !== 'group' && src !== 'sample') {
+      if (!['mix', 'drums', 'pad', 'bass', 'lead'].includes(src))
+        row.from =
+          src === 'drumRoom' || src === 'membrane' ? 'drums' : src === 'electricBass' ? 'bass' : 'lead'
+      row.clips.push(makeClip(0, Math.min(128, span)))
+    }
+    choose(row, row.clips[0])
+    update([...lanes, row])
+  }
+  const insertTake = async (files: Blob[]) => {
+    const ids = []
+    let max = 1
+    for (const f of files) {
+      const id = await storeSample(f instanceof File ? f.name : 'Take ' + new Date().toISOString(), f)
+      max = Math.max(
+        max,
+        ((await decodeSample(new OfflineAudioContext(2, 1, 48000), id)).duration * p.bpm) / 15,
+      )
+      ids.push(id)
+    }
+    if (c?.samples.length) modify({ samples: [...c.samples, ...ids], take: c.samples.length })
+    else {
+      const start = Math.min(span - 1, Math.floor(position))
+      const next = { ...makeClip(start, Math.min(max, span - start)), samples: ids }
+      choose(l, next)
+      change({ clips: [...l.clips, next] })
+    }
+  }
+  const groups = lanes.filter((g) => g.id !== l?.id && g.source === 'group')
+  const copy = () => {
+    const b = { ...c, id: crypto.randomUUID(), at: c.at + c.length }
+    choose(l, b)
+    change({ clips: [...l.clips, b] })
+  }
+  const dur = (span * 15) / p.bpm
+  const sourceNames = [
+    '完整混音',
+    '鼓',
+    '贝斯',
+    '主音',
+    '铺底',
+    '录音 / 采样',
+    '编组',
+    '钢琴',
+    '吉他',
+    '电贝斯',
+    '弦乐',
+    '长笛',
+    '鼓房',
+    '鼓膜',
+    '管体',
+    '小提琴',
+    '大提琴',
+    '竖琴',
+    '小号',
+  ]
+  const label = (src: Lane['source']) => w(title(src), sourceNames[laneSources.indexOf(src)])
+  const locked = l?.locked || !!l?.frozen
+  const points = l?.[curve] ?? []
+  return (
+    <div className="wl-song">
+      <div className="wl-row wl-toolbar">
+        <select
+          aria-label={w('Instrument')}
+          value={source}
+          onChange={(e) => selectSource(e.target.value as typeof source)}
+        >
+          {laneSources.map((src) => (
+            <option key={src} value={src}>
+              {label(src)}
+            </option>
+          ))}
+        </select>
+        <button className="primary" onClick={() => add(source)}>
+          <Plus size={15} />
+          {w('Add track', '添加轨道')}
+        </button>
+        <Numeric
+          name={w('Bars')}
+          min={1}
+          max={Math.floor((300 * p.bpm) / 240)}
+          step={1}
+          value={song.bars}
+          save={(bars) => save({ ...prod, timeline: { ...song, bars } })}
+        />
+        <span>
+          {lanes.length} {w('Tracks')} · {Math.floor(dur / 60)}
+          {'∶'}
+          {String(Math.floor(dur % 60)).padStart(2, '0')}
+        </span>
+        <input
+          type="range"
+          aria-label={w('Zoom')}
+          min={22}
+          max={172}
+          value={zoom}
+          onChange={(e) => scale(+e.target.value)}
+        />
+        <button onClick={() => save({ master: prod.master })}>{w('Remove timeline', '移除时间线')}</button>
+      </div>
+      <div className="wl-grid">
+        <div className="wl-scroll" dir="ltr">
+          <div className="wl-board" style={{ width: 160 + song.bars * zoom }}>
+            <div className="wl-lane wl-ruler">
+              <b>{w('Tracks')}</b>
+              {Array.from({ length: song.bars }, (_, i) => (
+                <button style={{ width: zoom }} key={i} onClick={() => seek(i * 16)}>
+                  {i + 1}
+                </button>
+              ))}
+            </div>
+            {lanes.map((row, i) => (
+              <div
+                key={row.id}
+                className={'wl-lane ' + (l === row ? 'active' : '')}
+                style={
+                  {
+                    '--cell': zoom + 'px',
+                    '--tone': 'hsl(' + [214, 154, 268, 29, 346, 183][i % 6] + ' 75% 49%)',
+                  } as React.CSSProperties
+                }
+              >
+                <div className="wl-name">
+                  <button onClick={() => choose(row, row.clips[0])}>
+                    <b>
+                      {row.locked ? '● ' : row.frozen ? '❄ ' : ''}
+                      {row.name}
+                    </b>
+                  </button>
+                  <div className="wl-row">
+                    {(['mute', 'solo'] as const).map((key) => (
+                      <button
+                        key={key}
+                        className={row[key] ? 'selected' : ''}
+                        disabled={row.locked}
+                        onClick={() => change({ [key]: !row[key] }, row)}
+                      >
+                        {key === 'mute' ? 'M' : 'S'}
+                      </button>
+                    ))}
+                    <small>{label(row.source)}</small>
+                  </div>
+                </div>
+                <div
+                  className="wl-events"
+                  onDoubleClick={(e) => {
+                    if (e.target !== e.currentTarget || row.locked || row.frozen || row.source === 'group')
+                      return
+                    const at = Math.floor(e.nativeEvent.offsetX / zoom) * 16
+                    const next = makeClip(at, Math.min(16, span - at))
+                    choose(row, next)
+                    change({ clips: [...row.clips, next] }, row)
+                  }}
+                >
+                  {row.clips.map((event, j) => (
+                    <button
+                      key={event.id}
+                      title={row.name}
+                      className={'wl-event ' + (event === c ? 'current' : '')}
+                      style={{
+                        left: (event.at * zoom) / 16,
+                        width: Math.max(4, (event.length * zoom) / 16 - 1),
+                      }}
+                      onPointerDown={(e) => dragClip(e, row, event)}
+                      onPointerMove={(e) => moveClip(e, row, event)}
+                      onPointerUp={(e) => dropClip(e, row, event, true)}
+                      onLostPointerCapture={(e) => dropClip(e, row, event, false)}
+                      onClick={() => choose(row, event)}
+                    >
+                      <span>
+                        {row.name} · {event.samples.length ? 'T' + (event.take + 1) : j + 1}
+                      </span>
+                      <Preview c={event} l={row} p={p} />
+                      {!row.locked && !row.frozen && (
+                        <>
+                          <i className="wl-edge left" />
+                          <i className="wl-edge right" />
+                        </>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <i className="wl-needle" style={{ left: 160 + (position / 16) * zoom }} />
+          </div>
+        </div>
+        {l && (
+          <aside className="wl-details">
+            <div className="wl-row">
+              <input
+                aria-label={w('Track name')}
+                key={l.id + l.name}
+                defaultValue={l.name}
+                disabled={l.locked}
+                onBlur={(e) => {
+                  if (e.target.value !== l.name) change({ name: e.target.value })
+                }}
+              />
+              <button title={w('Lock')} onClick={() => change({ locked: !l.locked })}>
+                {l.locked ? <Lock size={15} /> : <Unlock size={15} />}
+              </button>
+              <button
+                title={w('Delete')}
+                disabled={l.locked}
+                onClick={() => update(lanes.filter((r) => r !== l))}
+              >
+                <Trash2 size={15} />
+              </button>
+            </div>
+            <fieldset disabled={l.locked}>
+              <div className="wl-fields">
+                <Numeric name={w('Level')} value={l.volume} max={2} save={(volume) => change({ volume })} />
+                <Numeric name={w('Pan')} value={l.pan} min={-1} save={(pan) => change({ pan })} />
+                {(['parent', 'send'] as const).map((key) => (
+                  <label key={key}>
+                    {key === 'send' ? w('Send') : w('Group')}
+                    <select
+                      value={l[key] ?? ''}
+                      onChange={(e) => change({ [key]: e.target.value || undefined })}
+                    >
+                      <option value="">{w('None')}</option>
+                      {groups.map((g) => (
+                        <option value={g.id} key={g.id}>
+                          {g.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+                {l.send && (
+                  <Numeric
+                    name={w('Send')}
+                    value={l.sendGain ?? 0.25}
+                    save={(sendGain) => change({ sendGain })}
+                  />
+                )}
+              </div>
+              <div className="wl-row">
+                {l.source !== 'group' && (
+                  <button
+                    onClick={() =>
+                      l.frozen
+                        ? change({ frozen: undefined })
+                        : run(async () => {
+                            const buf = await renderSong(p, { lane: l.id, rawLane: true })
+                            change({
+                              frozen: await storeSample(l.name + ' · freeze', encodeWav(buf, 0, true), true),
+                            })
+                          })
+                    }
+                  >
+                    <Snowflake size={13} />
+                    {l.frozen ? w('Unfreeze', '解冻') : w('Freeze track', '冻结轨道')}
+                  </button>
+                )}
+                <button
+                  onClick={() =>
+                    run(async () =>
+                      download(encodeWav(await renderSong(p, { lane: l.id }), 0, true), l.name + '.wav'),
+                    )
+                  }
+                >
+                  {w('Export stem', '导出分轨')}
+                </button>
+              </div>
+              <details>
+                <summary>
+                  {w('Automation')} · {points.length}
+                </summary>
+                <select
+                  aria-label={w('Automation')}
+                  value={curve}
+                  onChange={(e) => setCurve(e.target.value as typeof curve)}
+                >
+                  <option value="automation">{w('Level')}</option>
+                  <option value="panAutomation">{w('Pan')}</option>
+                  <option value="sendAutomation">{w('Send')}</option>
+                </select>
+                {points.map((v, i) => (
+                  <div key={v.step} className="wl-row">
+                    <Numeric
+                      name={String(v.step)}
+                      value={v.value}
+                      min={curve === 'panAutomation' ? -1 : 0}
+                      max={curve === 'automation' ? 2 : 1}
+                      save={(value) =>
+                        change({ [curve]: points.map((q, k) => (k === i ? { ...v, value } : q)) })
+                      }
+                    />
+                    <button onClick={() => change({ [curve]: points.filter((q) => q !== v) })}>{'−'}</button>
+                  </div>
+                ))}
+                <button
+                  onClick={() =>
+                    change({
+                      [curve]: [
+                        ...points.filter((x) => x.step !== Math.floor(position)),
+                        {
+                          step: Math.floor(position),
+                          value:
+                            curve === 'automation'
+                              ? 1
+                              : curve === 'panAutomation'
+                                ? l.pan
+                                : (l.sendGain ?? 0.25),
+                        },
+                      ].sort((a, b) => a.step - b.step),
+                    })
+                  }
+                >
+                  {w('Add at playhead', '在播放头添加')}
+                </button>
+              </details>
+            </fieldset>
+            <fieldset disabled={locked}>
+              {l.source !== 'group' && (
+                <div className="wl-row">
+                  <button
+                    onClick={() => {
+                      const b = makeClip(Math.floor(position), Math.min(16, span - Math.floor(position)))
+                      choose(l, b)
+                      change({ clips: [...l.clips, b] })
+                    }}
+                  >
+                    {w('Add clip', '新建片段')}
+                  </button>
+                  <label className="wl-file">
+                    {w('Import takes', '导入多遍录音')}
+                    <input
+                      hidden
+                      type="file"
+                      accept="audio/*"
+                      multiple
+                      onChange={(e) => {
+                        const fs = Array.from(e.target.files ?? [])
+                        if (fs.length) run(() => insertTake(fs))
+                        e.target.value = ''
+                      }}
+                    />
+                  </label>
+                  <TakeRecorder done={(f) => run(() => insertTake([f]))} fail={fail} />
+                </div>
+              )}
+              {c && (
+                <>
+                  <h4>
+                    {w('Clip')} · {Math.round(c.at * 100) / 100}
+                    {' → '}
+                    {Math.round((c.at + c.length) * 100) / 100}
+                  </h4>
+                  <div className="wl-fields">
+                    {(['at', 'length', 'offset', 'stretch', 'gain', 'fadeIn', 'fadeOut'] as const).map(
+                      (key, i) => (
+                        <Numeric
+                          key={key}
+                          name={w(
+                            ['Start', 'Length', 'Offset', 'Stretch', 'Gain', 'Fade in', 'Fade out'][i],
+                            ['起始步', '长度', '素材偏移', '拉伸倍率', '增益', '淡入', '淡出'][i],
+                          )}
+                          value={c[key]}
+                          min={key === 'stretch' ? 0.25 : key === 'length' ? 0.01 : 0}
+                          max={key === 'stretch' ? 4 : key === 'gain' ? 2 : span}
+                          save={(v) => modify({ [key]: v })}
+                        />
+                      ),
+                    )}
+                    <button
+                      className={c.reverse ? 'selected' : ''}
+                      onClick={() => modify({ reverse: !c.reverse })}
+                    >
+                      {w('Reverse')}
+                    </button>
+                  </div>
+                  <div className="wl-row">
+                    <button title={w('Duplicate')} disabled={c.at + 2 * c.length > span} onClick={copy}>
+                      <Copy size={14} />
+                    </button>
+                    <button title={w('Delete clip')} onClick={() => splice()}>
+                      <Trash2 size={14} />
+                    </button>
+                    <button
+                      onClick={() => {
+                        try {
+                          splice(...splitClip(c, at))
+                        } catch (e) {
+                          fail(String(e))
+                        }
+                      }}
+                    >
+                      <Scissors size={14} />
+                      {w('Cut at', '切分步')}
+                    </button>
+                    <Numeric name="" value={at} step={1} max={span} save={setAt} />
+                  </div>
+                  {c.samples.length > 0 && (
+                    <>
+                      <select value={c.take} onChange={(e) => modify({ take: +e.target.value })}>
+                        {c.samples.map((s, i) => (
+                          <option key={s + i} value={i}>
+                            {w('Take')} {i + 1}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="wl-fields">
+                        <Numeric name={w('From')} value={start} max={span} save={setStart} />
+                        <Numeric name={w('To')} value={end} max={span} save={setEnd} />
+                        <Numeric
+                          name={w('Take')}
+                          value={take + 1}
+                          min={1}
+                          step={1}
+                          max={c.samples.length}
+                          save={(v) => pick(v - 1)}
+                        />
+                        <button
+                          onClick={() => {
+                            try {
+                              splice(...compTake(c, start, end, take))
+                            } catch (e) {
+                              fail(String(e))
+                            }
+                          }}
+                        >
+                          {w('Comp region', '拼选片段')}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </>
+              )}
+              {l.source !== 'group' && (
+                <>
+                  <details open>
+                    <summary>{w('Instrument')}</summary>
+                    <div className="wl-fields">
+                      <select
+                        aria-label={w('Source')}
+                        value={l.source}
+                        onChange={(e) => change({ source: e.target.value as Lane['source'] })}
+                      >
+                        {laneSources
+                          .filter((s) => s !== 'group')
+                          .map((s) => (
+                            <option key={s} value={s}>
+                              {label(s)}
+                            </option>
+                          ))}
+                      </select>
+                      <select
+                        aria-label={w('Articulation')}
+                        value={l.style}
+                        onChange={(e) => change({ style: e.target.value as Lane['style'] })}
+                      >
+                        {styles.map((s, i) => (
+                          <option key={s} value={s}>
+                            {w(
+                              title(s),
+                              [
+                                '自然',
+                                '轻柔',
+                                '断奏',
+                                '连奏',
+                                '拨弦',
+                                '扫弦',
+                                '滑音',
+                                '锤弦',
+                                '勾弦',
+                                '闷音',
+                                '拨片',
+                                '击弦',
+                                '分弓',
+                                '气声',
+                              ][i],
+                            )}
+                          </option>
+                        ))}
+                      </select>
+                      {l.source === 'drumRoom' &&
+                        (['bleed', 'overhead', 'openness'] as const).map((k, i) => (
+                          <Numeric
+                            key={k}
+                            name={w(title(k), ['串音', '顶置话筒', '踩镲开度'][i])}
+                            value={l[k] ?? [0.12, 0.45, 0.6][i]}
+                            save={(v) => change({ [k]: v })}
+                          />
+                        ))}
+                      {(['human', 'room', 'pedal', 'position', 'noise'] as const).map((k, i) => (
+                        <Numeric
+                          key={k}
+                          name={w(title(k), ['人性化', '房间', '踏板', '演奏位置', '离键噪声'][i])}
+                          value={l[k]}
+                          save={(v) => change({ [k]: v })}
+                        />
+                      ))}
+                    </div>
+                    <label className="wl-file">
+                      {w('Release sample', '离键采样')}
+                      <input
+                        hidden
+                        type="file"
+                        accept="audio/*"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0]
+                          if (f) run(async () => change({ releaseSample: await storeSample(f.name, f) }))
+                        }}
+                      />
+                    </label>
+                    <div className="wl-row">
+                      <Numeric
+                        name={w('Program')}
+                        value={program + 1}
+                        min={1}
+                        step={1}
+                        max={1024}
+                        save={(v) => programId(v - 1)}
+                      />
+                      <label className="wl-file">
+                        {l.bank?.name ?? 'SFZ / SF2 / WAV'}
+                        <input
+                          hidden
+                          type="file"
+                          multiple
+                          onChange={(e) => {
+                            const files = Array.from(e.target.files ?? [])
+                            if (files.length)
+                              run(async () => {
+                                const kit = await inspectBank(files)
+                                if (!kit.programs[program]) throw Error('Program 1–' + kit.programs.length)
+                                change({
+                                  bank: await installBank(await kit.load(program)),
+                                  source: 'sample',
+                                  from: l.from ?? 'lead',
+                                })
+                              })
+                            e.target.value = ''
+                          }}
+                        />
+                      </label>
+                      {l.bank && <button onClick={() => change({ bank: undefined })}>{w('Remove')}</button>}
+                    </div>
+                  </details>
+                  {c && !c.samples.length && !['mix', 'bass', 'lead', 'drums', 'pad'].includes(l.source) && (
+                    <details>
+                      <summary>
+                        {w('Notes')} · {c.notes.length}
+                      </summary>
+                      <select
+                        value={l.from ?? ''}
+                        onChange={(e) => change({ from: (e.target.value as Lane['from']) || undefined })}
+                      >
+                        <option value="">{w('None')}</option>
+                        {p.tracks.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        onClick={() =>
+                          modify({
+                            localNotes: true,
+                            notes: sourceNotes(p, l, { ...c, localNotes: false, notes: [] }),
+                          })
+                        }
+                      >
+                        {w('Copy notes', '复制音符')}
+                      </button>
+                      {(c.localNotes || c.notes.length > 0) && (
+                        <button onClick={() => modify({ notes: [], localNotes: false })}>
+                          {w('Follow source', '跟随源轨')}
+                        </button>
+                      )}
+                      <div className="wl-fields">
+                        <Numeric name={w('Step')} max={span} value={at} save={setAt} />
+                        <Numeric
+                          name={noteName(pitch)}
+                          value={pitch}
+                          min={21}
+                          max={108}
+                          step={1}
+                          save={setPitch}
+                        />
+                        <Numeric name={w('Length')} min={0.01} max={span} value={length} save={setLength} />
+                        <Numeric name={w('Velocity')} min={0.01} value={velocity} save={setVelocity} />
+                      </div>
+                      <button
+                        onClick={() =>
+                          modify({
+                            localNotes: true,
+                            notes: [...sourceNotes(p, l, c), { step: at, pitch, length, velocity }],
+                          })
+                        }
+                      >
+                        {w('Add note')}
+                      </button>
+                      {c.notes.map((n, i) => (
+                        <div className="wl-row" key={i}>
+                          <small>
+                            {n.step} · {noteName(n.pitch)} · {n.length}
+                          </small>
+                          <button
+                            onClick={() =>
+                              modify({ localNotes: true, notes: c.notes.filter((x) => x !== n) })
+                            }
+                          >
+                            {'−'}
+                          </button>
+                        </div>
+                      ))}
+                    </details>
+                  )}
+                </>
+              )}
+              <details open>
+                <summary>
+                  {w('Effects')} · {l.chain.length}
+                </summary>
+                <RackTools
+                  lanes={lanes.filter((n) => n !== l)}
+                  chain={l.chain}
+                  save={(chain) => change({ chain })}
+                />
+              </details>
+            </fieldset>
+          </aside>
+        )}
+      </div>
+    </div>
+  )
+}

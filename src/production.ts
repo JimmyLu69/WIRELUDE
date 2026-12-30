@@ -1,0 +1,335 @@
+import { z } from 'zod'
+import { instrumentSchema } from './voices-regions.ts'
+import { IDS, type Project } from './types.ts'
+const number = (a: number, b: number) => z.number().finite().min(a).max(b)
+const unit = number(0, 1)
+const name = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .regex(/^[^\x00-\x1f]+$/)
+const id = z.string().regex(/^[\w-]{1,80}$/)
+export const processorNames = [
+  'equalizer',
+  'resonance',
+  'transient',
+  'sidechain',
+  'saturation',
+  'amp',
+  'freeze',
+  'reverb',
+  'phase',
+  'compressor',
+  'master',
+] as const
+export const voices = [
+  'piano',
+  'guitar',
+  'electricBass',
+  'strings',
+  'winds',
+  'drumRoom',
+  'membrane',
+  'pipe',
+  'violin',
+  'cello',
+  'harp',
+  'trumpet',
+] as const
+export const styles = [
+  'natural',
+  'soft',
+  'staccato',
+  'legato',
+  'pizzicato',
+  'strum',
+  'slide',
+  'hammer',
+  'pull',
+  'mute',
+  'pick',
+  'slap',
+  'bow',
+  'breath',
+] as const
+export const processorSchema = z
+  .object({
+    kind: z.enum(processorNames),
+    amount: unit,
+    frequency: number(20, 18000).optional(),
+    gain: number(-18, 18).optional(),
+    key: id.optional(),
+    bypass: z.boolean().optional(),
+    delay: number(-50, 50).optional(),
+    invert: z.boolean().optional(),
+    at: number(0, 600).optional(),
+    mic: unit.optional(),
+    cabinet: z.enum(['open', 'closed', 'bright']).optional(),
+  })
+  .strict()
+export type Processor = z.infer<typeof processorSchema>
+const chain = z.array(processorSchema).max(24)
+export const laneSources = ['mix', ...IDS, 'sample', 'group', ...voices] as const
+const note = z
+  .object({
+    pitch: number(21, 108).int(),
+    step: number(0, 16384),
+    length: number(0.01, 16384),
+    velocity: number(0.001, 1),
+    style: z.enum(styles).optional(),
+  })
+  .strict()
+const clipSchema = z
+  .object({
+    id,
+    at: number(0, 16384),
+    length: number(0.01, 16384),
+    offset: number(0, 16384),
+    stretch: number(0.25, 4),
+    gain: number(0, 2),
+    fadeIn: number(0, 16384),
+    fadeOut: number(0, 16384),
+    take: number(0, 127).int(),
+    reverse: z.boolean().optional(),
+    samples: z.array(id).max(128),
+    notes: z.array(note).max(8192),
+    localNotes: z.boolean().optional(),
+  })
+  .strict()
+export const regionSchema = z
+  .object({
+    op: z.literal('region'),
+    lane: id,
+    clip: id,
+    from: number(0, 16384),
+    to: number(0, 16384),
+    notes: z.array(note).max(8192),
+  })
+  .strict()
+export type RegionEdit = z.infer<typeof regionSchema>
+export function sourceNotes(p: Project, l: Lane, c: Clip): PerformanceNote[] {
+  if (c.localNotes || c.notes.length) return c.notes
+  return (
+    p.tracks
+      .find((t) => t.id === l.from)
+      ?.notes.map(({ pitch, step, length, velocity }) => ({ pitch, step, length, velocity })) ?? []
+  )
+}
+export function replaceRegion(p: Project, edit: RegionEdit) {
+  const l = p.production?.timeline?.lanes.find((l) => l.id === edit.lane)
+  const c = l?.clips.find((c) => c.id === edit.clip)
+  if (
+    !l ||
+    !c ||
+    c.samples.length ||
+    l.frozen ||
+    l.locked ||
+    (!voices.some((v) => v === l.source) && !l.bank)
+  )
+    throw Error('Choose an unlocked instrument clip')
+  const inside = (n: PerformanceNote) => n.step >= edit.from && n.step < edit.to
+  if (
+    edit.from >= edit.to ||
+    edit.from < c.offset ||
+    edit.to > c.offset + c.length / c.stretch + 1e-6 ||
+    !edit.notes.every(inside)
+  )
+    throw Error('Choose a source range within this clip')
+  const notes = [...sourceNotes(p, l, c).filter((n) => !inside(n)), ...edit.notes].sort(
+    (a, b) => a.step - b.step || a.pitch - b.pitch,
+  )
+  if (notes.length > 8192) throw Error('Too many notes')
+  c.notes = notes
+  c.localNotes = true
+}
+const laneSchema = z
+  .object({
+    id,
+    name,
+    source: z.enum(laneSources),
+    from: z.enum(IDS).optional(),
+    parent: id.optional(),
+    volume: number(0, 2),
+    pan: number(-1, 1),
+    mute: z.boolean(),
+    solo: z.boolean(),
+    locked: z.boolean(),
+    clips: z.array(clipSchema).max(4096),
+    chain,
+    style: z.enum(styles),
+    human: unit,
+    pedal: unit,
+    room: unit,
+    position: unit,
+    noise: unit,
+    bleed: unit.optional(),
+    openness: unit.optional(),
+    overhead: unit.optional(),
+    automation: z.array(z.object({ step: number(0, 16384), value: number(0, 2) }).strict()).max(4096),
+    panAutomation: z
+      .array(z.object({ step: number(0, 16384), value: number(-1, 1) }).strict())
+      .max(4096)
+      .optional(),
+    sendAutomation: z
+      .array(z.object({ step: number(0, 16384), value: unit }).strict())
+      .max(4096)
+      .optional(),
+    frozen: id.optional(),
+    releaseSample: id.optional(),
+    send: id.optional(),
+    sendGain: unit.optional(),
+    bank: instrumentSchema.optional(),
+  })
+  .strict()
+export type Lane = z.infer<typeof laneSchema>
+export type Clip = z.infer<typeof clipSchema>
+export type PerformanceNote = z.infer<typeof note>
+export const productionSchema = z
+  .object({
+    master: chain,
+    timeline: z
+      .object({ bars: number(1, 1024).int(), lanes: z.array(laneSchema) })
+      .strict()
+      .optional(),
+  })
+  .strict()
+  .superRefine(({ timeline, master }, ctx) => {
+    const lanes = timeline?.lanes ?? [],
+      map = new Map(lanes.map((l) => [l.id, l]))
+    const fail = (message: string) => ctx.addIssue({ code: 'custom', message })
+    if (map.size !== lanes.length) fail('Duplicate track ID')
+    const clips = new Set<string>()
+    for (const l of lanes) {
+      if (l.source === 'group' && l.frozen) fail('Freeze individual tracks before grouping')
+      if (l.source === 'group' && l.clips.length) fail('Groups cannot contain clips')
+      for (const route of [l.parent, l.send])
+        if (route && map.get(route)?.source !== 'group') fail('Missing group')
+
+      for (const c of l.clips) {
+        if (clips.has(c.id)) fail('Duplicate clip ID')
+        clips.add(c.id)
+        if (c.at + c.length > timeline!.bars * 16 + 1e-6) fail('Clip exceeds the song')
+        if (c.take >= Math.max(1, c.samples.length)) fail('Missing take')
+      }
+      if (
+        [l.automation, l.panAutomation, l.sendAutomation].some((points) =>
+          points?.some((v, i) => v.step > timeline!.bars * 16 || (i && points[i - 1].step >= v.step)),
+        )
+      )
+        fail('Check automation range and order')
+    }
+    for (const fx of [...master, ...lanes.flatMap((l) => l.chain)])
+      if (fx.key && !map.has(fx.key)) fail('Missing sidechain source')
+    try {
+      laneOrder(lanes)
+    } catch {
+      fail('Circular group or sidechain')
+    }
+  })
+export type Production = z.infer<typeof productionSchema>
+export function laneOrder(lanes: Lane[]) {
+  const out: Lane[] = [],
+    pending = new Map(lanes.map((l) => [l.id, new Set(l.chain.flatMap((f) => (f.key ? [f.key] : [])))]))
+  for (const lane of lanes) for (const id of [lane.parent, lane.send]) if (id) pending.get(id)?.add(lane.id)
+  while (pending.size) {
+    const len = pending.size
+    for (const lane of lanes) {
+      const deps = pending.get(lane.id)
+      if (!deps || Array.from(deps).some((id) => pending.has(id))) continue
+      out.push(lane)
+      pending.delete(lane.id)
+    }
+    if (len === pending.size) throw Error('Circular routing')
+  }
+  return out
+}
+export function makeClip(at: number, length: number): Clip {
+  return {
+    id: crypto.randomUUID(),
+    at,
+    length,
+    offset: 0,
+    stretch: 1,
+    gain: 1,
+    fadeIn: 0,
+    fadeOut: 0,
+    take: 0,
+    samples: [],
+    notes: [],
+  }
+}
+export function makeLane(source: Lane['source'], name: string = source): Lane {
+  return {
+    id: crypto.randomUUID(),
+    source,
+    name,
+    volume: 1,
+    pan: 0,
+    mute: false,
+    solo: false,
+    locked: false,
+    clips: [],
+    chain: [],
+    style: 'natural',
+    human: 0,
+    pedal: 0.35,
+    room: 0.2,
+    position: 0.45,
+    noise: 0.12,
+    automation: [],
+  }
+}
+export function splitClip(clip: Clip, cut: number): [Clip, Clip] {
+  const left = cut - clip.at,
+    right = clip.length - left
+  if (left < 0.01 || right < 0.01) throw Error('Cut inside the clip')
+  return [
+    { ...clip, length: left, offset: clip.offset + (clip.reverse ? right / clip.stretch : 0), fadeOut: 0 },
+    {
+      ...clip,
+      id: crypto.randomUUID(),
+      at: cut,
+      length: right,
+      offset: clip.offset + (clip.reverse ? 0 : left / clip.stretch),
+      fadeIn: 0,
+    },
+  ]
+}
+export function compTake(c: Clip, from: number, to: number, take: number) {
+  if (from < c.at || to > c.at + c.length || to <= from || !c.samples[take])
+    throw Error('Choose a region within this take')
+  const [a, b] = from === c.at ? [null, c] : splitClip(c, from)
+  const [body, tail] = to === c.at + c.length ? [b, null] : splitClip(b, to)
+  return [...(a ? [a] : []), { ...body, take }, ...(tail ? [tail] : [])]
+}
+export function productionSamples(p?: Project) {
+  return (
+    p?.production?.timeline?.lanes.flatMap((l) =>
+      [
+        ...l.clips.flatMap((c) => c.samples),
+        ...(l.bank?.zones ?? []).map((z) => z.sample),
+        l.frozen,
+        l.releaseSample,
+      ].filter((v): v is string => !!v),
+    ) ?? []
+  )
+}
+export function checkProductionEdit(p: Project, value: Production | undefined, studio: boolean) {
+  const before = p.production?.timeline,
+    after = value?.timeline
+  for (const l of before?.lanes ?? []) {
+    const next = after?.lanes.find((n) => n.id === l.id)
+    if (!studio && l.locked !== !!next?.locked) throw Error('Only the studio can change track locks')
+    if (l.locked && (!next || JSON.stringify({ ...l, locked: next.locked }) !== JSON.stringify(next)))
+      throw Error(l.name + ' is locked')
+  }
+  if (!studio && after?.lanes.some((l) => l.locked && !before?.lanes.some((n) => n.id === l.id)))
+    throw Error('Cannot add a locked track')
+}
+export function initialSong(p: Project, bars = 16) {
+  const l = makeLane('mix', p.name)
+  const size = Math.min(bars, p.patch?.bars ?? 8) * 16
+  for (let i = 0; i < bars * 16; i += size) l.clips.push(makeClip(i, Math.min(size, bars * 16 - i)))
+  return { bars, lanes: [l] }
+}

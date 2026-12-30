@@ -214,12 +214,34 @@ class Guard extends AudioWorkletProcessor {
     this.pairs = [createGuard(sampleRate)]
     this.count = 0
     this.clock = createFrameTracker(sampleRate, options.processorOptions.createdAtFrame)
-    this.port.onmessage=()=>{this.closed=true}
+    this.port.onmessage=({data})=>{
+      if(data==='arm'){
+       this.capture=[new Float32Array(sampleRate*2),new Float32Array(sampleRate*2)]
+       this.head=0;this.until=-1
+      }else if(data==='disarm')this.capture=null
+      else if(data==='save'&&this.capture)this.until=0
+      else if(data==='dispose')this.closed=true
+    }
   }
   process(inputs,outputs){
     if(this.closed)return false
     const out = outputs[0], n = out[0].length
+    const gaps=this.clock.counts.gaps
     this.clock.observe(currentFrame, n)
+    if(this.capture){
+     const [l,r]=this.capture,size=l.length
+     for(let i=0;i<n;i++){
+      const x=inputs[0][0]?.[i]??0,y=inputs[0][1]?.[i]??x
+      l[this.head]=Number.isFinite(x)?x:0;r[this.head]=Number.isFinite(y)?y:0
+      this.head=(this.head+1)%size
+      if(this.until<0&&(!Number.isFinite(x+y)||Math.max(Math.abs(x),Math.abs(y))>=1||gaps!==this.clock.counts.gaps))this.until=sampleRate
+      if(this.until===0){
+       this.port.postMessage({capture:this.capture,head:this.head,frame:currentFrame+i+1},[l.buffer,r.buffer])
+       this.capture=null;break
+      }
+      if(this.until>0)this.until--
+     }
+    }
     for(let c=0;c<out.length;c+=2){
       const guard = this.pairs[c/2] ??= createGuard(sampleRate)
       guard.block(inputs[0][c], inputs[0][c+1] || inputs[0][c], out[c], out[c+1] || out[c], n)
@@ -286,6 +308,7 @@ export function protectMonitor(ctx: AudioContext, source: AudioNode, destination
     lastTime = -Infinity,
     lastFrame = 0
   let attached: AudioWorkletNode | undefined
+  let receive: ((b: AudioBuffer, end: number) => void) | undefined
   function detach() {
     if (!attached) return
     source.disconnect(attached)
@@ -317,6 +340,17 @@ export function protectMonitor(ctx: AudioContext, source: AudioNode, destination
         processorOptions: { createdAtFrame: Math.round(ctx.currentTime * ctx.sampleRate) },
       })
       node.port.onmessage = ({ data }) => {
+        if (data.capture) {
+          const buffer = ctx.createBuffer(2, data.capture[0].length, ctx.sampleRate)
+          data.capture.forEach((x: Float32Array, i: number) => {
+            const out = buffer.getChannelData(i)
+            out.set(x.subarray(data.head))
+            out.set(x.subarray(0, data.head), x.length - data.head)
+          })
+          receive?.(buffer, data.frame / ctx.sampleRate)
+          receive = undefined
+          return
+        }
         const now = performance.now()
         if (data.overloads > 0) warningUntil = now + 2000
         status.truePeak = data.truePeak
@@ -342,6 +376,11 @@ export function protectMonitor(ctx: AudioContext, source: AudioNode, destination
   return {
     ready,
     configure,
+    capture(action: 'arm' | 'save' | 'disarm', cb?: typeof receive) {
+      if (!attached) throw Error('Start playback with output protection first')
+      if (action !== 'save') receive = cb
+      attached.port.postMessage(action)
+    },
     read() {
       const now = performance.now()
       status.warning = now < warningUntil

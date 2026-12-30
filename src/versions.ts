@@ -1,0 +1,115 @@
+import { applyEdits } from './core.ts'
+import { changes } from './cherry.ts'
+import type { Edit, Project } from './types.ts'
+
+export type Version = {
+  id: string
+  parent?: string
+  author: string
+  label: string
+  time: number
+  revision: number
+  project: Project
+  auto?: boolean
+}
+export type VersionInfo = Omit<Version, 'project'>
+export function addVersion(
+  tree: Version[],
+  project: Project,
+  input: { parent?: string; label: string; author: string; revision: number; auto?: boolean },
+) {
+  if (input.parent && !tree.some((v) => v.id === input.parent)) throw Error('Unknown parent')
+  const entry = { ...input, id: crypto.randomUUID(), time: Date.now(), project }
+  const list = [...tree.map((v) => ({ ...v })), entry]
+  if (list.filter((v) => v.auto).length > 48) {
+    const victim = list.find((v) => v.auto && !list.some((x) => !x.auto && x.parent === v.id))
+    if (victim) {
+      for (const row of list) if (row.parent === victim.id) row.parent = victim.parent
+      list.splice(list.indexOf(victim), 1)
+    }
+  }
+  return list
+}
+// Independent lanes and distinct fields on a single lane can converge. Ordered
+// effect chains and the notes in a clip stay atomic.
+function mergeSong(base: Project, remote: Project, local: Project, conflicts: string[]): Edit | undefined {
+  const b = base.production,
+    r = remote.production,
+    l = local.production
+  const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  if (equal(r, l)) return
+  if (!l || !r || !b || !!l.timeline !== !!b.timeline || !!r.timeline !== !!b.timeline) {
+    conflicts.push('project:production')
+    return
+  }
+  const choose = <T>(id: string, source: T, current: T, next: T): T => {
+    if (equal(source, next) || equal(next, current)) return current
+    if (equal(source, current)) return next
+    conflicts.push(id)
+    return current
+  }
+  const value = structuredClone(l)
+  value.master = choose('master', b.master, l.master, r.master)
+  if (b.timeline && r.timeline && l.timeline && value.timeline) {
+    value.timeline.bars = choose('bars', b.timeline.bars, l.timeline.bars, r.timeline.bars)
+    const [before, ours, theirs] = [b.timeline, l.timeline, r.timeline].map(
+      (t) => new Map(t.lanes.map((v) => [v.id, v])),
+    )
+    value.timeline.lanes = []
+    for (const id of new Set([...ours.keys(), ...theirs.keys()])) {
+      const a = before.get(id),
+        c = ours.get(id),
+        d = theirs.get(id)
+      if (c?.locked && !equal(a, d) && !equal(c, d)) {
+        conflicts.push(id + ':locked')
+        continue
+      }
+      if (!a || !c || !d) {
+        const lane = choose(id, a, c, d)
+        if (lane) value.timeline.lanes.push(lane)
+        continue
+      }
+      const lane = { ...c }
+      for (const key of new Set([...Object.keys(a), ...Object.keys(c), ...Object.keys(d)]) as Set<
+        keyof typeof a
+      >) {
+        Object.assign(lane, { [key]: choose(id + ':' + key, a[key], c[key], d[key]) })
+      }
+      value.timeline.lanes.push(lane)
+    }
+  }
+  if (!equal(value, l)) return { op: 'production', value }
+}
+export function mergeVersion(base: Project, target: Project, current: Project) {
+  const local = changes(base, current),
+    remote = changes(base, target)
+  const equal = (a: Edit, b: Edit) => JSON.stringify(a) === JSON.stringify(b)
+  const patch = (id: string) => id.startsWith('mod:') || id === 'project:patch' || id === 'project:harmony'
+  const edits: Edit[] = [],
+    conflicts: string[] = []
+  for (const r of remote) {
+    if (r.track !== 'project' && current.tracks.some((t) => t.id === r.track && t.locked)) {
+      conflicts.push(r.id)
+      continue
+    }
+    const own = local.find(
+      (l) =>
+        l.id === r.id ||
+        ((l.id === 'project:patch' || r.id === 'project:patch') && patch(r.id) && patch(l.id)),
+    )
+    if (own && r.edit.op === 'production') {
+      const edit = mergeSong(base, target, current, conflicts)
+      if (edit) edits.push(edit)
+    } else if (!own) edits.push(r.edit)
+    else if (!equal(own.edit, r.edit)) conflicts.push(r.id)
+  }
+  if (!conflicts.length && edits.length) {
+    try {
+      applyEdits(current, edits)
+    } catch (error) {
+      conflicts.push(error instanceof Error ? error.message : 'Incompatible changes')
+    }
+  }
+  if (conflicts.length) edits.length = 0
+  return { edits, conflicts }
+}

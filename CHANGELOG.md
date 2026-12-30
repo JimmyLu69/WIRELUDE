@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## [1.0.0] - 2026-12-30
+
+Open [Production](docs/production.md) from the project menu. Existing projects keep the original four-part editor and patch engine. The optional timeline and processor racks are stored in an additive project field.
+
+### Added
+
+- Arrange up to five minutes with instrument, sample, pattern, mix and nested group lanes. Move, trim, reverse, stretch and split clips, combine takes, automate levels, sends and pans, freeze tracks and export stems or portable projects.
+- Play twelve recorded and modeled voices including pedal resonance, string articulations, room and overhead controls, custom key releases and local SFZ or SF2 banks. Eleven rack processors cover spectral work, dynamics, space, phase and amplifier modeling.
+- Compare three loudness-matched mixes with measured peak limits, reference statistics and local preferences. Inspect module, track and processor outputs, profile upstream paths and capture two seconds of internal monitoring around a fault.
+- Create concurrent agent branches, preview three-way merges and edit individual clip regions. Seven new MCP tools extend the previous listening and draft workflow. Optional phone control starts separately with `npm run remote`.
+
+### Fixed
+
+- Separate worklet clock resynchronization from gaps and device-reported underruns. Capture never starts automatically.
+- Keep a cleared instrument clip silent even when its original source contains notes. Replacing a production track respects locks and revision checks.
+
+### Limits
+
+The production renderer prints audio before playback. Live inputs and native effects need recording or bypass for that path. Agent rendering and three-way mix comparisons support up to 90 seconds. The browser owns private audio assets. Some advanced labels fall back to English.
+
 ## [0.7.0] - 2026-12-30
 
 Open **Mix check** from the Agent panel, then choose **Analyze audio**. Compare levels, see which sounds overlap and audition the result at matched loudness. Open an existing proposal to compare it with the original. Without a proposal, WIRELUDE tries level changes and measures each new render before offering a draft.
@@ -119,6 +139,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[1.0.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v1.0.0
 [0.7.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.7.0
 [0.6.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.6.0
 [0.5.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v0.5.0

@@ -114,6 +114,18 @@ function noteDelta(before: Note[], after: Note[]) {
 /** Compare two valid project snapshots. IDs stay stable when the selection is filtered. */
 export function changes(before: Project, after: Project): Change[] {
   const result: Change[] = []
+  if (JSON.stringify(before.production) !== JSON.stringify(after.production))
+    result.push({
+      id: 'project:production',
+      track: 'project',
+      label: 'Production',
+      detail:
+        (after.production?.timeline?.lanes.length ?? 0) +
+        ' tracks · ' +
+        (after.production?.master.length ?? 0) +
+        ' processors',
+      edit: { op: 'production', value: after.production ?? null },
+    })
   if (JSON.stringify(before.patch) !== JSON.stringify(after.patch)) {
     // Topology and routing form one atomic decision. Independent tweaks stay selectable.
     const layout = (p: Project) =>

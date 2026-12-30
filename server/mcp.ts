@@ -1,4 +1,7 @@
-import { listenSchema, listen } from './render.ts'
+import { listenSchema, listen, analyzeStudio } from './render.ts'
+import { request } from './client.ts'
+import { designSound } from '../src/design.ts'
+import { makeLane, makeClip, laneSources, styles, processorNames } from '../src/production.ts'
 import { chamberPatch } from '../src/chamber.ts'
 import { soundInfo } from '../src/sounds.ts'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -37,7 +40,7 @@ server.registerTool(
   'wirelude_read',
   {
     description:
-      'Read the live eight-bar project, locks and revision. Filter notes by track or absolute sixteenth-note range. Reads the committed project unless preview is true.',
+      'Read the pattern and optional production timeline, locks and revision. Filter notes by track or absolute sixteenth-note range. Reads the committed project unless preview is true.',
     annotations: { readOnlyHint: true, openWorldHint: false },
     inputSchema: {
       track: z.enum(IDS).optional(),
@@ -208,7 +211,10 @@ server.registerTool(
   {
     description:
       'Send playback to open studio tabs. Use original/preview at the same step for A/B. The user must first press Play in the browser to enable audio.',
-    inputSchema: { command: z.enum(['play', 'stop', 'original', 'preview']), step: step.optional() },
+    inputSchema: {
+      command: z.enum(['play', 'stop', 'original', 'preview']),
+      step: z.number().int().min(0).max(16383).optional(),
+    },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   async ({ command, step }) => reply(await playback(command, step)),
@@ -236,4 +242,107 @@ server.registerTool(
   async ({ revision, preview }) => reply(await (await import('./render.ts')).bounce(revision, preview)),
 )
 
+const inspect = { readOnlyHint: true, openWorldHint: false }
+server.registerTool(
+  'wirelude_monitor',
+  {
+    description: 'Read the last browser meter snapshot with its age. No browser audio is collected.',
+    annotations: inspect,
+    inputSchema: {},
+  },
+  async () => {
+    const last = await request<{ received: number } | null>('monitor')
+    return reply({ last, ageMs: last ? Date.now() - last.received : null })
+  },
+)
+server.registerTool(
+  'wirelude_mix',
+  {
+    description:
+      'Render and verify three level-matched mix alternatives. Returns measurements and edit arrays, never writes a draft. Use wirelude_propose to audition one.',
+    annotations: inspect,
+    inputSchema: {
+      revision,
+      target: z.number().min(-30).max(-10).optional(),
+      ceiling: z.number().min(-9).max(-1.2).optional(),
+      preferred: z.enum(['warm', 'punch', 'clear']).optional(),
+      reference: z
+        .object({
+          lufs: z.number(),
+          peak: z.number(),
+          crest: z.number(),
+          bands: z.array(z.number().min(0).max(100)).length(6),
+        })
+        .optional(),
+    },
+  },
+  async ({ revision, ...options }) => reply(await analyzeStudio(revision, 'mix', options)),
+)
+server.registerTool(
+  'wirelude_diagnose',
+  {
+    description:
+      'Scan internal module taps, track and effect outputs and return the first overload and possible repairs.',
+    annotations: inspect,
+    inputSchema: { revision, profile: z.boolean().optional() },
+  },
+  async ({ revision, profile }) => reply(await analyzeStudio(revision, 'diagnose', { profile })),
+)
+server.registerTool(
+  'wirelude_design',
+  {
+    description:
+      'Build a patch edit for the selected pattern lane. Try warm, wide, bright, ambient, pluck, bell, dry or a preset name. No session change.',
+    annotations: inspect,
+    inputSchema: { revision, track: z.enum(['bass', 'lead', 'pad']), prompt: z.string().min(1).max(500) },
+  },
+  async ({ revision, track, prompt }) => {
+    const s = await readSession()
+    if (s.revision !== revision) throw Error('Stale revision')
+    return reply({ revision, edits: designSound(s.project, track, prompt) })
+  },
+)
+server.registerTool(
+  'wirelude_timeline',
+  {
+    description:
+      'Discover production lane sources, styles, processors and a valid new track and clip to include in an op production edit. Times are in sixteenths. For instrument notes use op region, lane and clip IDs, from and to in source steps and an array of notes. Replaces only onsets within [from,to).',
+    annotations: inspect,
+    inputSchema: { source: z.enum(laneSources).optional() },
+  },
+  async ({ source }) =>
+    reply({ laneSources, styles, processorNames, lane: makeLane(source ?? 'piano'), clip: makeClip(0, 16) }),
+)
+server.registerTool(
+  'wirelude_versions',
+  {
+    description:
+      'List versions, get a snapshot by id, or inspect a three-way merge into the current project. Only propose when conflicts is empty.',
+    inputSchema: { id: z.string().optional(), merge: z.boolean().optional() },
+    annotations: inspect,
+  },
+  async ({ id, merge }) =>
+    reply(
+      id
+        ? await request<object>('versions', { action: merge ? 'merge' : 'get', id })
+        : { versions: await request('versions') },
+    ),
+)
+server.registerTool(
+  'wirelude_branch',
+  {
+    description:
+      'Save an independent named branch without replacing a draft. Pass author, edits and optionally a parent version id. Different agents can branch concurrently.',
+    inputSchema: {
+      revision,
+      author: z.string().min(1).max(100),
+      label: z.string().min(1).max(100),
+      parent: z.string().optional(),
+      edits: agentEditsSchema.optional(),
+      draft: z.boolean().optional(),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  async (input) => reply(await request<object>('versions', { action: 'save', ...input })),
+)
 await server.connect(new StdioServerTransport())

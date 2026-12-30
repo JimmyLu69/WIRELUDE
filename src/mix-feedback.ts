@@ -3,6 +3,7 @@ import { applyEdits } from './core.ts'
 import { conflicts, fingerprint, measureMix, rounded, type Fingerprint } from './mix-analysis.ts'
 import { stepsFor, outlet } from './patch.ts'
 import { songClock } from './songClock.ts'
+import { renderSong, songDuration } from './song-render.ts'
 import { renderStemBuffers } from './stemExport.ts'
 import type { Edit, Project, TrackId } from './types.ts'
 
@@ -23,7 +24,7 @@ const active = (p: Project) =>
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(v, max))
 const scalar = (v: number) => Math.round(v * 1e6) / 1e6
 
-async function printMix(p: Project, master: number) {
+export async function printMix(p: Project, master: number) {
   let stats!: OutputStats
   const file = await exportWav(p, master, (v) => {
     stats = v
@@ -43,7 +44,18 @@ async function printMix(p: Project, master: number) {
 }
 
 // Follow audio cables upstream to the first generators. Never compare a processor with its own input.
-async function inspectSources(p: Project) {
+export async function inspectSources(p: Project) {
+  if (p.production?.timeline) {
+    const lanes = p.production.timeline.lanes.filter((l) => l.source !== 'group' && !l.mute)
+    const prints = new Map<string, Fingerprint>()
+    const wanted = new Set(lanes.slice(0, 8).map((l) => l.id))
+    await renderSong(p, {
+      onLane: (lane, b) => {
+        if (wanted.has(lane.id)) prints.set(lane.id, fingerprint(b))
+      },
+    })
+    return { sources: Array.from(prints.keys()), truncated: lanes.length > 8, conflicts: conflicts(prints) }
+  }
   const patch = p.patch
   const upstream = new Set(
     patch?.nodes.filter((n) => n.kind === 'output' && !n.bypass && n.params.gain > 0).map((n) => n.id),
@@ -129,6 +141,13 @@ function editableOutputs(p: Project) {
 
 function suggest(p: Project, delta: number, competitor?: string) {
   const edits: Edit[] = []
+  if (p.production?.timeline) {
+    if (p.production.timeline.lanes.some((l) => l.locked)) return edits
+    const value = structuredClone(p.production)
+    for (const l of value.timeline!.lanes)
+      if (!l.parent && !l.mute) l.volume = scalar(Math.min(2, l.volume * level(delta)))
+    return [{ op: 'production', value }] as Edit[]
+  }
   if (p.patch) {
     for (const n of editableOutputs(p)) {
       const gain = scalar(Math.min(1.5, n.params.gain * level(delta)))
@@ -169,7 +188,7 @@ export async function listenMix(
   const { targetLufs = -16, ceilingDb = -1.5, passes = 2, master = 0.8, focus } = options
   for (const p of [project, options.compareWith]) {
     if (!p) continue
-    if ((songClock(p.patch)?.duration ?? (stepsFor(p.patch) * 15) / p.bpm) > 90)
+    if ((songDuration(p) ?? songClock(p.patch)?.duration ?? (stepsFor(p.patch) * 15) / p.bpm) > 90)
       throw Error('Mix check supports up to 90 seconds.')
     if (p.patch?.nodes.some((n) => !n.bypass && ['input', 'plugin'].includes(n.kind)))
       throw Error('Record or bypass live sources first.')

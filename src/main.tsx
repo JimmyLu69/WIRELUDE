@@ -1,4 +1,6 @@
+import { ProductionStudio } from './ProductionStudio'
 import { OutputStatus } from './OutputStatus'
+import { mixLab, labReport, diagnoseProject } from './mix-lab'
 import { MixCheck } from './MixCheck'
 import { renderCheck, wav64, type ListenOptions } from './mix-feedback.ts'
 import { ListeningTest } from './ListeningTest'
@@ -80,6 +82,7 @@ const portable = !!(window as Window & { __WIRELUDE_PORTABLE__?: boolean }).__WI
 import { syncScripts } from './scriptHost.ts'
 const engine = new Engine()
 type Dialog =
+  | 'production'
   | 'sounds'
   | 'mix'
   | 'listen'
@@ -189,6 +192,37 @@ function App() {
   const sessionRef = useRef<Session>(initial)
   const inFlight = useRef(false)
   const [omitted, setOmitted] = useState<string[]>([])
+  useEffect(() => {
+    if (portable || !connected || s.revision < 0) return
+    let pending = false
+    function publish() {
+      if (pending) return
+      const m = engine.getOutputStatus()
+      pending = true
+      void request('monitor', {
+        revision: s.revision,
+        peak: m.truePeak,
+        gaps: m.gaps,
+        underruns: m.underruns,
+        clockResyncs: m.clockResyncs,
+        reductionDb: m.reductionDb,
+        step: engine.getStep(),
+        playing,
+        warning: m.warning,
+        rate: m.rate,
+        level: master,
+      })
+        .catch(() => {})
+        .finally(() => {
+          pending = false
+        })
+    }
+    publish()
+    if (playing) {
+      const timer = window.setInterval(publish, 500)
+      return () => clearInterval(timer)
+    }
+  }, [playing, connected, s.revision, master])
   const diff = useMemo(() => (s.draft ? changes(s.project, s.draft.project) : []), [s])
   const picked = useMemo(() => diff.filter((c) => !omitted.includes(c.id)), [diff, omitted])
   const draftProject = useMemo(() => {
@@ -226,8 +260,11 @@ function App() {
   useEffect(() => {
     if (recordingInput && !project.patch?.nodes.some((n) => n.kind === 'input' && !n.bypass)) stopInput()
   }, [recordingInput, project.patch])
-  const span = stepsFor(project.patch)
-  const songTime = useMemo(() => songClock(project.patch), [project.patch])
+  const span = project.production?.timeline ? project.production.timeline.bars * 16 : stepsFor(project.patch)
+  const songTime = useMemo(
+    () => (project.production?.timeline ? undefined : songClock(project.patch)),
+    [project.patch, project.production],
+  )
   useEffect(() => {
     if (external && songTime) {
       setExternal(false)
@@ -236,9 +273,9 @@ function App() {
     }
   }, [external, songTime, notify])
   const tapDisabled = preview || external || sessionBusy || !!live || !!songTime
-  const unit = project.patch?.beatUnit ?? 4
+  const unit = project.production?.timeline ? 4 : (project.patch?.beatUnit ?? 4)
   const stride = 16 / unit
-  const barSize = (project.patch?.beats ?? 4) * stride
+  const barSize = project.production?.timeline ? 16 : (project.patch?.beats ?? 4) * stride
   useEffect(() => {
     setRegion(undefined)
   }, [barSize, span, unit])
@@ -470,6 +507,7 @@ function App() {
     }
     events.onerror = () => setConnected(false)
     events.addEventListener('sync', (e) => sync.current(JSON.parse(e.data)))
+    events.addEventListener('level', (e) => setMaster(JSON.parse(e.data).level))
     events.addEventListener('playback', (e) => inbound.current(JSON.parse(e.data)))
     events.addEventListener('samplePlayer', (e) => sampleCommand(JSON.parse(e.data)))
     return () => events.close()
@@ -636,7 +674,10 @@ function App() {
       setAudition(false)
       setStep(0)
     }
-    if ((dialog === 'sounds' || dialog === 'mix' || dialog === 'listen') && location.hash === '#' + dialog)
+    if (
+      (dialog === 'production' || dialog === 'sounds' || dialog === 'mix' || dialog === 'listen') &&
+      location.hash === '#' + dialog
+    )
       history.replaceState(null, '', location.pathname + location.search)
     if (dialog === 'fork' && location.hash.startsWith('#patch='))
       history.replaceState(null, '', location.pathname)
@@ -667,6 +708,10 @@ function App() {
         engine.stop()
         setPlaying(false)
         setDialog(location.hash === '#mix' ? 'mix' : 'listen')
+        return
+      }
+      if (location.hash === '#production') {
+        setDialog('production')
         return
       }
       if (location.hash === '#sounds') {
@@ -778,6 +823,14 @@ function App() {
         group: 'Transport',
         keywords: '紧急停止 全部静音 all notes off',
         run: panic,
+      },
+      {
+        id: 'production',
+        label: 'Production',
+        group: 'Workspace',
+        icon: AudioWaveform,
+        keywords: 'studio timeline song 自动混音 版本 时间线 多轨 诊断',
+        run: () => projectMenu('production'),
       },
       {
         id: 'mix',
@@ -1043,6 +1096,10 @@ function App() {
                   <AudioLines />
                   Sound library
                 </button>
+                <button onClick={() => projectMenu('production')}>
+                  <AudioWaveform />
+                  Production
+                </button>
                 <button onClick={() => projectMenu('mix')}>
                   <AudioWaveform />
                   Mix check
@@ -1168,6 +1225,14 @@ function App() {
           </div>
         </div>
         <div className="header-right">
+          <button
+            className="icon wl-open"
+            title="Production"
+            aria-label="Production"
+            onClick={() => projectMenu('production')}
+          >
+            <AudioWaveform size={18} />
+          </button>
           <button
             className="icon sound-toggle"
             title="Sound library"
@@ -1407,6 +1472,7 @@ function App() {
               share: 'Share this version',
               fork: 'Open project',
               connect: 'Connect an agent',
+              production: 'Production',
               slots: 'Project slots',
               mix: 'Mix check',
               listen: 'ABX listening test',
@@ -1416,7 +1482,14 @@ function App() {
           }
           onClose={closeDialog}
         >
-          {dialog === 'mix' ? (
+          {dialog === 'production' ? (
+            <ProductionStudio
+              {...{ s, engine, master, send, portable, playing }}
+              start={(pos) => void play(s.project, pos)}
+              stop={() => halt(false)}
+              close={closeDialog}
+            />
+          ) : dialog === 'mix' ? (
             <MixCheck
               key={s.revision}
               project={s.project}
@@ -1606,6 +1679,15 @@ function App() {
 
 if (portable && location.hash === '#render') {
   Object.assign(window, {
+    async studioAnalysis(
+      raw: unknown,
+      mode: string,
+      options: { target?: number; ceiling?: number; profile?: boolean },
+    ) {
+      const p = validateProject(raw)
+      if (mode === 'diagnose') return diagnoseProject(p, options.profile)
+      return labReport(await mixLab(p, options))
+    },
     listenWirelude(raw: unknown, options: ListenOptions) {
       return renderCheck(validateProject(raw), options)
     },

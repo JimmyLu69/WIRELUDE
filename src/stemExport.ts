@@ -79,7 +79,7 @@ function wave(
 
 // Every requested tap observes one graph pass, including its sidechains.
 // No per-track normalization or master processing. Keep leading silence.
-export async function renderStemBuffers(project: Project, options: StemOptions) {
+export async function renderStemBuffers(project: Project, options: StemOptions, probeSeconds?: number) {
   const { rate, format, modules, tracks, tail } = options
   const patch = project.patch ?? directPatch()
   const clock = songClock(patch)
@@ -99,7 +99,9 @@ export async function renderStemBuffers(project: Project, options: StemOptions) 
     throw Error('Invalid stem settings')
   const plan = latencyPlan(patch, rate)
   const offset = (t: Tap) => plan.arrival.get(t.id) ?? 0
-  const size = frames + Math.max(0, ...modules.map(offset))
+  const size =
+    (probeSeconds ? Math.min(frames, Math.round(rate * probeSeconds)) : frames) +
+    Math.max(0, ...modules.map(offset))
   if (seconds > 300 || size * count * 8 > 320 * 1024 * 1024)
     throw Error('This render exceeds the memory budget. Choose fewer taps or a shorter loop.')
   const ctx = new OfflineAudioContext(count * 2, size, rate)
@@ -137,8 +139,9 @@ export async function renderStemBuffers(project: Project, options: StemOptions) 
       attach(t, 'module', output, offset(t))
     }
     mix.connect(ctx.destination)
+    const start = performance.now()
     const rendered = await ctx.startRendering()
-    return { rendered, taps, frames, sourceFrames }
+    return { rendered, taps, frames, sourceFrames, elapsedMs: performance.now() - start }
   } finally {
     graph?.stop(0)
   }

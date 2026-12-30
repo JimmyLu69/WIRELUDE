@@ -35,8 +35,12 @@ type State = z.infer<typeof saved>
 export class Conflict extends Error {}
 
 function canRestore(previous: Project, target: Project) {
-  return previous.tracks.every(
-    (track, i) => (!track.locked && !target.tracks[i].locked) || isDeepStrictEqual(track, target.tracks[i]),
+  const locked = (p: Project) => p.production?.timeline?.lanes.filter((l) => l.locked) ?? []
+  return (
+    isDeepStrictEqual(locked(previous), locked(target)) &&
+    previous.tracks.every(
+      (track, i) => (!track.locked && !target.tracks[i].locked) || isDeepStrictEqual(track, target.tracks[i]),
+    )
   )
 }
 

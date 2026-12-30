@@ -3,6 +3,7 @@ import { specs } from '../src/patch.ts'
 import { z } from 'zod'
 import { IDS, type Project } from '../src/types.ts'
 import { Conflict, openStore } from './store.ts'
+import { versions } from './versions.ts'
 
 const ask = z
   .object({
@@ -15,7 +16,7 @@ const ask = z
 const playback = z
   .object({
     command: z.enum(['play', 'stop', 'preview', 'original']),
-    step: z.number().int().min(0).max(127).optional(),
+    step: z.number().int().min(0).max(16383).optional(),
   })
   .strict()
 
@@ -45,6 +46,8 @@ async function readBody(req: IncomingMessage) {
 
 export function createHandler(directory: string, web?: RequestListener, harness?: Harness): RequestListener {
   const store = openStore(directory)
+  const history = versions(directory)
+  let monitor: unknown = null
   const clients = new Set<ServerResponse>()
   let asking = false
   function broadcast(data: unknown, event?: string) {
@@ -73,6 +76,8 @@ export function createHandler(directory: string, web?: RequestListener, harness?
     }
     try {
       if (req.method === 'GET') {
+        if (path === '/api/versions') return json(res, history.list())
+        if (path === '/api/monitor') return json(res, monitor)
         if (path === '/api/modules') return json(res, specs)
         if (path === '/api/session') return json(res, store.read())
         if (path === '/api/harnesses' && harness) return json(res, await harness.getHarnesses())
@@ -94,8 +99,39 @@ export function createHandler(directory: string, web?: RequestListener, harness?
       }
       if (req.method === 'POST') {
         const studio = req.headers['x-wirelude'] === 'studio'
+        if (path === '/api/versions') {
+          const input = await readBody(req)
+          return json(res, history.handle(input, store.read()))
+        }
+        if (path === '/api/monitor' && studio) {
+          const report = z
+            .object({
+              revision: z.number().int(),
+              peak: z.number(),
+              gaps: z.number(),
+              underruns: z.number().optional(),
+              clockResyncs: z.number(),
+              reductionDb: z.number(),
+              step: z.number(),
+              playing: z.boolean(),
+              warning: z.boolean(),
+              level: z.number(),
+              rate: z.number(),
+            })
+            .strict()
+            .parse(await readBody(req))
+          monitor = { ...report, received: Date.now() }
+          return json(res, { ok: true })
+        }
         if (path === '/api/action') {
-          const session = store.dispatch(await readBody(req), studio)
+          const input = await readBody(req)
+          const before = store.read()
+          const session = store.dispatch(input, studio)
+          try {
+            history.record(before, session)
+          } catch (error) {
+            console.error('Version backup failed', error)
+          }
           broadcast(session)
           return json(res, session)
         }
@@ -111,6 +147,14 @@ export function createHandler(directory: string, web?: RequestListener, harness?
             .strict()
             .parse(await readBody(req))
           broadcast(pulse, 'sync')
+          return json(res, { listeners: clients.size })
+        }
+        if (path === '/api/level') {
+          const value = z
+            .object({ level: z.number().min(0).max(1) })
+            .strict()
+            .parse(await readBody(req))
+          broadcast(value, 'level')
           return json(res, { listeners: clients.size })
         }
         if (path === '/api/playback') {
@@ -130,8 +174,48 @@ export function createHandler(directory: string, web?: RequestListener, harness?
           }
           const input = playback.parse(raw)
           if (input.command === 'preview' && !store.read().draft) throw new Conflict('No draft to preview.')
+          const s = store.read()
+          const p = input.command === 'preview' ? s.draft?.project : s.project
+          if ((input.step ?? 0) >= (p?.production?.timeline?.bars ?? 8) * 16)
+            throw Error('Playback step exceeds song length')
           broadcast(input, 'playback')
           return json(res, { listeners: clients.size })
+        }
+        if (path === '/api/branches' && harness) {
+          if (!studio || !origin) return json(res, { error: 'Use the local studio for model requests.' }, 403)
+          const input = ask.omit({ provider: true }).parse(await readBody(req))
+          const current = store.read()
+          if (current.revision !== input.revision || asking)
+            throw new Conflict('Refresh the project and wait for any pending agents.')
+          asking = true
+          try {
+            // Capture one base for both providers. Neither result replaces the active draft.
+            const branches = await Promise.all(
+              (['codex', 'claude'] as const).map(async (provider) => {
+                try {
+                  const output = z
+                    .object({ label: z.string(), edits: z.array(z.unknown()).min(1) })
+                    .parse(await harness.askHarness({ ...input, provider }, current.project))
+                  const version = history.handle(
+                    {
+                      action: 'save',
+                      revision: current.revision,
+                      edits: output.edits,
+                      label: output.label.slice(0, 100),
+                      author: provider,
+                    },
+                    current,
+                  )
+                  return { provider, version }
+                } catch (e) {
+                  return { provider, error: e instanceof Error ? e.message : 'Agent unavailable' }
+                }
+              }),
+            )
+            return json(res, { branches })
+          } finally {
+            asking = false
+          }
         }
         if (path === '/api/ask' && harness) {
           if (!studio || !origin) return json(res, { error: 'Use the local studio for model requests.' }, 403)

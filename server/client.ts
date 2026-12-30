@@ -1,7 +1,7 @@
 import type { Action, Session } from '../src/types.ts'
 import { baseURL } from './port.ts'
 
-async function request<T>(path: string, input?: unknown): Promise<T> {
+export async function request<T>(path: string, input?: unknown): Promise<T> {
   const response = await fetch(baseURL + '/api/' + path, {
     method: input ? 'POST' : 'GET',
     headers: input ? { 'Content-Type': 'application/json' } : undefined,

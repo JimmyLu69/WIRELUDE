@@ -7,6 +7,7 @@ import { readSession, writeSession } from './client.ts'
 import { validateProject } from '../src/core.ts'
 import { stepsFor } from '../src/patch.ts'
 import { sampleIds } from '../src/samples.ts'
+import { productionSamples } from '../src/production.ts'
 
 import { z } from 'zod'
 import { IDS, type Project } from '../src/types.ts'
@@ -36,12 +37,15 @@ async function sessionFor(revision: number, preview: boolean, propose = false) {
   if (propose && s.draft) throw Error('Review the existing draft before proposing a mix')
   const p = validateProject(preview ? s.draft?.project : s.project)
   if (
+    productionSamples(p).length ||
     p.patch?.nodes.some(
       (n) => !n.bypass && (sampleIds(n).length || n.kind === 'plugin' || n.kind === 'input'),
     )
   )
     throw Error('Render from the studio for browser samples. Record or bypass live sources first.')
-  const seconds = songClock(p.patch)?.duration ?? (stepsFor(p.patch) * 15) / p.bpm
+  const seconds = p.production?.timeline
+    ? (p.production.timeline.bars * 240) / p.bpm
+    : (songClock(p.patch)?.duration ?? (stepsFor(p.patch) * 15) / p.bpm)
   if (seconds > 90)
     throw Error('Agent WAV export is limited to 90 seconds. Use the studio for longer projects.')
   return { p, seconds }
@@ -70,6 +74,24 @@ async function withRenderer<T>(work: (tab: Page) => Promise<T>) {
   } finally {
     await browser.close()
   }
+}
+
+export async function analyzeStudio(revision: number, mode: 'mix' | 'diagnose', options: object = {}) {
+  const { p } = await sessionFor(revision, false)
+  const result = await withRenderer((tab) =>
+    tab.evaluate(
+      async ({ p, mode, options }) => {
+        const run = (
+          window as Window & { studioAnalysis?: (p: Project, mode: string, opts: object) => Promise<object> }
+        ).studioAnalysis
+        if (!run) throw Error('Rebuild the studio')
+        return run(p, mode, options)
+      },
+      { p, mode, options },
+    ),
+  )
+  if ((await readSession()).revision !== revision) throw Error('Stale revision after analysis')
+  return { revision, ...result }
 }
 
 export async function bounce(revision: number, preview = false) {

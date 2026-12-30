@@ -9,6 +9,8 @@ import { protectMonitor, protectRender, type OutputStats, type OutputMeter } fro
 import { latencyPlan } from './effects-latency.ts'
 import { decodeSample, sampleIds } from './samples.ts'
 export type { OutputStats } from './output-safety.ts'
+import { renderSong } from './song-render.ts'
+import { stereo } from './production-fx.ts'
 
 const STEPS = 128
 const TAU = 2 * Math.PI
@@ -372,6 +374,7 @@ function fitTrack(buffer: AudioBuffer, span: number, range: [number, number] | u
   return { buffer: cut, step: ((step - a) * STEPS) / length, range: undefined }
 }
 type Run = {
+  print?: { source: AudioBufferSourceNode; level: GainNode; key: string }
   project: Project
   start: number
   step: number
@@ -428,6 +431,13 @@ export class Engine {
     return ctx
   }
 
+  captureMonitor(action: 'arm' | 'save' | 'disarm', next?: (b: AudioBuffer, step: number) => void) {
+    if (!this.guard) throw Error('Start playback first')
+    this.guard.capture(
+      action,
+      next ? (buffer, end) => next(buffer, this.run ? position(this.run, end) : 0) : undefined,
+    )
+  }
   getOutputStatus(): OutputMeter {
     return (
       this.guard?.read() ?? {
@@ -549,8 +559,11 @@ export class Engine {
     const ctx = this.audioContext()
     const run: Run = {
       project,
-      step: wrap(step, stepsFor(project.patch)),
-      span: stepsFor(project.patch),
+      step: wrap(
+        step,
+        project.production?.timeline ? project.production.timeline.bars * 16 : stepsFor(project.patch),
+      ),
+      span: project.production?.timeline ? project.production.timeline.bars * 16 : stepsFor(project.patch),
       start: Infinity,
       duration: stepsFor(project.patch) * stepTime(project.bpm),
       channels: [],
@@ -570,6 +583,43 @@ export class Engine {
       while (this.run === run) {
         const p = run.project
         const { tracks, bpm, patch } = p
+        if (p.production?.timeline || p.production?.master.some((f) => !f.bypass)) {
+          const key = JSON.stringify(p)
+          if (run.print?.key === key) break
+          const [audio] = await Promise.all([renderSong(p), this.guard!.ready])
+          if (this.run !== run) return
+          if (p !== run.project) continue
+          const start = ctx.currentTime + 0.025,
+            span = p.production.timeline ? p.production.timeline.bars * 16 : stepsFor(p.patch)
+          const step = wrap(position(run, start), span)
+          const source = ctx.createBufferSource(),
+            level = gain(ctx, 0)
+          source.buffer = joinLoop(audio)
+          source.loop = true
+          source.connect(level).connect(this.mix!.input)
+          level.gain.setValueAtTime(0, start)
+          level.gain.linearRampToValueAtTime(1, start + 0.005)
+          source.start(start, (step / span) * audio.duration)
+          this.stopPrint(run, start)
+          run.graph?.stop(start)
+          run.graph = undefined
+          run.topology = undefined
+          run.channels.forEach((row) => row.stop(start))
+          run.channels = []
+          Object.assign(run, {
+            start,
+            step,
+            span,
+            range: undefined,
+            clock: undefined,
+            duration: audio.duration,
+            print: { source, level, key },
+          })
+          run.meter = clickMeter(bpm, p.production.timeline ? undefined : p.patch)
+          this.syncClick(start)
+          break
+        }
+        this.stopPrint(run, ctx.currentTime)
         const span = stepsFor(patch)
         const clock = songClock(patch)
         const duration = clock?.duration ?? span * stepTime(bpm)
@@ -694,8 +744,17 @@ export class Engine {
     }
   }
 
+  private stopPrint(run: Run, time: number) {
+    const print = run.print
+    if (!print) return
+    run.print = undefined
+    glide(print.level.gain, 0, time, 0.006)
+    print.source.onended = () => print.level.disconnect()
+    print.source.stop(time + 0.008)
+  }
   stop() {
     this.preview?.cancel()
+    if (this.run) this.stopPrint(this.run, this.ctx!.currentTime)
     const run = this.run
     this.run = undefined
     this.click?.stop()
@@ -809,6 +868,18 @@ export async function exportWav(
   master = 0.8,
   onStats?: (stats: OutputStats) => void,
 ): Promise<Blob> {
+  const printed = !!project.production?.timeline || !!project.production?.master.some((f) => !f.bypass)
+  const output = printed ? await renderSong(project) : await renderPattern(project, master)
+  if (printed)
+    for (let c = 0; c < 2; c++) {
+      const x = output.getChannelData(c)
+      for (let i = 0; i < x.length; i++) x[i] *= clamp(master) * Math.min(1, (x.length - 1 - i) / 384)
+    }
+  const stats = await protectRender(output)
+  onStats?.(stats)
+  return encodeWav(output)
+}
+export async function renderPattern(project: Project, master: number) {
   const rate = 48000
   const clock = songClock(project.patch)
   const frames = Math.round(rate * (clock?.duration ?? stepsFor(project.patch) * stepTime(project.bpm)))
@@ -831,9 +902,10 @@ export async function exportWav(
   mix.master.gain.setValueAtTime(clamp(master), ctx.length / rate - 0.008)
   mix.master.gain.linearRampToValueAtTime(0, ctx.length / rate)
   const result = await ctx.startRendering().finally(() => graph?.stop(0))
-  const stats = await protectRender(result, lead)
-  onStats?.(stats)
-  return encodeWav(result, lead)
+  if (!lead) return result
+  const output = stereo(frames)
+  for (let ch = 0; ch < 2; ch++) output.getChannelData(ch).set(result.getChannelData(ch).subarray(lead))
+  return output
 }
 // Raw single-take capture is upstream of the master. Preserve hot values as
 // floating point rather than normalizing or silently clipping the performance.

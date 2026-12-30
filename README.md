@@ -12,7 +12,9 @@ Build a patch in the browser, lock a track and ask Codex, Claude Code or another
   <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
 </picture>
 
-**New in 0.7** · Open **Mix check** from the Agent panel. Render the project, inspect peaks before and after limiting, review overlapping sources and audition a level-matched draft. Agents can run the same [feedback loop](docs/feedback.md) with `wirelude_listen`. Explore [output protection](docs/safety.md), [SFZ, SF2 and instrument performance](docs/instrument-lab.md), and [dynamic EQ, three-band compression, stem export and delay compensation](docs/mix-tools.md).
+**New in 1.0** · Open [Production](http://127.0.0.1:4317/#production) to arrange a full song, record takes, automate a group or freeze a track. Compare three measured mixes, inspect overloaded signals and save independent Codex and Claude Code branches. [Production guide](docs/production.md) · [MCP workflow](docs/agents.md)
+
+**0.7 mix feedback** · Open **Mix check** from the Agent panel. Render the project, inspect peaks before and after limiting, review overlapping sources and audition a level-matched draft. Agents can run the same [feedback loop](docs/feedback.md) with `wirelude_listen`. Explore [output protection](docs/safety.md), [SFZ, SF2 and instrument performance](docs/instrument-lab.md), and [dynamic EQ, three-band compression, stem export and delay compensation](docs/mix-tools.md).
 
 **0.6 instruments** · Play [ten acoustic instruments](docs/instruments.md) sampled from 335 stereo recordings. Try **Patch → Patches → Chamber ensemble** to hear the piano, bass and cellos through [tape](docs/tape.md), [convolution, positioning and mastering](docs/space.md). Open the [ABX listening test](docs/listening.md) to compare with the same audio at matched levels.
 
@@ -37,6 +39,8 @@ Open [the patch canvas](http://127.0.0.1:4317/#modular) and press Play. In a sec
 ### 中文指南
 
 [下载单文件网页版](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html)，用 Chrome 或 Edge 打开即可试用。接入 Codex、Claude Code 或本机扩展请按下方步骤启动本地服务。
+
+**1.0 制作工作区** · 在本机打开[时间线](http://127.0.0.1:4317/#production)，把循环扩展成整首歌。可录多遍并拼接、制作乐器声部、自动化编组和发送、对比三份混音，或并行保存 Codex 和 Claude Code 的方案。[操作与验证指南](docs/production.md)
 
 **0.7 混音检查** · 从 Agent 面板打开[混音检查](http://127.0.0.1:4317/#mix)，点“分析音频”。查看限幅前后的峰值、响度、峰均比、过载时间和可能互相遮盖的声源。没有草稿时会尝试调整并复测。有草稿时可以直接等响对比 A/B。[Codex 和 Claude Code 的操作示例](docs/feedback.md)使用相同的渲染器。
 

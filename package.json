@@ -1,6 +1,6 @@
 {
   "name": "wirelude",
-  "version": "0.7.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -22,14 +22,16 @@
     "test:modules": "node tests/taps-browser.mjs && node tests/formula-browser.mjs && node tests/fm-browser.mjs && node tests/thresholdCapture.browser.mjs && node tests/sequencer-browser.mjs && node tests/clip-timeline-browser.mjs && node tests/clips-browser.mjs && node tests/samplePads.browser.mjs && node tests/automationControl.browser.mjs && node tests/strummer-browser.mjs",
     "test:parity": "node tests/studio-routing.mjs && node tests/performance-browser.mjs && node tests/media-browser.mjs && node tests/beat-analysis.browser.mjs && node tests/effects-parity.mjs && node tests/presets.browser.mjs && node tests/sample-catalog.browser.mjs && node tests/vinyl.browser.mjs && node tests/songClock.browser.mjs && node tests/audioRouter.browser.mjs && node tests/python-script.browser.mjs",
     "test:reference": "node scripts/verify-source.mjs && node tests/media-reference.mjs && node tests/control-reference.mjs",
-    "test:studio": "npm test && npm run build && npm run test:ui && npm run test:patch && npm run test:audio && npm run test:modules && npm run test:parity && npm run test:sound && npm run test:production && npm run test:mix && node scripts/parity.mjs --check && npm run test:locales",
+    "test:studio": "npm test && npm run build && npm run test:ui && npm run test:patch && npm run test:audio && npm run test:modules && npm run test:parity && npm run test:sound && npm run test:production && npm run test:mix && npm run test:workstation && node scripts/parity.mjs --check && npm run test:locales",
     "release:check": "node scripts/release.mjs",
     "test:locales": "node --import tsx scripts/check-locales.mjs",
     "test:sound": "node tests/sound-bank.browser.mjs && node tests/drums.browser.mjs && node tests/drum-rack.browser.mjs && node tests/room.browser.mjs && node tests/filters.browser.mjs && node tests/strings.browser.mjs && node tests/pitch-shift.browser.mjs && node tests/dynamics.browser.mjs",
     "test:mix": "node tests/safety.browser.mjs && node tests/mix-tools.browser.mjs && node tests/instrument-lab.browser.mjs && node --import tsx tests/feedback.browser.mjs",
     "test:production": "node tests/acoustic.browser.mjs && node tests/tape.browser.mjs && node tests/pitch-latency.browser.mjs && node tests/space.browser.mjs --portable && node tests/listening.browser.mjs",
     "bench:audio": "node tests/bench-audio.mjs --runs=3",
-    "test:sound-reference": "node tests/tone-reference.mjs --fetch && node tests/dynamics-reference.mjs --fetch && node tests/room-reference.mjs --fetch && node tests/filters-reference.mjs --fetch"
+    "test:sound-reference": "node tests/tone-reference.mjs --fetch && node tests/dynamics-reference.mjs --fetch && node tests/room-reference.mjs --fetch && node tests/filters-reference.mjs --fetch",
+    "remote": "tsx server/remote.ts",
+    "test:workstation": "node --import tsx tests/production.browser.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.2.6",

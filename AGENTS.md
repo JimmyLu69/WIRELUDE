@@ -41,6 +41,14 @@ Only the server writes the session history in `.wirelude/`.
 
 Run `npm test` and `npm run build` after code changes. Use a separate `WIRELUDE_DATA_DIR` and `WIRELUDE_PORT` when testing against a live server so the creator's project is preserved.
 
+## Production and branches
+
+See docs/production.md for the optional timeline and master rack. Read the current project before making an edit. Use wirelude_timeline for valid lane and clip templates. A production operation replaces all production settings. To replace only instrument note onsets use an op region edit with lane, clip, from, to and notes in source steps. Frozen and locked lanes must be left alone.
+
+Use wirelude_mix to render three alternatives without changing the session. Inspect verified and metrics before proposing any edits. Use wirelude_diagnose to inspect output taps and wirelude_monitor to check the age and state of the latest browser report. These tools cannot measure the analog speaker signal.
+
+For concurrent edits, save each proposal with wirelude_branch and its author. Request wirelude_versions with id and merge=true to compare the branch against the current revision. Do not apply a result with conflicts. Keep the existing draft until the user chooses what to do with it.
+
 ## Modular graph and rendering
 
 Read the committed graph from project.patch. Call wirelude_modules with {} for kind names, { "kind": "fmSynth" } for ports and parameter limits, or { "template": "tracks" }, { "template": "synth" } or { "template": "band" } for a working graph. Propose topology as a single { "op": "patch", "value": { "nodes": [...], "cables": [...] } } edit. Preserve existing routing where relevant. For individual knobs, prefer { "op": "module", "id": "existingModuleId", "set": { "cutoff": 1800 } }. Check track locks and preserve the intended sound of protected tracks. Patch transport can have its own length and meter. See docs/agents.md.
