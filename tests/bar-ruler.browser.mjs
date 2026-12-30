@@ -141,6 +141,12 @@ try {
     window.lock(true)
     document.documentElement.dataset.theme = 'dark'
   })
+  // Locking changes React state asynchronously. Start the gesture only once
+  // the ruler has dropped its loop controls and exposes seek-only instructions.
+  await page.waitForFunction(() => {
+    const help = document.querySelector('.wl-ruler')?.getAttribute('aria-description')
+    return help?.includes('Click to seek') && !help.includes('Drag to loop')
+  })
   await drag(7.8, 3.3)
   assert.equal((await values()).seeks.at(-1), 52)
   await press('Shift+ArrowRight')

@@ -112,7 +112,6 @@ function App() {
   const [collapsed, collapse] = useState(false)
   const [appearance, setAppearance] = useAppearance()
   const [palette, showPalette] = useState(false)
-  const editor = useRef<HTMLElement>(null)
   const insert = useRef<((kind: string) => void) | undefined>(undefined)
   const metronome = useRef<HTMLButtonElement>(null)
   const tap = useRef<TapTempoHandle>(null)
@@ -1074,7 +1073,7 @@ function App() {
             back={() => setModular(false)}
           />
         ) : (
-          <main ref={editor}>
+          <main>
             <Arrangement
               openPatch={openPatch}
               loop={loop}
@@ -1090,7 +1089,7 @@ function App() {
               canUndo={s.canUndo}
               canRedo={s.canRedo}
             />
-            <RackDivider container={editor} />
+            <RackDivider />
             <Rack
               looping={!!(loop && region?.[0] === bar && region[1] === bar + 1)}
               setBarLoop={hasRuler ? selectRegion : undefined}

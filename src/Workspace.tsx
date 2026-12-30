@@ -1,4 +1,4 @@
-import { useLayoutEffect, useEffect, useState, useRef, type RefObject } from 'react'
+import { useLayoutEffect, useState, useRef, type PointerEvent } from 'react'
 import { Monitor, Sun, Moon } from 'lucide-react'
 import { clamp } from './util.ts'
 
@@ -71,14 +71,15 @@ export function AppearancePicker({
 }
 
 const defaultSplit = 53
-export function RackDivider({ container }: { container: RefObject<HTMLElement | null> }) {
+export function RackDivider() {
+  const divider = useRef<HTMLDivElement>(null)
   const [split, setSplit] = useState(() => clamp(Number(preference('split')) || defaultSplit, 32, 72))
   const [limits, setLimits] = useState([32, 72])
-  const drag = useRef<number | null>(null)
+  const drag = useRef<{ pointer: number; percent: number } | null>(null)
   const [min, max] = limits
   const value = clamp(split, min, max)
-  useEffect(() => {
-    const el = container.current!
+  useLayoutEffect(() => {
+    const el = divider.current!.parentElement!
     const measure = () => {
       const h = el.clientHeight || 1
       const lo = clamp(Math.ceil(29500 / h), 32, 53)
@@ -88,17 +89,24 @@ export function RackDivider({ container }: { container: RefObject<HTMLElement | 
     const observer = new ResizeObserver(measure)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [container])
-  useEffect(() => {
-    container.current?.style.setProperty('--arr-height', value + '%')
-  }, [value, container])
+  }, [])
+  useLayoutEffect(() => {
+    divider.current!.parentElement!.style.setProperty('--arr-height', value + '%')
+  }, [value])
   function update(percent: number, persist = true) {
     const next = clamp(Math.round(percent), min, max)
+    if (drag.current) drag.current.percent = next
     setSplit(next)
     if (persist) remember('split', String(next))
   }
+  function finish(e: PointerEvent<HTMLDivElement>) {
+    if (e.pointerId !== drag.current?.pointer) return
+    remember('split', String(drag.current.percent))
+    drag.current = null
+  }
   return (
     <div
+      ref={divider}
       role="separator"
       aria-label="Resize arrangement"
       aria-orientation="horizontal"
@@ -112,19 +120,16 @@ export function RackDivider({ container }: { container: RefObject<HTMLElement | 
       onDoubleClick={() => update(defaultSplit)}
       onPointerDown={(e) => {
         if (e.button !== 0 || drag.current !== null) return
-        drag.current = e.pointerId
+        drag.current = { pointer: e.pointerId, percent: value }
         e.currentTarget.setPointerCapture(e.pointerId)
       }}
       onPointerMove={(e) => {
-        if (e.pointerId !== drag.current) return
-        const rect = container.current!.getBoundingClientRect()
+        if (e.pointerId !== drag.current?.pointer) return
+        const rect = e.currentTarget.parentElement!.getBoundingClientRect()
         update(((e.clientY - rect.top) / rect.height) * 100, false)
       }}
-      onLostPointerCapture={(e) => {
-        if (drag.current !== e.pointerId) return
-        drag.current = null
-        remember('split', String(value))
-      }}
+      onPointerUp={finish}
+      onLostPointerCapture={finish}
       onKeyDown={(e) => {
         const target: Record<string, number> = {
           ArrowDown: value + 2,

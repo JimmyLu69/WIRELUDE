@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import './BarRuler.css'
 
 type Range = [number, number]
@@ -62,7 +62,7 @@ export function BarRuler({ onPosition, region, setRegion, loop }: Props) {
       cancelClick()
     }
   }, [])
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!setRegion || !region) {
       anchor.current = undefined
       cancelClick()
