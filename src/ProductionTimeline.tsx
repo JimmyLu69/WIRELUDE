@@ -978,6 +978,74 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
                             save={(v) => change({ [k]: v })}
                           />
                         ))}
+                      {['drumRoom', 'rustykit'].includes(l.source) && (
+                        <Numeric
+                          name={w('Close mic', '近讲话筒')}
+                          value={l.closeMic ?? 1}
+                          save={(closeMic) => change({ closeMic })}
+                        />
+                      )}
+                      {['violin', 'cello', 'strings'].includes(l.source) && !l.bank && !l.pack && (
+                        <Numeric
+                          name={w('Players', '演奏人数')}
+                          min={1}
+                          max={8}
+                          step={1}
+                          value={l.ensemble ?? 1}
+                          save={(ensemble) => change({ ensemble })}
+                        />
+                      )}
+                      {['piano', 'feltkeys'].includes(l.source) && !l.pack && (
+                        <Numeric
+                          name={w('Resonance', '共鸣')}
+                          value={l.resonance ?? 0.18}
+                          save={(resonance) => change({ resonance })}
+                        />
+                      )}
+                      {[
+                        'guitar',
+                        'electricBass',
+                        'pickedbass',
+                        'archtop',
+                        'guqin',
+                        'guzheng',
+                        'pipa',
+                        'erhu',
+                        'dizi',
+                      ].includes(l.source) && (
+                        <>
+                          <Numeric
+                            name={w('Bend cents', '推弦音分')}
+                            value={l.bendCents ?? 0}
+                            min={-200}
+                            max={200}
+                            step={1}
+                            save={(bendCents) => change({ bendCents })}
+                          />
+                          {l.style === 'strum' && (
+                            <>
+                              <Numeric
+                                name={w('Strum ms', '扫弦间隔')}
+                                min={0}
+                                max={90}
+                                step={1}
+                                value={l.strumMs ?? 17}
+                                save={(strumMs) => change({ strumMs })}
+                              />
+                              <select
+                                value={l.stroke ?? 'down'}
+                                onChange={(e) => change({ stroke: e.target.value as Lane['stroke'] })}
+                              >
+                                {['down', 'up', 'alternate'].map((s, i) => (
+                                  <option value={s} key={s}>
+                                    {w(s, ['下扫', '上扫', '交替'][i])}
+                                  </option>
+                                ))}
+                              </select>
+                            </>
+                          )}
+                        </>
+                      )}
                       <Numeric
                         name={w('Player detail', '演奏细节')}
                         value={l.touch ?? 0}

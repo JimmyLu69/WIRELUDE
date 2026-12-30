@@ -5,9 +5,52 @@ import { renderSong, PatternCache } from './song-render.ts'
 import { joinLoop } from './audio.ts'
 
 import { RackRoute, loadImpulses } from './rack-route.ts'
-import { autoPrint, prepareRack, realtime, splitInserts } from './live-rack.ts'
+import { processEffect } from './production-fx.ts'
+import { autoPrint, LiveRack, prepareRack, realtime, splitInserts } from './live-rack.ts'
 import { conductor } from './conductor.ts'
 import { StemStream } from './stream.ts'
+// Percent of the 128-frame render quantum, rounded to 0.1 percentage point.
+export function blockBudget(ms: number, rate: number) {
+  return Math.round((ms * rate) / 128) / 10
+}
+// Compare identical probe input through the two executors before a requested print.
+export async function stripProbe(l: Lane, rate: number, p: Project) {
+  const n = Math.ceil(rate * 0.65)
+  const c = new OfflineAudioContext(2, n, rate)
+  const buf = c.createBuffer(2, n, rate)
+  for (let k = 0; k < 2; k++) {
+    const data = buf.getChannelData(k)
+    for (let i = 0; i < n * 0.6; i++)
+      data[i] = 0.22 * Math.cos((0.05 + k * 0.09) * i + 0.000008 * i * i) * Math.exp(-(i % 2900) / 1300)
+  }
+  await prepareRack(c as unknown as AudioContext)
+  const node = c.createBufferSource()
+  node.buffer = buf
+  const rack = new LiveRack(c as unknown as AudioContext, true)
+  try {
+    node.connect(rack.node).connect(c.destination)
+    const clock = conductor(p.production!.timeline!, p.bpm)
+    rack.set(l.chain, clock, 0, 0)
+    await rack.configured()
+    node.start()
+    const live = await c.startRendering()
+    for (const effect of l.chain) processEffect(buf, effect)
+    let e = 0,
+      s = 0
+    for (let k = 0; k < 2; k++) {
+      const a = live.getChannelData(k),
+        b = buf.getChannelData(k)
+      for (let i = 0; i < n; i++) {
+        e += (a[i] - b[i]) ** 2
+        s += a[i] ** 2
+      }
+    }
+    if (!Number.isFinite(e + s) || s < 1e-8) throw Error('Inconclusive strip probe')
+    return Math.max(-160, 10 * Math.log10(e / s))
+  } finally {
+    rack.dispose()
+  }
+}
 export function streamSong(p: Project) {
   const t = p.production?.timeline
   return (
@@ -132,14 +175,42 @@ export class LiveSong {
   private master?: RackRoute
   private eco = false
   private cached = new Map<string, string>()
+  private comparisons = new Map<string, number>()
   private preparing = false
   private nextAttempt = 0
   diagnostics() {
-    const list = Array.from(this.strips, ([id, s]) => ({ id, ...s.rack.timing, frozen: this.cached.has(id) }))
-    if (this.master) list.push({ id: 'Master', ...this.master.timing, frozen: false })
-    return list.sort((a, b) => b.mean - a.mean)
+    const list = Array.from(this.strips, ([id, s]) => ({
+      id,
+      ...s.rack.timing,
+      frozen: this.cached.has(id),
+      errorDb: this.comparisons.get(id),
+    }))
+    if (this.master) list.push({ id: 'Master', ...this.master.timing, frozen: false, errorDb: undefined })
+    return list
+      .map((x) => ({ ...x, budgetPct: blockBudget(x.mean, this.ctx.sampleRate) }))
+      .sort((a, b) => b.mean - a.mean)
   }
-  async relieve(p: Project, position: (t: number) => number, valid: () => boolean) {
+  async restore(p: Project, id: string, position: (t: number) => number, valid: () => boolean) {
+    const cached = this.cached.get(id)
+    if (!cached || this.preparing) return false
+    this.preparing = true
+    this.cached.delete(id)
+    this.nextAttempt = this.ctx.currentTime + 15
+    try {
+      if (await this.sync(p, position, valid)) {
+        this.comparisons.delete(id)
+        return true
+      }
+      this.cached.set(id, cached)
+      return false
+    } catch (e) {
+      this.cached.set(id, cached)
+      throw e
+    } finally {
+      this.preparing = false
+    }
+  }
+  async relieve(p: Project, position: (t: number) => number, valid: () => boolean, selected?: string) {
     // Only cache independent tracks and leave the dry source and session editable.
     const timeline = p.production?.timeline
     if (
@@ -147,7 +218,7 @@ export class LiveSong {
       this.dead ||
       this.preparing ||
       this.cached.size >= 2 ||
-      this.ctx.currentTime < this.nextAttempt
+      (!selected && this.ctx.currentTime < this.nextAttempt)
     )
       return
     const clock = conductor(timeline, p.bpm)
@@ -155,10 +226,12 @@ export class LiveSong {
     const row = this.diagnostics().find((d) => {
       const l = timeline.lanes.find((x) => x.id === d.id)
       return (
+        (!selected || d.id === selected) &&
         d.blocks &&
         l &&
         !d.frozen &&
         l.source !== 'group' &&
+        !l.locked &&
         !l.frozen &&
         !l.mute &&
         l.chain.some((f) => !f.bypass && f.amount) &&
@@ -168,9 +241,20 @@ export class LiveSong {
     if (!row) return
     this.preparing = true
     this.nextAttempt = this.ctx.currentTime + 8
-    this.cached.set(row.id, JSON.stringify(timeline.lanes.find((l) => l.id === row.id)!.chain))
     try {
-      if (!(await this.sync(p, position, valid))) this.cached.delete(row.id)
+      const lane = timeline.lanes.find((l) => l.id === row.id)!
+      {
+        const errorDb = await stripProbe(lane, this.ctx.sampleRate, p)
+        if (!valid() || this.dead) return false
+        this.comparisons.set(row.id, errorDb)
+        if (errorDb > -54) return false
+      }
+      this.cached.set(row.id, JSON.stringify(lane.chain))
+      if (!(await this.sync(p, position, valid))) {
+        this.cached.delete(row.id)
+        return false
+      }
+      return true
     } catch {
       this.cached.delete(row.id)
     } finally {
@@ -244,6 +328,7 @@ export class LiveSong {
         if (!this.cached.has(l.id)) return l
         if (l.frozen || JSON.stringify(l.chain) !== this.cached.get(l.id)) {
           this.cached.delete(l.id)
+          this.comparisons.delete(l.id)
           return l
         }
         const temp = { ...l }

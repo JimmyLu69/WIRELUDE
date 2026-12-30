@@ -94,6 +94,7 @@ export function versions(dir: string) {
         return {
           branches: result.branches,
           intent: result.intent,
+          plan: result.plan,
           feedback: result.feedback,
           revision: s.revision,
         }

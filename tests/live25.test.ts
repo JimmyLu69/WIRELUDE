@@ -72,6 +72,20 @@ test('Isolated doctor counts real tools, flags a stale list, confines each duet 
   const replies = await call('branches', ask)
   assert(replies.branches.every((x: { version?: unknown }) => x.version))
   assert.deepEqual(requests.sort(), ['claude/bass', 'codex/drums'])
+  requests.length = 0
+  const band = await call('branches', { ...ask, quartet: true })
+  assert.deepEqual(requests.sort(), ['claude/bass', 'claude/pad', 'codex/drums', 'codex/lead'])
+  assert.equal(band.branches.filter((b: { version?: unknown }) => b.version).length, 4)
+  const post = (key: string, payload: object) =>
+    fetch(origin + '/api/' + key, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+  assert.equal((await post('game', { state: 4, hp: 0.4 })).status, 200)
+  assert(!(await post('game', { state: 5 })).ok)
+  assert(!(await post('performance', { revision: -1, lane: 'lane1', action: 'freeze' })).ok)
+  assert((await post('performance', { revision: before.revision, lane: 'lane1', action: 'restore' })).ok)
   const bad = await call('branches', { ...ask, prompt: 'wrong' })
   assert(bad.branches.every((x: { error?: string }) => x.error))
   assert.deepEqual(before, await call('session'))

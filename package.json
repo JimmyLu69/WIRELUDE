@@ -1,6 +1,6 @@
 {
   "name": "wirelude",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -64,7 +64,7 @@
     "typescript": "^5.9.3",
     "vite": "^7.3.1"
   },
-  "description": "An agent-native modular music workstation for the browser, with a shared local session for MCP and CLI clients.",
+  "description": "Make music with Claude Code and Codex in an open-source browser DAW. Edit notes, audition mixes and build interactive game scores in one local project.",
   "license": "GPL-3.0-only",
   "repository": {
     "type": "git",

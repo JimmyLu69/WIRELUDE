@@ -149,6 +149,9 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
   const touch = lane.touch ?? 0
   const kit = ['rustykit', 'drumRoom', 'membrane'].includes(lane.source)
   const bowing = ['strings', 'violin', 'cello', 'erhu'].includes(lane.source)
+  let strumIndex = -1
+  const groupSizes = new Map<number, number>()
+  for (const n of sorted) groupSizes.set(n.step, (groupSizes.get(n.step) ?? 0) + 1)
   let hand = 0,
     lastStroke = -Infinity
   let breathStart = 0,
@@ -158,6 +161,11 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
     const style = requested === 'palmMute' ? 'mute' : requested
     slot = previous === n.step ? slot + 1 : 0
     previous = n.step
+    if (!slot) strumIndex++
+    const strum =
+      lane.stroke === 'up' || (lane.stroke === 'alternate' && strumIndex % 2)
+        ? groupSizes.get(n.step)! - 1 - slot
+        : slot
     const limb = kit && [36, 35, 44].includes(n.pitch) ? 0 : kit || strings ? (++hand % 2 ? 1 : -1) : 0
     const stroke = (n.step - lastStroke) * dt
     if (limb) lastStroke = n.step
@@ -166,7 +174,7 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
       touch * limb * 0.003 +
         n.step * dt +
         rand() * 0.018 * lane.human +
-        (style === 'strum' ? slot * 0.017 : 0),
+        (style === 'strum' ? strum * (lane.strumMs ?? 17) * 0.001 : 0),
     )
     const length =
       n.length *
@@ -236,7 +244,7 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
       style,
       ...(positions[i] ? { position: positions[i] } : {}),
       ...(['piano', 'feltkeys'].includes(lane.source)
-        ? { damper: dampers(lane, n.step + length / dt, dt) }
+        ? { pedal, damper: dampers(lane, n.step + length / dt, dt) }
         : {}),
       t,
       length,
@@ -331,7 +339,14 @@ function model(
       freq =
         (style === 'slide' || slur) && last
           ? hz(last + (pitch - last) * Math.min(1, t / (slur ? 0.012 : 0.12)))
-          : f0 * 2 ** ((expression?.bend ?? 0) / 12)
+          : f0 *
+            2 **
+              (((expression?.bend ?? 0) +
+                (lane.bendCents ?? 0) *
+                  0.01 *
+                  Math.min(t / 0.09, 1) *
+                  Math.min(1, Math.max(0, length - t) * 11)) /
+                12)
     const delay = Math.max(2, rate / freq - cutoff)
     const y = tap(delay, i)
     const wave = ((1 - cutoff) * y + cutoff * prev) * damping
@@ -635,15 +650,21 @@ export async function renderPlayer(
               (bowed ? (0.82 + 0.3 * pressure) * (down ? 1 : 0.93) : 1) *
               (n === 1 ? 1 : k % 2 ? 0.68 : 0.83)
           const gate = (duration / n) * (style === 'spiccato' ? 0.58 : n === 1 ? 1 : 0.76)
-          patches.get(key)!.trigger!(at, gate, pitch, amp, {
-            pitch,
-            step: at / dt,
-            velocity: amp,
-            trimDb: h.trimDb,
-            ...(touch && bowed ? { vibratoRate: h.bowDown ? 5.2 : 5.8 } : {}),
-            length: gate / dt,
-            vibrato: style === 'vibrato' ? 0.24 : style === 'breath' ? 0.12 : bowed ? 0.11 * touch : 0,
-          })
+          const count = bowed ? (lane.ensemble ?? 1) : 1
+          for (let player = 0; player < count; player++) {
+            const spread = count <= 1 ? 0 : player / (count - 1) - 0.5
+            const start = at + player * 0.0025
+            patches.get(key)!.trigger!(start, gate, pitch, amp / count ** 0.75, {
+              pitch,
+              step: start / dt,
+              velocity: amp,
+              bend: spread * 0.19,
+              trimDb: h.trimDb,
+              ...(touch && bowed ? { vibratoRate: h.bowDown ? 5.2 : 5.8 } : {}),
+              length: gate / dt,
+              vibrato: style === 'vibrato' ? 0.24 : style === 'breath' ? 0.12 : bowed ? 0.11 * touch : 0,
+            })
+          }
         }
         if (style === 'breath' || h.inhale) {
           const b = ctx.createBuffer(1, Math.round(rate * 0.16), rate)
@@ -663,7 +684,7 @@ export async function renderPlayer(
             ? notesWithTime.slice(i + 1).find((n) => n.pitch === 42 && n.t >= t)
             : undefined
         const choke = close ? Math.max(0.001, close.t - t) : undefined
-        play(b, t, 1, 0, 1, choke)
+        play(b, t, lane.source === 'drumRoom' ? (lane.closeMic ?? 1) : 1, 0, 1, choke)
         if (lane.source === 'drumRoom') {
           const side = pitch > 40 ? 0.5 : -0.38
           play(b, t + 0.0015 * (1 - (lane.micAlign ?? 0)), (lane.bleed ?? 0.12) * 0.3, -side, 1, choke)
@@ -691,7 +712,11 @@ export async function renderPlayer(
         level.gain.value = 0
         for (const h of notesWithTime)
           if (h.pitch === key && h.t >= 0 && h.t < frames / rate) {
-            level.gain.setTargetAtTime(0.18 * Math.min(1, 0.14 + (h.damper ?? 0)), h.t, 0.012)
+            level.gain.setTargetAtTime(
+              (lane.resonance ?? 0.18) * Math.min(1, 0.14 + (h.damper ?? 0)),
+              h.t,
+              0.012,
+            )
             level.gain.setTargetAtTime(0, h.t + h.length + (h.damper ?? 0), 0.042)
           }
         air.connect(mode).connect(level).connect(ctx.destination)

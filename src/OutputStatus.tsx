@@ -126,7 +126,20 @@ export function OutputStatus({ engine }: { engine: Engine }) {
             {engine.performanceLog().racks.map((row) => (
               <div key={row.id}>
                 <small>
-                  {row.id} · {row.frozen ? '❄ ' : ''}
+                  {row.id} · {row.budgetPct}% · {row.frozen ? '❄ ' : ''}
+                  {row.errorDb != null ? ' Δ ' + row.errorDb.toFixed(1) + ' dB ' : ''}
+                  {row.id !== 'Master' && (
+                    <button
+                      onClick={() =>
+                        void engine
+                          .performanceAction(row.frozen ? 'restore' : 'freeze', row.id)
+                          .then((ok) => setLat(ok ? '✓' : 'Unavailable'))
+                          .catch((e) => setLat(String(e)))
+                      }
+                    >
+                      {row.frozen ? tr('Restore') : tr('Freeze')}
+                    </button>
+                  )}
                   {row.stage || '—'} · μ {row.mean.toFixed(3)} · max {row.peak.toFixed(2)} ·{' '}
                   {row.invalid ? '⚠ ' + row.invalid : row.blocks}
                 </small>

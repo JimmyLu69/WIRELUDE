@@ -1,6 +1,7 @@
 import { parallelMap } from './deck.ts'
+import { codecCheck, levelText } from './codec-check.ts'
 import { conductor } from './conductor.ts'
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { word as w } from './StudioTools.tsx'
 import { stemZip } from './Recorder.tsx'
 import { flac24 } from './flac.ts'
@@ -21,6 +22,8 @@ export function Delivery({
   const [rate, setRate] = useState(48000),
     [format, setFormat] = useState('flac'),
     [progress, step] = useState('')
+  const [meter, report] = useState<Awaited<ReturnType<typeof codecCheck>>>()
+  useEffect(() => report(undefined), [p, master])
   const timeline = p.production?.timeline
   async function pack(stems: boolean) {
     const encode = (b: AudioBuffer) =>
@@ -114,6 +117,27 @@ export function Delivery({
       <button onClick={() => run(() => pack(false))}>{w('Master')}</button>
       {timeline && (
         <button onClick={() => run(() => pack(true))}>{w('Timeline stems', '时间线分轨')} · ZIP</button>
+      )}
+      <button
+        onClick={() =>
+          run(async () => {
+            report(undefined)
+            step('Opus…')
+            try {
+              report(await codecCheck(await renderMaster(p, master, undefined, 48000)))
+            } finally {
+              step('')
+            }
+          })
+        }
+      >
+        {w('Check codec', '检查编码')} · Opus
+      </button>
+      {meter && (
+        <small role="status">
+          {meter.seconds.toFixed(1)} s · 128 kbps · {levelText(meter.before)} → {levelText(meter.after)}{' '}
+          {meter.after.truePeak >= 0 ? '⚠ ' + w('Overload', '过载') : ''}
+        </small>
       )}
       <small>{progress}</small>
     </div>

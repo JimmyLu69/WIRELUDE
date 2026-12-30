@@ -89,24 +89,27 @@ function add(
   dt = 1,
   points?: Lane['automation'],
   clock?: Conductor,
+  offset = 0,
 ) {
   for (let ch = 0; ch < 2; ch++) {
     const x = dest.getChannelData(ch),
       y = src.getChannelData(ch)
     const send = curve(points, src.sampleRate, dt, clock)
-    for (let i = 0; i < Math.min(x.length, y.length); i++) x[i] += y[i] * (send ? send(i) : gain)
+    for (let i = 0; i < Math.min(x.length, y.length); i++) x[i] += y[i] * (send ? send(i + offset) : gain)
   }
 }
-function fader(l: Lane, b: AudioBuffer, dt: number, clock?: Conductor, vca?: Lane) {
+function fader(l: Lane, b: AudioBuffer, dt: number, clock?: Conductor, vca?: Lane, origin = 0) {
   const pan = curve(l.panAutomation, b.sampleRate, dt, clock),
     control = curve(vca?.automation, b.sampleRate, dt, clock),
     level = curve(l.automation, b.sampleRate, dt, clock)
   const left = b.getChannelData(0),
     right = b.getChannelData(1)
   for (let i = 0; i < left.length; i++) {
-    const p = pan ? pan(i) : l.pan,
+    const p = pan ? pan(i + origin) : l.pan,
       v =
-        l.volume * (level ? level(i) : 1) * (vca?.mute ? 0 : (vca?.volume ?? 1) * (control ? control(i) : 1))
+        l.volume *
+        (level ? level(i + origin) : 1) *
+        (vca?.mute ? 0 : (vca?.volume ?? 1) * (control ? control(i + origin) : 1))
     left[i] *= v * Math.sqrt(1 - p)
     right[i] *= v * Math.sqrt(1 + p)
   }
@@ -163,7 +166,7 @@ export type RenderOptions = {
   inspect?: Diagnostic[]
   lane?: string
   rawLane?: boolean
-  window?: { start: number; frames: number }
+  window?: { start: number; frames: number; mix?: boolean }
   signal?: AbortSignal
 }
 export async function renderSong(p: Project, opts: RenderOptions = {}) {
@@ -178,7 +181,11 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
   if (seconds && seconds > 1200) throw Error('Render up to twenty minutes at a time.')
   const frames = opts.window?.frames ?? Math.round((seconds ?? 0) * rate)
   const offsetFrame = opts.window?.start ?? 0
-  if (opts.window && (!opts.rawLane || song?.lanes.length !== 1 || song.lanes[0].chain.length))
+  if (
+    opts.window &&
+    !opts.window.mix &&
+    (!opts.rawLane || song?.lanes.length !== 1 || song.lanes[0].chain.length)
+  )
     throw Error('Window rendering requires a dry strip')
   const keys = new Map<string, AudioBuffer>(),
     buses = new Map<string, AudioBuffer>()
@@ -253,7 +260,11 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
     }
     return b
   }
-  const out = song ? (opts.window ? undefined : stereo(frames, rate)) : await pattern('mix')
+  const out = song
+    ? opts.window && !opts.window.mix
+      ? undefined
+      : stereo(frames, rate)
+    : await pattern('mix')
   const lanes = song?.lanes ?? []
   const keep = new Set([...lanes.flatMap((l) => l.chain), ...(prod?.master ?? [])].map((f) => f.key))
   const byId = new Map(lanes.map((l) => [l.id, l]))
@@ -342,7 +353,7 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
     opts.inspect?.push(inspectSignal(lane.id, b, performance.now() - begin))
     if (!lane.frozen) await apply(b, lane.chain, lane.id)
     if (opts.lane === lane.id && opts.rawLane) return b
-    fader(lane, b, dt, clock, lane.vca ? byId.get(lane.vca) : undefined)
+    fader(lane, b, dt, clock, lane.vca ? byId.get(lane.vca) : undefined, offsetFrame)
     if (opts.lane === lane.id) return b
     if (keep.has(lane.id)) keys.set(lane.id, b)
     if (lane.mute || !inSolo(lane)) continue
@@ -352,7 +363,7 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
       return buses.get(id)!
     }
     add(lane.parent ? bus(lane.parent) : out!, b)
-    if (lane.send) add(bus(lane.send), b, lane.sendGain ?? 0.25, dt, lane.sendAutomation, clock)
+    if (lane.send) add(bus(lane.send), b, lane.sendGain ?? 0.25, dt, lane.sendAutomation, clock, offsetFrame)
   }
   if (opts.lane) throw Error('Unknown track')
   opts.inspect?.push(inspectSignal('sum', out!))

@@ -53,6 +53,9 @@ export function readBrief(text: string, bars: number, form?: Form): Passage {
     .replace(/[，。；]/g, ',')
     .replace(/\bbass drum\b/g, 'kick')
     .replace(/低音鼓/g, '底鼓')
+    .replace(/不要改变|不要修改|不要變動|不要改變/g, '不要动')
+    .replace(/打击乐|打擊樂|percussion/g, 'drums')
+    .replace(/克制|收敛|安静|安靜|restrained|quiet\b/g, 'quieter')
   const sections = labels.filter(([, re]) => re.test(body))
   if (sections.length > 1) throw Error('Choose one section at a time')
   const section = sections[0]?.[0]
@@ -141,6 +144,8 @@ export function readBrief(text: string, bars: number, form?: Form): Passage {
   else if (/小[节節]|\bbars?\b/.test(body)) throw Error('Specify a bar range such as bars 9-12')
   if (firstBar != null && (firstBar < 1 || lastBar! < firstBar || lastBar! > bars))
     throw Error('Choose bars inside the song')
+  if ((body.match(/\d+(?:\.\d+)?\s*(?:db|分贝|分貝)/g)?.length ?? 0) > 1)
+    throw Error('Separate each gain and part with a comma')
   const db = body.match(/([+\-−]?\s*\d+(?:\.\d+)?)\s*(?:db|分贝|分貝)/)
   const down =
     /减小|减少|调低|降低|下降|减弱|下调|太抢|太响|压低|quieter|lower|turn down|reduce|decrease|cut\b/.test(
@@ -161,7 +166,7 @@ export function readBrief(text: string, bars: number, form?: Form): Passage {
     gainDb = Number(raw) * (down && !raw.startsWith('-') ? -1 : 1)
     if (!gainDb || Math.abs(gainDb) > 18) throw Error('Choose a gain change within ±18 dB')
     direction = 'trim'
-  } else if (/密一点|更密|密集|打密|密度增|denser|busier|more hits/.test(body)) direction = 'denser'
+  } else if (/密一点|更密|密集|打密|密度增|加密|denser|busier|more hits/.test(body)) direction = 'denser'
   else if (/稀|疏|精简|简化|少一点|sparser|fewer hits|less busy|simplif/.test(body)) direction = 'sparser'
   else if (/groov|律动|律動|swing/.test(body)) direction = 'groove'
   else if (/冲击|有力|punch/.test(body)) direction = 'punch'
@@ -175,7 +180,7 @@ export function readBrief(text: string, bars: number, form?: Form): Passage {
       !direction)
   )
     throw Error('Specify a part, section or bar range')
-  if (!parts.size && exclude.size && !/其他|其余|rest|others/.test(body))
+  if (!parts.size && exclude.size && !direction && !/其他|其余|rest|others/.test(body))
     throw Error('Specify a part to edit')
   return {
     section,
@@ -191,21 +196,79 @@ export function readBrief(text: string, bars: number, form?: Form): Passage {
     gainDb,
   }
 }
-export function previewBrief(p: Project, text: string) {
-  const score = scoreMap(p),
-    opts = readBrief(text, score.sections.length, score.music.form)
-  const scope = passage(p, score, opts)
-  return {
-    ...scope,
-    firstBar:
-      opts.firstBar ??
-      score.music.form.find((f) => f.label === opts.section && f.occurrence === opts.occurrence)?.from ??
-      1,
-    lastBar:
-      opts.lastBar ??
-      score.music.form.find((f) => f.label === opts.section && f.occurrence === opts.occurrence)?.to ??
-      score.sections.length,
+// Plan against the original bar map so earlier edits cannot move the scope of later clauses.
+export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
+  const raw = text
+    .trim()
+    .replace(/\bbass drum\b/gi, 'kick')
+    .replace(/低音鼓/g, '底鼓')
+  const clauses = raw
+    .split(/[,，。;；\n]|(?:\.\s+)|(?:\s+then\s+)|然后|接着/i)
+    .map((v) => v.trim())
+    .filter(Boolean)
+  const holds = clauses.filter(
+    (v) =>
+      /^(?:保留|别动|不改|不要|保持原|保护|keep\b|preserve\b|leave\b)|(?:不动|别动|不要动|不变|unchanged|alone)$/i.test(
+        v,
+      ) && !/只改|只动|except|only|克制|安静|quieter|louder|\d\s*(?:dB|分贝)/i.test(v),
+  )
+  const steps = clauses.filter((v) => !holds.includes(v))
+  if (!steps.length) steps.push(raw)
+  const plan: Passage[] = []
+  const prefix = steps[0] === raw ? '' : holds.join(',') + (holds.length ? ',' : '')
+  const parse = (s: string) => readBrief(prefix + s, score.sections.length, score.music.form)
+  for (let s of steps) {
+    const entry = s.match(
+      /(?:从|自)?第\s*(\d+|[一二三四五六七八九十两]+)\s*小节(?:开始|起)(?:加入|进入|引入|加上)?/,
+    )
+    if (entry) {
+      const start = barCount(entry[1])
+      const part = s.replace(entry[0], '')
+      if (!parse(part).parts?.length || start < 1 || start > score.sections.length)
+        throw Error('Specify the entering part and bar')
+      if (start > 1) plan.push({ ...parse(part + ' 前' + (start - 1) + '小节'), direction: 'rest' })
+      s = part + ' 第' + start + '到' + score.sections.length + '小节'
+      plan.push({ ...parse(s), direction: 'enter' })
+      continue
+    }
+    const list = s.match(
+      /(?:第\s*[\d一二三四五六七八九十两]+\s*小节(?:\s*(?:和|、|及|与)\s*第?\s*[\d一二三四五六七八九十两]+\s*小节)+)|(?:第\s*[\d一二三四五六七八九十两]+(?:\s*(?:和|、|及|与)\s*第?\s*[\d一二三四五六七八九十两]+)+\s*小节)|(?:\bbars?\s+\d+(?:\s*(?:and|&)\s*(?:bars?\s+)?\d+)+)/i,
+    )
+    const items = list
+      ? [...new Set(list[0].match(/\d+|[一二三四五六七八九十两]+/g)?.map(barCount))].map((n) =>
+          s.replace(list[0], '第' + n + '小节'),
+        )
+      : [s]
+    for (const item of items) {
+      if (
+        (item.match(/第\s*[\d一二三四五六七八九十两]+\s*小节/g)?.length ?? 0) > 1 &&
+        !/至|到|–|-/.test(item)
+      )
+        throw Error('Separate bar ranges with a comma')
+      if (/(?:密一点|打密|denser|sparser|稀一点|稀疏)/i.test(item) && /(?:dB|分贝)/i.test(item))
+        throw Error('Separate density and gain changes with a comma')
+      const o = parse(item)
+      if (/突然安静|突然安靜|drop to silence/i.test(item))
+        Object.assign(o, { direction: 'trim', gainDb: -16 })
+      plan.push(o)
+    }
   }
+  if (!plan.length || plan.length > 12) throw Error('Use 1–12 instructions')
+  return plan.map((o) => passage(p, score, { ...o, from: 0 }))
+}
+export function previewPlan(p: Project, text: string) {
+  const score = scoreMap(p)
+  return directorPlan(p, text, score).map((opts) => {
+    const span = score.music.form.find((f) => f.label === opts.section && f.occurrence === opts.occurrence)
+    return {
+      ...opts,
+      firstBar: opts.firstBar ?? span?.from ?? 1,
+      lastBar: opts.lastBar ?? span?.to ?? score.sections.length,
+    }
+  })
+}
+export function previewBrief(p: Project, text: string) {
+  return previewPlan(p, text)[0]
 }
 export function branchSet(
   tree: Version[],
@@ -216,9 +279,10 @@ export function branchSet(
   brief: string,
 ) {
   const score = scoreMap(project)
-  const intent = readBrief(brief, score.sections.length, score.music.form)
+  const plan = directorPlan(project, brief, score)
+  const intent = plan[0]
   const scope: Scope = passage(project, score, { ...intent, from: 0, seed: 3 })
-  const selection = scoped(project, scope)
+
   const feedback: { label: string; changes: number; parts: string[]; notesDelta: number; gainDb?: number }[] =
     []
   const size = (p: Project) => scoreMap(p).sections.reduce((a, x) => a + x.notes, 0)
@@ -239,37 +303,66 @@ export function branchSet(
           'answer',
         ] as const)
   for (const [i, idea] of ideas.entries()) {
-    const edits = develop(project, score, selection, { ...scope, seed: i + 3 }, idea)
-    if (!edits.length) continue
-    if (scope.direction === 'air' && !scope.firstBar && !scope.lastBar && !scope.section) {
-      // Keep the shared mix insert untouched if only a subset of it was selected.
-      const tracks = new Set(edits.flatMap((e) => (e.op === 'replace' ? [e.track] : [])))
-      if (!project.production?.timeline)
-        for (const t of project.tracks)
-          if (tracks.has(t.id))
-            edits.push({
-              op: 'track',
-              track: t.id,
-              set: {
-                cutoff: Math.min(16000, t.cutoff * 1.22),
-                delay: Math.max(t.delay, 0.22),
-                release: Math.max(t.release, 0.45),
-              },
-            } as Edit)
+    let version = project
+    let complete = true
+    for (const scope of plan) {
+      const before = version
+      const selection = scoped(before, scope)
+      const edits = develop(
+        before,
+        before === project ? score : scoreMap(before),
+        selection,
+        { ...scope, seed: i + 3 },
+        idea,
+      )
+      if (!edits.length) {
+        if (scope.direction === 'rest') continue
+        complete = false
+        break
+      }
+      if (scope.direction === 'air' && !scope.firstBar && !scope.lastBar && !scope.section) {
+        // Keep the shared mix insert untouched if only a subset of it was selected.
+        const tracks = new Set(edits.flatMap((e) => (e.op === 'replace' ? [e.track] : [])))
+        if (!project.production?.timeline)
+          for (const t of project.tracks)
+            if (tracks.has(t.id))
+              edits.push({
+                op: 'track',
+                track: t.id,
+                set: {
+                  cutoff: Math.min(16000, t.cutoff * 1.22),
+                  delay: Math.max(t.delay, 0.22),
+                  release: Math.max(t.release, 0.45),
+                },
+              } as Edit)
+      }
+      version = applyEdits(before, edits)
+      const rows = noteView(before, changes(before, version))
+      if (!rows.length) {
+        complete = false
+        break
+      }
+      if (
+        rows.some((r) => r.step != null && (r.step < scope.from! - 1e-6 || r.step >= (scope.to ?? Infinity)))
+      )
+        throw Error('Edit outside requested range')
+      if (rows.some((r) => scope.exclude?.includes(r.track))) throw Error('Protected part')
+      if (
+        scope.drumKeys?.length &&
+        rows.some((r) => r.track === 'drums' && !scope.drumKeys!.includes(r.pitch!))
+      )
+        throw Error('Protected drum')
+      if (scope.direction === 'denser' || scope.direction === 'sparser') {
+        if ((size(version) - size(before)) * (scope.direction === 'denser' ? 1 : -1) <= 0) {
+          complete = false
+          break
+        }
+      }
     }
-    const version = applyEdits(project, edits)
+    if (!complete) continue
     const rows = noteView(project, changes(project, version))
-    if (!rows.length) continue
-    if (rows.some((r) => r.step != null && (r.step < scope.from! - 1e-6 || r.step >= (scope.to ?? Infinity))))
-      throw Error('Edit outside requested range')
-    if (rows.some((r) => scope.exclude?.includes(r.track))) throw Error('Protected part')
-    if (
-      scope.drumKeys?.length &&
-      rows.some((r) => r.track === 'drums' && !scope.drumKeys!.includes(r.pitch!))
-    )
-      throw Error('Protected drum')
-    if (scope.direction === 'denser' || scope.direction === 'sparser') {
-      if ((size(version) - initialSize) * (scope.direction === 'denser' ? 1 : -1) <= 0) continue
+    if (!rows.length) {
+      continue
     }
     if (JSON.stringify(version) === JSON.stringify(project)) continue
     const key = JSON.stringify(version)
@@ -282,23 +375,26 @@ export function branchSet(
       label:
         label.slice(0, 69) +
         ' · ' +
-        (scope.direction
-          ? scope.direction + (scope.gainDb != null ? ' ' + scope.gainDb + ' dB' : ' ' + seen.size)
-          : idea.replaceAll('_', ' ')),
+        (plan.length > 1
+          ? 'Plan ' + seen.size
+          : scope.direction
+            ? scope.direction + (scope.gainDb != null ? ' ' + scope.gainDb + ' dB' : ' ' + seen.size)
+            : idea.replaceAll('_', ' ')),
     })
     feedback.push({
       label: next.at(-1)!.label,
       changes: rows.length,
       parts: [...new Set(rows.map((r) => (r.track === 'project' ? (r.lane ?? 'project') : r.track)))],
       notesDelta: size(version) - initialSize,
-      gainDb: scope.gainDb,
+      gainDb: plan.length === 1 ? scope.gainDb : undefined,
     })
-    if (seen.size === 3 || scope.direction === 'trim') break
+    if (seen.size === 3 || plan.every((x) => x.direction === 'trim')) break
   }
   if (!seen.size) throw Error('No editable passage for this request')
   return {
     tree: next,
     intent,
+    plan,
     feedback,
     branches: next.slice(tree.length + 1).map(({ project: _, ...info }) => info),
   }

@@ -134,6 +134,31 @@ export function createHandler(directory: string, web?: RequestListener, harness?
           lastMcp = { ...report, at: Date.now() }
           return json(res, capabilities())
         }
+        if (path === '/api/game' && !origin) {
+          const data = z
+            .object({ state: z.number().int().min(0).max(4), hp: z.number().min(0).max(1).optional() })
+            .strict()
+            .parse(await readBody(req))
+          broadcast(data, 'game')
+          return json(res, { listeners: clients.size })
+        }
+        if (path === '/api/performance' && !origin) {
+          const cmd = z
+            .object({
+              revision: z.number().int(),
+              action: z.enum(['freeze', 'restore']),
+              lane: z.string().min(1).max(80),
+            })
+            .strict()
+            .parse(await readBody(req))
+          if (cmd.revision !== store.read().revision) throw Error('Stale revision')
+          broadcast(cmd, 'performance')
+          return json(res, {
+            requested: cmd,
+            listeners: clients.size,
+            check: 'Read performance again to confirm frozen status and errorDb.',
+          })
+        }
         if (path === '/api/measure') {
           const task = z
             .object({
@@ -213,6 +238,39 @@ export function createHandler(directory: string, web?: RequestListener, harness?
               underruns: z.number().optional(),
               economy: z.boolean().optional(),
               incidentCount: z.number().int().optional(),
+              frameDiscontinuities: z.number().optional(),
+              incidents: z
+                .array(
+                  z
+                    .object({
+                      at: z.number(),
+                      gaps: z.number(),
+                      underruns: z.number().optional(),
+                      clock: z.number().optional(),
+                    })
+                    .strict(),
+                )
+                .max(8)
+                .optional(),
+              racks: z
+                .array(
+                  z
+                    .object({
+                      id: z.string().max(80),
+                      mean: z.number(),
+                      peak: z.number(),
+                      invalid: z.number(),
+                      stage: z.string().max(512),
+                      stageMs: z.number(),
+                      blocks: z.number(),
+                      frozen: z.boolean(),
+                      budgetPct: z.number(),
+                      errorDb: z.number().optional(),
+                    })
+                    .strict(),
+                )
+                .max(128)
+                .optional(),
               latencyMs: z.number().nonnegative().optional(),
               render: z
                 .object({
@@ -307,7 +365,7 @@ export function createHandler(directory: string, web?: RequestListener, harness?
           if (!studio || !origin) return json(res, { error: 'Use the local studio for model requests.' }, 403)
           const input = ask
             .omit({ provider: true })
-            .extend({ duet: z.boolean().optional() })
+            .extend({ duet: z.boolean().optional(), quartet: z.boolean().optional() })
             .parse(await readBody(req))
           const current = store.read()
           if (current.revision !== input.revision || asking)
@@ -316,10 +374,13 @@ export function createHandler(directory: string, web?: RequestListener, harness?
           try {
             // Capture one base for both providers. Neither result replaces the active draft.
             const branches = await Promise.all(
-              (['codex', 'claude'] as const).map(async (provider) => {
+              (input.duet && input.quartet
+                ? (['codex', 'claude', 'codex', 'claude'] as const)
+                : (['codex', 'claude'] as const)
+              ).map(async (provider, index) => {
                 try {
-                  const { duet, ...prompt } = input
-                  const role = provider === 'codex' ? 'drums' : 'bass'
+                  const { duet, quartet, ...prompt } = input
+                  const role = (['drums', 'bass', 'lead', 'pad'] as const)[index]
                   const output = z.object({ label: z.string(), edits: z.array(z.unknown()).min(1) }).parse(
                     await harness.askHarness(
                       {
@@ -355,11 +416,11 @@ export function createHandler(directory: string, web?: RequestListener, harness?
                       revision: current.revision,
                       edits: output.edits,
                       label: output.label.slice(0, 100),
-                      author: provider,
+                      author: quartet ? provider + ' · ' + role : provider,
                     },
                     current,
                   )
-                  return { provider, version }
+                  return { provider, role, version }
                 } catch (e) {
                   return { provider, error: e instanceof Error ? e.message : 'Agent unavailable' }
                 }

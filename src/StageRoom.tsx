@@ -1,4 +1,7 @@
+import { SceneDesk } from './SceneDesk.tsx'
+import { Hum } from './Hum.tsx'
 import { useEffect, useState, useRef, useMemo } from 'react'
+import { useProjectValue } from './local-project.ts'
 import { word as w } from './StudioTools.tsx'
 import { grid, LoopBank, nextEdge, compareAudio, combineParts } from './deck.ts'
 import {
@@ -19,6 +22,7 @@ import { renderSong, PatternCache } from './song-render.ts'
 import { mergeVersion, type Version, type VersionInfo } from './versions.ts'
 import { applyEdits } from './core.ts'
 import { scoreMap } from './score-map.ts'
+import { barRender, recentBars } from './bar-render.ts'
 import { jamBar } from './jam.ts'
 import { Play, Square } from 'lucide-react'
 export type OpenDeck = (done: () => void) => ReturnType<Engine['openDeck']>
@@ -202,17 +206,62 @@ export function CompareTakes({
     </details>
   )
 }
-export function GameScore({ p, open, run }: { p: Project; open: OpenDeck; run: Run }) {
-  const [matrix, set] = useState(defaultMatrix),
-    [state, choose] = useState(0)
-  const [beat, quantize] = useState(false),
-    [fade, smooth] = useState(0.22)
-  const [text, write] = useState('')
+export function GameScore({
+  p,
+  open,
+  run,
+  portable,
+}: {
+  p: Project
+  open: OpenDeck
+  run: Run
+  portable: boolean
+}) {
+  const [matrix, set, dirty] = useProjectValue(
+    p,
+    'game/matrix',
+    defaultMatrix,
+    (v): v is number[][] =>
+      Array.isArray(v) &&
+      v.length === states.length &&
+      v.every(
+        (row) =>
+          Array.isArray(row) && row.length === 4 && row.every((n) => Number.isFinite(n) && n >= 0 && n <= 1),
+      ),
+  )
+  const [state, choose] = useProjectValue(
+    p,
+    'game/state',
+    0,
+    (v): v is number => typeof v === 'number' && !!states[v],
+  )
+  const [beat, quantize] = useProjectValue(p, 'game/beat', false)
+  const [fade, smooth] = useProjectValue(
+    p,
+    'game/fade',
+    0.22,
+    (v): v is number => typeof v === 'number' && v >= 0.02 && v <= 2,
+  )
+  const [text, write] = useProjectValue(p, 'game/text', '')
   const [time, when] = useState(0)
-  const [path, route] = useState<number[]>([])
+  const [path, route] = useProjectValue<number[]>(
+    p,
+    'game/path',
+    [],
+    (v): v is number[] => Array.isArray(v) && v.every((n) => !!states[n]),
+  )
   const pack = useRef<CuePack | undefined>(undefined)
   const bank = useBank(open)
-  const get = async () => pack.current ?? (pack.current = await gameLayers(p))
+  const pending = useRef<Promise<CuePack> | undefined>(undefined)
+  const get = async () => {
+    if (pack.current) return pack.current
+    pending.current ??= gameLayers(p)
+    try {
+      return (pack.current = await pending.current)
+    } finally {
+      pending.current = undefined
+    }
+  }
   function cue(i: number, m = matrix) {
     choose(i)
     const d = bank.ref.current,
@@ -231,6 +280,7 @@ export function GameScore({ p, open, run }: { p: Project; open: OpenDeck; run: R
   return (
     <section className="wl-deck">
       <h3>{w('Game score', '游戏配乐')}</h3>
+      {dirty && <small role="alert">{w('Storage full', '本地存储已满')}</small>}
       <div className="wl-row">
         <button
           className="primary"
@@ -327,6 +377,7 @@ export function GameScore({ p, open, run }: { p: Project; open: OpenDeck; run: R
           ))}
         </div>
       )}
+      <SceneDesk {...{ p, open, run, portable, matrix, beat, fade, state }} load={get} />
       <small>
         {w('Timeline stems', '时间线分轨')} ·{' '}
         {w(
@@ -371,7 +422,12 @@ export function Ensemble({
   const bank = useBank(open)
   const [current, set] = useState<Project>(s.project)
   const take = useRef(current)
-  const [role, choose] = useState<'drums' | 'bass' | 'both'>('both')
+  const [role, choose] = useState<Parameters<typeof jamBar>[2]>('both')
+  const [ahead, prepare] = useState(2),
+    [capture, limit] = useState(4),
+    [quartet, expand] = useState(false)
+  const activeAudio = useRef<AudioBuffer | undefined>(undefined),
+    lastAudio = useRef<AudioBuffer | undefined>(undefined)
   const [auto, enable] = useState(true)
   const [info, report] = useState('')
   const [beat, at] = useState(0)
@@ -433,8 +489,28 @@ export function Ensemble({
     const index = bar < 0 ? 0 : bar
     preparing.current = true
     try {
-      const version = manual ?? jamBar(project, index, role, seed.current++, midi.current, take.current)
-      const buffer = joinLoop(await renderSong(version, { patternCache }))
+      const last = Math.min(clock.bars.length, index + (manual || !auto ? 1 : ahead))
+      let version = manual ?? take.current
+      if (!manual) {
+        for (let bar = index; bar < last; bar++) {
+          try {
+            version = jamBar(project, bar, role, seed.current++, midi.current, version)
+          } catch (e) {
+            if (!(e instanceof Error) || e.message !== 'No playable notes in the next bar') throw e
+          }
+        }
+        if (version === take.current) throw Error('No playable notes in the next bar')
+      }
+      const buffer =
+        manual || !activeAudio.current
+          ? joinLoop(await renderSong(version, { patternCache }))
+          : await barRender(
+              version,
+              activeAudio.current,
+              clock.bars[index],
+              clock.bars[last] ?? clock.duration,
+              patternCache,
+            )
       if (!d.active || epoch.current !== token) return
       // Reserve enough time for the measured cost of the full score, even
       // when it takes longer than one bar. Keep playing the old loop on a miss.
@@ -449,7 +525,9 @@ export function Ensemble({
         ? nextEdge(Math.max(until.current, d.now + 0.04), d.anchor, d.duration, clock.bars)
         : edge
       d.replace(buffer, time)
-      until.current = time + 0.04
+      lastAudio.current = activeAudio.current
+      activeAudio.current = buffer
+      until.current = time + (manual ? 0 : clock.bars[last - 1] - clock.bars[index]) + 0.04
       if (!history) previous.current.pop()
       if (history) {
         previous.current.push(take.current)
@@ -485,13 +563,14 @@ export function Ensemble({
       if (auto) void next()
     }, 160)
     return () => clearInterval(timer)
-  }, [bank.live, role, auto])
+  }, [bank.live, role, auto, ahead])
   function undo() {
     enable(false)
     const d = bank.ref.current,
       last = previous.current.at(-1)
     if (!last || !d?.active) return
     if (d.revoke()) {
+      activeAudio.current = lastAudio.current
       previous.current.pop()
       take.current = last
       set(last)
@@ -503,7 +582,7 @@ export function Ensemble({
     enable(false)
     const { branches } = await request<{ branches: { version?: { id: string }; error?: string }[] }>(
       'branches',
-      { revision: s.revision, track: 'drums', prompt: brief, duet: true },
+      { revision: s.revision, track: 'drums', prompt: brief, duet: true, quartet },
     )
     if (!mounted.current) return
     let combined = take.current
@@ -532,11 +611,14 @@ export function Ensemble({
               : run(() =>
                   bank.start(async (d) => {
                     if (clock.duration > 180) throw Error('Select a shorter loop (≤180 s)')
+                    epoch.current++
+                    preparing.current = false
                     until.current = 0
                     const start = d.now
                     const first = joinLoop(await renderSong(take.current, { patternCache }))
                     lead.current = (d.now - start) * 1.1 + 0.1
                     report('')
+                    activeAudio.current = first
                     d.start([first], [1])
                   }),
                 )
@@ -551,7 +633,19 @@ export function Ensemble({
           </option>
           <option value="drums">{w('Drums')}</option>
           <option value="bass">{w('Bass')}</option>
+          <option value="lead">{partName('lead')}</option>
+          <option value="pad">{partName('pad')}</option>
+          <option value="all">{w('All parts', '全部声部')}</option>
         </select>
+        <label>
+          {w('Prepare', '预备')}
+          <select aria-label="Bars ahead" value={ahead} onChange={(e) => prepare(+e.target.value)}>
+            {[2, 3, 4].map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </select>
+          {w('Bars', '小节')}
+        </label>
         <label>
           <input type="checkbox" checked={auto} onChange={(e) => enable(e.target.checked)} />
           {w('Auto variation', '自动变奏')}
@@ -565,6 +659,35 @@ export function Ensemble({
           </small>
         )}
       </div>
+      {bank.live && (
+        <div className="wl-row">
+          <label>
+            {w('Last bars', '最近小节')}
+            <select aria-label="Recent bars" value={capture} onChange={(e) => limit(+e.target.value)}>
+              {[1, 2, 4, 8].map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
+          </label>
+          <button
+            disabled={!!s.draft || current === project}
+            onClick={() =>
+              run(async () => {
+                const deck = bank.ref.current
+                if (!deck?.active) return
+                const time = deck.elapsed
+                const end = clock.bars.findLastIndex((t) => t <= time)
+                const audible = time >= 0 && deck.scheduled ? (previous.current.at(-1) ?? current) : current
+                const edits = recentBars(project, audible, end, capture)
+                bank.stop()
+                await stage(edits, 'Jam · ' + capture)
+              })
+            }
+          >
+            {w('Capture to review', '截取并审阅')}
+          </button>
+        </div>
+      )}
       <JamMap current={current} bar={bank.live ? beat : 0} />
       <div className="wl-row">
         <button disabled={!bank.live || auto} onClick={() => void next()}>
@@ -621,8 +744,12 @@ export function Ensemble({
               placeholder={w('Describe the edit', '描述你的修改')}
               onChange={(e) => describe(e.target.value)}
             />
+            <label>
+              <input type="checkbox" checked={quartet} onChange={(e) => expand(e.target.checked)} />+ Codex ·{' '}
+              {partName('lead')} + Claude Code · {partName('pad')}
+            </label>
             <button disabled={!brief.trim()} onClick={() => run(duet)}>
-              {w('Send to both', '同时发送')}
+              {quartet ? w('Four parts', '四声部') : w('Send to both', '同时发送')}
             </button>
           </div>
         </details>
@@ -630,11 +757,21 @@ export function Ensemble({
     </section>
   )
 }
-export function StageRoom(props: { s: Session; open: OpenDeck; run: Run; stage: Stage; portable: boolean }) {
+export function StageRoom(props: {
+  listen: (b: AudioBuffer) => void
+  s: Session
+  open: OpenDeck
+  run: Run
+  stage: Stage
+  portable: boolean
+}) {
   return (
     <div className="wl-page">
       <Ensemble {...props} />
-      <GameScore p={props.s.project} open={props.open} run={props.run} />
+      <section className="wl-deck">
+        <Hum p={props.s.project} {...props} />
+      </section>
+      <GameScore portable={props.portable} p={props.s.project} open={props.open} run={props.run} />
     </div>
   )
 }

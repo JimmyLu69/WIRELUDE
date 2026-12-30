@@ -22,12 +22,17 @@ export function inferState(text: string) {
     /boss|首领|首領/i,
     /胜利|勝利|victory/i,
   ]
-  return set.findIndex((re) => re.test(text))
+  const target = text
+    .split(/进入|進入|切到|切换到|回到|返回|转为|go to|switch to|return to|enter\b/i)
+    .at(-1)!
+    .trim()
+  const hits = set.map((re, i) => ({ i, at: target.search(re) })).filter((x) => x.at >= 0)
+  return hits.sort((a, b) => b.at - a.at)[0]?.i ?? -1
 }
 export function cuePlan(text: string, matrix: number[][]) {
   const gains = matrix.map((row) => row.slice())
   const cues: number[] = []
-  for (const phrase of text.split(/[,，。；;→]|->|\bthen\b/)) {
+  for (const phrase of text.split(/[,，。；;→]|->|\bthen\b/i)) {
     const cue = inferState(phrase)
     if (cue < 0) continue
     if (cues.at(-1) !== cue) cues.push(cue)

@@ -1,6 +1,8 @@
+import { HistoryDesk } from './History.tsx'
+import { Director } from './Director.tsx'
 import { StageRoom, CompareTakes, type OpenDeck } from './StageRoom.tsx'
 import { version as appVersion } from '../package.json'
-import { branchSet, previewBrief } from './arrange.ts'
+import { branchSet, previewPlan } from './arrange.ts'
 import { useEffect, useState, useRef, useMemo } from 'react'
 import {
   GitBranch,
@@ -74,18 +76,21 @@ function Versions({
   const hint = useMemo(() => {
     if (!idea.trim()) return ''
     try {
-      const o = previewBrief(s.project, idea)
-      return [
-        o.section,
-        o.firstBar + '–' + o.lastBar,
-        o.parts?.join(' + ') || w('All parts', '全部声部'),
-        o.drumKeys?.length ? 'MIDI ' + o.drumKeys.join(', ') : '',
-        o.exclude?.length ? '🔒 ' + o.exclude.join(', ') : '',
-        o.direction,
-        o.gainDb != null ? o.gainDb + ' dB' : '',
-      ]
-        .filter(Boolean)
-        .join(' · ')
+      return previewPlan(s.project, idea)
+        .map((o) =>
+          [
+            o.section,
+            o.firstBar + '–' + o.lastBar,
+            o.parts?.join(' + ') || w('All parts', '全部声部'),
+            o.drumKeys?.length ? 'MIDI ' + o.drumKeys.join(', ') : '',
+            o.exclude?.length ? '🔒 ' + o.exclude.join(', ') : '',
+            o.direction,
+            o.gainDb != null ? o.gainDb + ' dB' : '',
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        )
+        .join('  →  ')
     } catch (e) {
       return msg(e)
     }
@@ -211,6 +216,7 @@ function Versions({
             {hint}
           </small>
         )}
+        <Director key={'director-' + s.revision} p={s.project} {...{ idea, stage, run, listen }} />
         {!portable && (
           <details className="wl-duet">
             <summary>
@@ -311,6 +317,11 @@ function Versions({
             </div>
           )}
         </div>
+        <HistoryDesk
+          key={'memory-' + s.revision}
+          p={s.project}
+          {...{ stage, listen, run, idea, describe, list, get, selected, choose }}
+        />
       </section>
     </div>
   )
@@ -563,7 +574,7 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
       ) : page === 5 ? (
         <Coach key={s.revision} {...common} />
       ) : page === 6 ? (
-        <StageRoom key={s.revision} {...{ s, portable, stage, run, open }} />
+        <StageRoom key={s.revision} {...{ s, portable, stage, run, open, listen }} />
       ) : (
         <Versions {...{ s, portable, stage, run, listen, open }} />
       )}

@@ -33,6 +33,27 @@ export async function verifyClients(page, port, get) {
     assert.equal(instruments.sample, 'vibrato')
     const performance = await b.call('performance', { revision })
     assert.equal(performance.revision, revision)
+    const director = await a.direct(revision, 'Create variations', true)
+    assert(director.trials.length > 0 && director.trials.length <= 3 && director.plan.length)
+    assert(director.trials.every((x) => x.edits.length && x.report.peak < 5 && !x.project))
+    const loop = await a.feedbackLoop(revision)
+    assert(Number.isFinite(loop.before.lufs) && Number.isFinite(loop.before.peak))
+    assert(Array.isArray(loop.edits) && typeof loop.approved === 'boolean')
+    if (loop.approved)
+      assert(loop.after && (loop.delta.changed || loop.restoredHeadroom) && loop.edits.length)
+    await assert.rejects(() => b.improve(revision, { feedbackLoop: true, only: ['bass'] }), /alone/)
+    const erhu = await a.instruments({ pack: 'erhuCC0', pitch: 69, style: 'staccato' })
+    assert.equal(erhu.sample, 'staccato')
+    assert.equal(erhu.library.recordings, 170)
+    console.log(
+      'MCP round-trip listening (LUFS)',
+      loop.before.lufs,
+      loop.after?.lufs,
+      loop.approved,
+      'erhu',
+      erhu.sample,
+    )
+    assert.deepEqual((await get()).project, project)
     const phrase = await b.call('improve', { revision, development: true, budget: 3 })
     assert.ok(phrase.score.music.arc.length)
     assert.ok(phrase.trials.every((t) => t.levelMatchedDeltaDb.length === phrase.score.sections.length))

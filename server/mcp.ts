@@ -302,11 +302,19 @@ server.registerTool(
   'wirelude_performance',
   {
     description:
-      'Predict the timeline render path and offline blockers. Returns per-lane routing, memory estimate and latest matching browser counters. Does not start audio.',
-    annotations: inspect,
-    inputSchema: { revision },
+      'Inspect routing and live rack timing (approximate ms, budgetPct, incidents, hot stage). Optional freeze or restore a playing lane temporarily. Manual freeze tests a reference signal first, rejects error above -54 dB. Read again to verify. Does not edit the project.',
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    inputSchema: {
+      revision,
+      action: z.enum(['freeze', 'restore']).optional(),
+      lane: z.string().min(1).max(80).optional(),
+    },
   },
-  async ({ revision }) => {
+  async ({ revision, action, lane }) => {
+    if (action) {
+      if (!lane) throw Error('Choose a lane')
+      return reply(await request<object>('performance', { revision, action, lane }))
+    }
     const s = await readSession()
     if (s.revision !== revision) throw Error('Stale revision')
     const p = s.project,
@@ -344,6 +352,12 @@ server.registerTool(
 )
 const musicSchema = {
   revision,
+  feedbackLoop: z
+    .boolean()
+    .optional()
+    .describe(
+      'For music or improve, remeasure a bounded mix repair and return the before/after evidence and edits.',
+    ),
   goal: z.enum(['balanced', 'warm', 'clear', 'punch', 'natural']).optional(),
   target: z.number().min(-30).max(-10).optional(),
   ceiling: z.number().min(-9).max(-1.2).optional(),
@@ -470,9 +484,42 @@ for (const [name, description] of Object.entries({
     {
       description: description + ' Read-only. Use wirelude_propose separately for edits.',
       annotations: inspect,
-      inputSchema: musicSchema,
+      inputSchema: {
+        ...musicSchema,
+        ...(name === 'music' || name === 'improve'
+          ? {
+              director: z
+                .string()
+                .trim()
+                .min(1)
+                .max(400)
+                .optional()
+                .describe(
+                  'English or Chinese multi-part direction. Return the plan and up to three rendered alternatives with metrics and edits. Use only revision, director and optional shape.',
+                ),
+              shape: z
+                .boolean()
+                .optional()
+                .describe('Include timbre, FX and automation on unrestricted whole-score arrangements.'),
+            }
+          : {}),
+      },
     },
     async ({ revision, ...options }) => {
+      if (options.director) {
+        if (Object.keys(options).some((k) => k !== 'director' && k !== 'shape'))
+          throw Error('Use director alone or with shape')
+        return reply(
+          await analyzeStudio(revision, 'music', { director: options.director, shape: options.shape }, false),
+        )
+      }
+      if (options.shape != null) throw Error('shape requires director')
+      if (options.feedbackLoop) {
+        if (name !== 'improve' && name !== 'music') throw Error('Use feedbackLoop with music or improve')
+        if (Object.keys(options).some((k) => k !== 'feedbackLoop'))
+          throw Error('Use feedbackLoop alone for a project-wide check, or omit it for a scoped review')
+        return reply(await analyzeStudio(revision, 'music', { feedbackLoop: true }, false))
+      }
       const budget = name === 'improve' ? (options.budget ?? 3) : name === 'music' ? (options.budget ?? 0) : 0
       const role =
         options.preferredRole ??

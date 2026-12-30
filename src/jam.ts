@@ -9,7 +9,7 @@ import { sourceNotes } from './production.ts'
 export function jamBar(
   base: Project,
   bar: number,
-  role: 'drums' | 'bass' | 'both',
+  role: 'drums' | 'bass' | 'both' | 'lead' | 'pad' | 'all',
   seed: number,
   pitch?: number,
   current = base,
@@ -21,8 +21,8 @@ export function jamBar(
     from: m.start,
     to: m.end,
     seed,
-    parts: role === 'both' ? ['drums', 'bass'] : [role],
-    preserveMelody: true,
+    parts: role === 'all' ? ['drums', 'bass', 'lead', 'pad'] : role === 'both' ? ['drums', 'bass'] : [role],
+    preserveMelody: role !== 'lead' && role !== 'all',
     followPitch: pitch,
   }
   const selection = scoped(base, scope)

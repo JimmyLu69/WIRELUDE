@@ -85,6 +85,9 @@ export class LoopBank {
   get active() {
     return !this.bus.closed
   }
+  get scheduled() {
+    return !!this.pending && this.now < this.pending.time
+  }
   get elapsed() {
     return this.duration ? Math.max(0, this.now - this.anchor) % this.duration : 0
   }

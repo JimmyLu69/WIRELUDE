@@ -29,6 +29,12 @@ const names: Record<string, string> = {
   fdn: 'Feedback delay network',
   deRoom: 'De-reverb',
   bandTransient: 'Multiband transient shaper',
+  tapeDeck: 'Tape transport',
+  cabStack: 'Amp & cabinet IR',
+  spectralMatch: 'Dynamic spectral match',
+  vocalShift: 'Pitch & formant',
+  stereoBands: 'Three-band stereo',
+  nyBus: 'New York parallel',
   adaptiveNotch: 'Dynamic resonance',
   matchEq: 'Match EQ',
   earlyRoom: 'Early reflections',
@@ -151,6 +157,12 @@ export function RackTools({
     '反馈延迟网络',
     '去混响',
     '多频段瞬态塑形',
+    '磁带传动',
+    '音箱与箱体卷积',
+    '动态频谱匹配',
+    '音高与共振峰',
+    '三频段立体声',
+    '纽约并行压缩',
   ]
   const caption = (n: Processor['kind']) => word(title(n), names[processorNames.indexOf(n)])
   return (
@@ -550,7 +562,7 @@ export function RackTools({
                   save={(mic) => change({ mic })}
                 />
               )}
-              {fx.kind === 'amp' && (
+              {(fx.kind === 'cabStack' || fx.kind === 'amp') && (
                 <select
                   value={fx.cabinet ?? 'open'}
                   onChange={(e) => change({ cabinet: e.target.value as Processor['cabinet'] })}
@@ -562,6 +574,78 @@ export function RackTools({
                   ))}
                 </select>
               )}
+              {['tapeDeck', 'cabStack', 'nyBus'].includes(fx.kind) && (
+                <Numeric
+                  name={word('Gain') + ' dB'}
+                  value={fx.gain ?? 6}
+                  min={-18}
+                  max={18}
+                  save={(gain) => change({ gain })}
+                />
+              )}
+              {['tapeDeck', 'vocalShift'].includes(fx.kind) && (
+                <Numeric
+                  name={fx.kind === 'tapeDeck' ? word('Bias', '偏磁') : word('Formant', '共振峰')}
+                  value={fx.shape ?? 0.54}
+                  save={(shape) => change({ shape })}
+                />
+              )}
+              {['tapeDeck', 'vocalShift', 'cabStack', 'spectralMatch'].includes(fx.kind) && (
+                <Numeric
+                  name={fx.kind === 'tapeDeck' ? word('Wow & flutter', '抖晃') : word('Depth')}
+                  value={fx.depth ?? 0.45}
+                  save={(depth) => change({ depth })}
+                />
+              )}
+              {fx.kind === 'vocalShift' && (
+                <Numeric
+                  name={word('Pitch')}
+                  value={fx.shift ?? 2}
+                  min={-12}
+                  max={12}
+                  save={(shift) => change({ shift })}
+                />
+              )}
+              {fx.kind === 'nyBus' && (
+                <>
+                  <Numeric
+                    name={word('Threshold')}
+                    value={fx.threshold ?? -24}
+                    min={-70}
+                    max={0}
+                    save={(threshold) => change({ threshold })}
+                  />
+                  <Numeric
+                    name={word('Ratio')}
+                    value={fx.ratio ?? 8}
+                    min={1}
+                    max={30}
+                    save={(ratio) => change({ ratio })}
+                  />
+                </>
+              )}
+              {['stereoBands', 'spectralMatch'].includes(fx.kind) &&
+                (fx.kind === 'stereoBands'
+                  ? ['Low', 'Mid', 'High']
+                  : ['45', '92', '180', '380', '790', '1800', '4500', '10000']
+                ).map((band, j) => {
+                  const bands =
+                    fx.bands?.slice() ??
+                    (fx.kind === 'stereoBands' ? [-10, 1, 4, 0, 0, 0, 0, 0] : [2, 1, -2, -1, 0, 1, 2, 1])
+                  return (
+                    <Numeric
+                      key={j}
+                      name={word(band) + ' dB'}
+                      min={-18}
+                      max={18}
+                      value={bands[j]}
+                      save={(v) => {
+                        bands[j] = v
+                        change({ bands })
+                      }}
+                    />
+                  )
+                })}
               {fx.kind === 'console' && (
                 <>
                   <Numeric
@@ -709,26 +793,33 @@ export function RackTools({
                   save={(decay) => change({ decay })}
                 />
               )}
-              {(rooms.includes(fx.kind) || fx.kind === 'amp' || fx.kind === 'earlyRoom') && !fx.ir && (
-                <label>
-                  {word('Room')}
-                  <select
-                    value={fx.space ?? ''}
-                    onChange={(e) => change({ space: (e.target.value as Processor['space']) || undefined })}
-                  >
-                    <option value="">{word('None')}</option>
-                    {['booth', 'studio', 'gallery', 'chamber', 'hall', 'chapel'].map((k, j) => (
-                      <option value={k} key={k}>
-                        {word(
-                          k[0].toUpperCase() + k.slice(1),
-                          ['录音棚', '工作室', '展厅', '室内乐厅', '音乐厅', '礼拜堂'][j],
-                        )}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {(rooms.includes(fx.kind) || fx.kind === 'amp' || fx.kind === 'earlyRoom') && (
+              {(rooms.includes(fx.kind) ||
+                fx.kind === 'cabStack' ||
+                fx.kind === 'amp' ||
+                fx.kind === 'earlyRoom') &&
+                !fx.ir && (
+                  <label>
+                    {word('Room')}
+                    <select
+                      value={fx.space ?? ''}
+                      onChange={(e) => change({ space: (e.target.value as Processor['space']) || undefined })}
+                    >
+                      <option value="">{word('None')}</option>
+                      {['booth', 'studio', 'gallery', 'chamber', 'hall', 'chapel'].map((k, j) => (
+                        <option value={k} key={k}>
+                          {word(
+                            k[0].toUpperCase() + k.slice(1),
+                            ['录音棚', '工作室', '展厅', '室内乐厅', '音乐厅', '礼拜堂'][j],
+                          )}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              {(rooms.includes(fx.kind) ||
+                fx.kind === 'cabStack' ||
+                fx.kind === 'amp' ||
+                fx.kind === 'earlyRoom') && (
                 <label>
                   {word('Impulse response', '脉冲响应')}
                   {fx.ir ? (
@@ -909,6 +1000,7 @@ export function RackTools({
                 'phase',
                 'autoPhase',
                 'spectralDuck',
+                'spectralMatch',
                 'compressor',
                 'dynamicEq',
                 'bandComp',

@@ -72,6 +72,12 @@ export const processorNames = [
   'fdn',
   'deRoom',
   'bandTransient',
+  'tapeDeck',
+  'cabStack',
+  'spectralMatch',
+  'vocalShift',
+  'stereoBands',
+  'nyBus',
 ] as const
 export const voices = [
   'piano',
@@ -179,7 +185,8 @@ export const processorSchema = z
   .refine(
     (p) =>
       !p.space ||
-      (!p.ir && ['hall', 'chamber', 'spring', 'plate', 'shimmer', 'earlyRoom', 'amp'].includes(p.kind)),
+      (!p.ir &&
+        ['hall', 'chamber', 'spring', 'plate', 'shimmer', 'earlyRoom', 'amp', 'cabStack'].includes(p.kind)),
     'Choose a room or a file impulse',
   )
 export type Processor = z.infer<typeof processorSchema>
@@ -350,6 +357,12 @@ const laneSchema = z
     style: z.enum(styles),
     human: unit,
     touch: unit.optional(),
+    closeMic: unit.optional(),
+    ensemble: number(1, 8).int().optional(),
+    resonance: unit.optional(),
+    strumMs: number(0, 90).optional(),
+    stroke: z.enum(['up', 'down', 'alternate']).optional(),
+    bendCents: number(-200, 200).optional(),
     polyphony: number(1, 128).int().optional(),
     voiceMode: z.enum(['quietest', 'rotate', 'reuse', 'mono', 'strings']).optional(),
     voiceOffsets: z.array(number(-24, 24).int()).min(1).max(128).optional(),

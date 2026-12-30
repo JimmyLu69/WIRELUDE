@@ -451,6 +451,16 @@ export class Engine {
       next ? (buffer, end) => next(buffer, this.run ? position(this.run, end) : 0) : undefined,
     )
   }
+  async performanceAction(action: 'freeze' | 'restore', lane: string) {
+    const r = this.run
+    if (!r?.live || r.pending) return false
+    const p = r.project,
+      valid = () => r === this.run && r.project === p && !r.pending
+    const cursor = (t: number) => position(r, t)
+    return action === 'freeze'
+      ? !!(await r.live.relieve(p, cursor, valid, lane))
+      : r.live.restore(p, lane, cursor, valid)
+  }
   private lastFaults = 0
   private reliefUntil = 0
   private incidents: { at: number; gaps: number; underruns?: number; clock?: number }[] = []

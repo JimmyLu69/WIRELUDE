@@ -1,7 +1,7 @@
 import { chromium } from 'playwright'
 import { pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 const b = await chromium.launch({
   channel: process.env.BROWSER || 'chrome',
   args: ['--mute-audio', '--autoplay-policy=no-user-gesture-required'],
@@ -24,6 +24,25 @@ try {
   await click('Versions')
   await ui.locator('input[maxlength="400"]').fill('保留贝斯，只改最后四小节的军鼓')
   await click('Create variations × 3')
+  const details = (title) => ui.locator('summary').filter({ hasText: title }).first().click()
+  await details('Branch tree')
+  assert((await ui.locator('.wl-tree button').count()) >= 4)
+  await ui.locator('.wl-tree button').last().click()
+  await ui.locator('.wl-diffs input').first().waitFor()
+  await details('Project memory')
+  await ui.getByLabel('Theme', { exact: true }).fill('River')
+  await ui.getByLabel('Preference', { exact: true }).fill('Keep bass')
+  await ui
+    .getByRole('button', { name: /Remember ·/ })
+    .first()
+    .click()
+  await btn('River').waitFor()
+  assert.equal(await ui.locator('summary').filter({ hasText: 'Music director' }).count(), 1)
+  await details('Music director')
+  await click('Check & remeasure')
+  await ui.locator('.wl-reading').first().waitFor({ timeout: 25000 })
+  assert.match(await ui.locator('.wl-reading').first().innerText(), /dBTP/)
+  await details('Music director')
   await ui.locator('summary').filter({ hasText: 'A / B / C' }).click()
   for (const [id, index] of [
     ['B', 1],
@@ -55,6 +74,13 @@ try {
   await click('Play layers')
   await ui.getByLabel('Cue', { exact: true }).fill('探索，进入战斗增加打击乐和弦乐，战斗结束后回到探索')
   await click('Cue')
+  await click('Versions')
+  await click('Live')
+  assert.equal(
+    await ui.getByLabel('Cue', { exact: true }).inputValue(),
+    '探索，进入战斗增加打击乐和弦乐，战斗结束后回到探索',
+  )
+  await click('Play layers')
   await click('Combat')
   await click('Boss')
   assert((await ui.locator('.wl-deck').last().innerText()).includes('Boss ·'))
@@ -85,14 +111,89 @@ try {
   assert(files.get('WireludeScore.cs').toString().includes('PlayScheduled'))
   assert(files.get('wirelude_score.gd').toString().includes('set_cue'))
   console.log('Game ZIP', files.size, 'entries, frames', manifest.frames)
+  await ui.getByLabel('Cue', { exact: true }).fill('战斗结束后进入胜利')
+  await click('Cue')
+  assert.match(await btn('Victory').getAttribute('class'), /selected/)
+  await details('Interactive scenes')
+  await click('▷ Combat')
+  await ui
+    .locator('.wl-scene small')
+    .filter({ hasText: /Combat ·/ })
+    .first()
+    .waitFor()
+  await click('▷ Victory')
+  const dl2 = page.waitForEvent('download', { timeout: 25000 })
+  await click('Export scenes · ZIP')
+  const sceneData = readFileSync(await (await dl2).path())
+  const scenes = new Map()
+  for (let i = 0; sceneData.readUInt32LE(i) === 0x04034b50;) {
+    const n = sceneData.readUInt16LE(i + 26),
+      sz = sceneData.readUInt32LE(i + 18)
+    const from = i + 30 + n + sceneData.readUInt16LE(i + 28)
+    scenes.set(sceneData.subarray(i + 30, i + 30 + n).toString(), sceneData.subarray(from, from + sz))
+    i = from + sz
+  }
+  assert.equal(scenes.size, 10)
+  assert.equal(JSON.parse(scenes.get('manifest.json')).edges.length, 5)
+  for (let i = 0; i < 5; i++) assert.equal(scenes.get('scene' + i + '.wav').toString('ascii', 0, 4), 'RIFF')
+  assert(!scenes.get('scene0.wav').equals(scenes.get('scene2.wav')))
+  mkdirSync('artifacts/qa26engine', { recursive: true })
+  for (const file of ['WireludeScenes.cs', 'wirelude_scenes.gd']) {
+    assert.match(scenes.get(file).toString(), /\/api\/game/)
+    writeFileSync('artifacts/qa26engine/' + file, scenes.get(file))
+  }
+  await details('Hum to arrangement')
+  const pcm = Buffer.alloc(44 + 36000 * 2)
+  pcm.write('RIFF')
+  pcm.writeUInt32LE(pcm.length - 8, 4)
+  pcm.write('WAVEfmt ', 8)
+  pcm.writeUInt32LE(16, 16)
+  pcm.writeUInt16LE(1, 20)
+  pcm.writeUInt16LE(1, 22)
+  pcm.writeUInt32LE(24000, 24)
+  pcm.writeUInt32LE(48000, 28)
+  pcm.writeUInt16LE(2, 32)
+  pcm.writeUInt16LE(16, 34)
+  pcm.write('data', 36)
+  pcm.writeUInt32LE(pcm.length - 44, 40)
+  for (let i = 2000; i < 32000; i++)
+    pcm.writeInt16LE(Math.round(10000 * Math.sin((2 * Math.PI * 440 * i) / 24000)), 44 + i * 2)
+  await ui
+    .getByLabel('Hum audio', { exact: true })
+    .setInputFiles({ name: 'tone.wav', mimeType: 'audio/wav', buffer: pcm })
+  await btn('MIDI ↓').waitFor()
+  assert.equal(await ui.getByLabel('Pitch 0', { exact: true }).inputValue(), '69')
+  const midi = page.waitForEvent('download')
+  await click('MIDI ↓')
+  assert.equal(readFileSync(await (await midi).path()).toString('ascii', 0, 4), 'MThd')
+  console.log('Version tree, memory, listening, game recall, victory, scenes ZIP and pitch to MIDI OK')
   await click('Master effects')
   await ui.getByLabel('Effect', { exact: true }).selectOption('console')
   await click('Add')
   await click('A/B · LUFS')
   await click('B')
   await click('A')
+  assert.equal(await ui.locator('.wl-match i').count(), 12)
   await click('■')
   console.log('Loudness-matched insert switching OK')
+  await click('Timeline')
+  const shelf = ui.locator('.wl-packs').first()
+  if (!(await shelf.evaluate((el) => el.open))) await shelf.locator(':scope > summary').click()
+  const local = shelf.locator('.wl-private')
+  await local.locator('summary').click()
+  await local
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'Dizi_A4_v1_rr1.wav', mimeType: 'audio/wav', buffer: pcm })
+  await local.getByRole('button', { name: 'Use recording' }).waitFor()
+  const saveBank = page.waitForEvent('download')
+  await local.getByRole('button', { name: 'SFZ · ZIP' }).click()
+  const sampleZip = readFileSync(await (await saveBank).path())
+  assert.equal(sampleZip.readUInt32LE(0), 0x04034b50)
+  assert(sampleZip.includes('.sfz'))
+  await local.getByRole('button', { name: 'Use recording' }).click()
+  await ui.locator('progress').waitFor({ state: 'hidden' })
+  assert.equal((await ui.locator('[role=alert]').allTextContents()).join(''), '')
+  console.log('Private recording import, export and assignment OK')
   assert.deepEqual(errors, [])
 } catch (e) {
   console.error(errors, (await ui.innerText().catch(() => '')).slice(0, 900))

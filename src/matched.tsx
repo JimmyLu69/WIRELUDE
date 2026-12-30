@@ -1,4 +1,7 @@
 import { useEffect, useState, useRef } from 'react'
+import { levelText } from './codec-check.ts'
+import { measureMaster } from './space-meter.ts'
+import { fingerprint } from './mix-analysis.ts'
 import { levels, LoopBank } from './deck.ts'
 import { joinLoop, type Engine } from './audio.ts'
 export type OpenDeck = (done: () => void) => ReturnType<Engine['openDeck']>
@@ -14,6 +17,7 @@ export function MatchedInsert({
   run: (fn: () => Promise<void>) => void
 }) {
   const [active, select] = useState(-1)
+  const [stats, show] = useState<{ meter: string; bands: ReturnType<typeof fingerprint>['bands'] }[]>([])
   const pair = useRef<{ bank: LoopBank; gains: number[] } | undefined>(undefined)
   useEffect(() => () => pair.current?.bank.close(), [])
   async function begin() {
@@ -28,6 +32,7 @@ export function MatchedInsert({
       const after = await measure(index + 1)
       if (io.closed) return
       const gains = levels([before, after])
+      show([before, after].map((b) => ({ meter: levelText(measureMaster(b)), bands: fingerprint(b).bands })))
       const bank = new LoopBank(io)
       bank.start([joinLoop(before), joinLoop(after)], [gains[0], 0])
       pair.current = { bank, gains }
@@ -56,6 +61,22 @@ export function MatchedInsert({
         </button>
       ))}
       <button onClick={() => pair.current?.bank.close()}>■</button>
+      <div className="wl-match" dir="ltr">
+        {stats.map(({ meter, bands }, i) => (
+          <small key={i}>
+            <b>{'AB'[i]}</b> {meter}
+            <span className="wl-energy">
+              {bands.map(({ low, high, percent }) => (
+                <i
+                  key={low}
+                  title={low + '–' + high + ' Hz · ' + percent + '%'}
+                  style={{ height: 2 + 9 * Math.sqrt(percent) + '%' }}
+                />
+              ))}
+            </span>
+          </small>
+        ))}
+      </div>
     </>
   )
 }

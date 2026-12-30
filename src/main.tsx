@@ -1,3 +1,4 @@
+import { checkRepair, directMusic } from './ear.ts'
 import OfflineDSP from './offline-worker.ts?worker&inline'
 import { registerOfflineDSP } from './async-dsp.ts'
 import { musicReview } from './music-critic.ts'
@@ -238,6 +239,12 @@ function App() {
         underruns: m.underruns,
         economy: engine.performanceLog().economy,
         incidentCount: engine.performanceLog().incidents.length,
+        racks: engine
+          .performanceLog()
+          .racks.slice(0, 128)
+          .map((r) => ({ ...r, stage: r.stage.slice(0, 512) })),
+        incidents: engine.performanceLog().incidents.slice(-8),
+        frameDiscontinuities: m.frameDiscontinuities,
         render: engine.getRenderStatus(),
         latencyMs: m.latency,
         clockResyncs: m.clockResyncs,
@@ -548,6 +555,14 @@ function App() {
     events.onerror = () => setConnected(false)
     events.addEventListener('sync', (e) => sync.current(JSON.parse(e.data)))
     events.addEventListener('level', (e) => setMaster(JSON.parse(e.data).level))
+    events.addEventListener('game', (e) =>
+      window.dispatchEvent(new CustomEvent('wirelude:game', { detail: JSON.parse(e.data) })),
+    )
+    events.addEventListener('performance', (e) => {
+      const cmd = JSON.parse(e.data)
+      if (sessionRef.current.revision === cmd.revision)
+        void engine.performanceAction(cmd.action, cmd.lane).catch(() => {})
+    })
     events.addEventListener('playback', (e) => inbound.current(JSON.parse(e.data)))
     events.addEventListener('samplePlayer', (e) => sampleCommand(JSON.parse(e.data)))
     return () => events.close()
@@ -1728,9 +1743,18 @@ if (portable && location.hash === '#render') {
     async studioAnalysis(
       raw: unknown,
       mode: string,
-      options: { target?: number; ceiling?: number; profile?: boolean },
+      options: {
+        target?: number
+        ceiling?: number
+        profile?: boolean
+        feedbackLoop?: boolean
+        director?: string
+        shape?: boolean
+      },
     ) {
       const p = validateProject(raw)
+      if (mode === 'music' && options.director) return directMusic(p, options.director, options.shape)
+      if (mode === 'music' && options.feedbackLoop) return checkRepair(p)
       if (mode === 'music') return musicReview(p, options)
       if (mode === 'diagnose') return diagnoseProject(p, options.profile)
       return labReport(await mixLab(p, options))

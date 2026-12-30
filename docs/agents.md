@@ -1,5 +1,27 @@
 # WIRELUDE 本机 Agent 接入指南
 
+## 2.6 编曲、复测和实时性能
+
+运行 `npm run doctor` 检查本机服务，更新后重启本地服务并重新连接 MCP。调用 `wirelude_read` 取得当前 `revision` 和锁定信息。以下示例中的 12 换成当前值。
+
+`wirelude_music` 支持分句编曲。结果包含计划和最多三个候选，每项都有测量结果和可提交的 edits。按小节编号输入时第一小节是 1。精确增益调整可能只有一个有效结果。
+
+```json
+{"revision":12,"director":"鼓密一点，贝斯降低 3 dB"}
+```
+
+全曲编曲可以额外设置 `shape: true`，加入音色、效果和音量曲线。指定小节、声部或保护条件时不会套用全曲处理。
+
+`wirelude_music` 或 `wirelude_improve` 的独立复测模式使用以下参数。
+
+```json
+{"revision":12,"feedbackLoop":true}
+```
+
+查看 before、可选的 after、restoredHeadroom 和 approved。只有通过复测的修复才带可提交编辑。没有必要改动时保留原版。两个模式都不写入工程。检查当前版本与待审草稿后，再以选定结果的 edits 调用 `wirelude_propose`。私人录音需要持有采样的浏览器主动授权本地分析。
+
+播放期间，`wirelude_performance` 只带 revision 时返回 monitor、ageMs 和正在播放的效果链信息。使用 `{"revision":12,"action":"freeze","lane":"实际轨道ID"}` 请求临时预渲染，用 restore 恢复。请求收到后再查询同一版本的新报告，检查 frozen 和 errorDb。浏览器没有播放时无法验证临时渲染。详见 [2.6 指南](2.6.md)。
+
 ## 2.5 接入自检和局部修改
 
 从仓库根目录运行 `npm run dev`，在另一个终端运行 `npm run doctor`。后者启动独立的 stdio 探针，核对工作区版本、服务版本、工具数和关键工具。若客户端只显示 12 个工具，用 `npm run doctor -- --tools=12` 把实际可见数量传给探针。版本不一致时重启服务，客户端列表过旧时重连 MCP。`wirelude_read` 的 `connection` 返回桥接进程和服务的版本，工作站的诊断页会显示最近一次读取。探针无法自动读取另一个客户端缓存的工具列表。

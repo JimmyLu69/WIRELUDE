@@ -87,6 +87,11 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
         speed *
         (1 + (kit && !off ? (lane.touch ?? 0) * (h.limb ?? 0) * 0.005 : 0)) *
         (style === 'harmonic' && !off ? 2 : 1)
+      if (!off && !piano && !kit && lane.bendCents) {
+        src.detune.setValueAtTime(0, when)
+        src.detune.linearRampToValueAtTime(lane.bendCents, when + Math.min(0.12, gate * 0.55))
+        src.detune.linearRampToValueAtTime(0, when + gate)
+      }
       if (!off && !kit && previous && ['hammer', 'pull', 'slide'].includes(style)) {
         src.playbackRate.setValueAtTime(
           speed * 2 ** (Math.max(-12, Math.min(12, previous - pitch)) / 12),
@@ -142,7 +147,7 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
       if (!lane.releaseSample) mix(role, 0, gain * lane.noise * 0.7 * Math.min(1, gate / 0.12), true)
     }
     if (kit) {
-      play('close', 1)
+      play('close', lane.closeMic ?? 1)
       play('overhead', (lane.overhead ?? 0.45) + 0.2 * (lane.bleed ?? 0.12))
     } else if (piano) {
       const position = h.pedal ?? lane.pedal

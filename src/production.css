@@ -14,6 +14,7 @@ dialog:has(.wl-production) .modal-body {
 dialog:has(.wl-production) .modal-title {
   margin: 0;
 }
+.wl-scene,
 .wl-deck {
   display: grid;
   gap: 9px;
@@ -606,6 +607,98 @@ dialog:has(.wl-production) .modal-title {
 .wl-duet .wl-row input {
   flex: 1;
   min-width: 130px;
+}
+.wl-duet .wl-row input[type='checkbox'] {
+  flex: 0 0 auto;
+  min-width: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--blue);
+}
+.wl-duet .wl-row input[type='number'] {
+  min-width: 58px;
+  flex: 0 1 78px;
+}
+.wl-duet .wl-row input[type='file'] {
+  max-width: 100%;
+}
+.wl-duet summary {
+  cursor: pointer;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.wl-duet video {
+  max-width: 100%;
+  max-height: 270px;
+  border-radius: 10px;
+}
+.wl-duet[open] > summary {
+  margin-block-end: 10px;
+}
+.wl-reading,
+.wl-diffs,
+.wl-tree,
+.wl-match {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.wl-reading {
+  padding: 12px;
+  margin-block: 8px 14px;
+  background: var(--fill);
+  border-radius: 12px;
+  line-height: 1.48;
+}
+.wl-energy {
+  display: flex;
+  gap: 2px;
+  align-items: flex-end;
+  height: 45px;
+  overflow: hidden;
+}
+.wl-energy i {
+  background: var(--blue);
+  border-radius: 3px 3px 0 0;
+  min-height: 2px;
+  flex: 1;
+}
+.wl-match {
+  flex: 1 1 270px;
+  max-width: 500px;
+}
+.wl-match small {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.wl-match .wl-energy {
+  flex: 1;
+  height: 22px;
+  min-width: 48px;
+}
+.wl-diffs,
+.wl-tree {
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px 2px;
+  margin-block: 8px;
+}
+.wl-diffs label,
+.wl-tree button {
+  justify-content: start;
+  text-align: start;
+  white-space: normal;
+  height: auto;
+  min-height: 30px;
+  line-height: 1.4;
+  flex-wrap: wrap;
+}
+.wl-tree {
+  border-inline-start: 2px solid var(--fill);
+  padding-inline-start: 10px;
 }
 .wl-duet p {
   margin-block: 8px;

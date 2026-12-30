@@ -148,7 +148,8 @@ export function develop(
       if (scope.direction) {
         const { direction, seed = 3 } = scope
         const i = eligible++
-        if (atEnd && direction !== 'trim') {
+        if (direction === 'rest') continue
+        if (atEnd && direction !== 'trim' && direction !== 'enter') {
           out.push(n)
           continue
         }
@@ -156,6 +157,14 @@ export function develop(
           const trimDb = +((n.trimDb ?? 0) + (scope.gainDb ?? 0)).toFixed(3)
           if (trimDb < -48 || trimDb > 18) throw Error('Note trim outside −48…+18 dB')
           note = { ...n, trimDb }
+        } else if (direction === 'enter') {
+          note = {
+            ...n,
+            velocity: Math.max(
+              0.01,
+              n.velocity * Math.min(1, 0.65 + Math.max(0, pos - lo) / 32) * (0.96 + 0.02 * (seed % 3)),
+            ),
+          }
         } else if (direction === 'sparser') {
           if ((i + seed) % 3 === 0 && (phase !== 0 || phrase.length < 4)) continue
         } else if (direction === 'denser') {

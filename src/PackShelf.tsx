@@ -1,3 +1,4 @@
+import { PrivatePacks } from './PrivatePacks.tsx'
 import { useEffect, useState, useRef } from 'react'
 import {
   packs,
@@ -10,6 +11,7 @@ import {
   forgetPack,
   consent,
   installed,
+  missingPack,
   type Pack,
 } from './packs.ts'
 import type { Lane } from './production.ts'
@@ -49,8 +51,10 @@ export function PackShelf({
     lane.clips[0]?.notes[0]?.pitch ?? (name === 'virtuosity' ? 38 : 60),
     lane.style,
   )
+  const [missing, list] = useState<string[]>()
   const [enabled, toggle] = useState(false)
   const update = () => {
+    list(undefined)
     toggle(consent(name))
     void installed(name)
       .then(count)
@@ -58,6 +62,7 @@ export function PackShelf({
   }
   useEffect(() => {
     let alive = true
+    list(undefined)
     status('')
     toggle(consent(name))
     void installed(name)
@@ -140,6 +145,22 @@ export function PackShelf({
           {w('Transpose', '移调')} {voice.transpose} · {'RR'}{' '}
           {Math.max(0, ...voice.layers.map((v) => v.roundRobins))}
         </small>
+      </details>
+      <details
+        onToggle={(e) => {
+          if (e.currentTarget.open) run(async () => list(await missingPack(name)))
+        }}
+        key={name + progress}
+      >
+        <summary>
+          {w('Missing samples', '缺失采样')}
+          {missing ? ' · ' + missing.length : ''}
+        </summary>
+        <div className="wl-diffs">
+          {missing?.map((path) => (
+            <small key={path}>{path}</small>
+          ))}
+        </div>
       </details>
       <small>
         {w('Recorded roots', '采样根音')} {roots} · {w('Velocity layers', '力度层')}{' '}
@@ -253,6 +274,7 @@ export function PackShelf({
         )}
       </div>
       <output>{msg}</output>
+      <PrivatePacks {...{ lane, change, listen, run }} />
     </details>
   )
 }

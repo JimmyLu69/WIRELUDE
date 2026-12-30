@@ -11,11 +11,158 @@ export const stageKinds = [
   'irMorph',
   'fdn',
   'tapDelay',
+  'tapeDeck',
+  'cabStack',
+  'spectralMatch',
+  'vocalShift',
+  'stereoBands',
+  'nyBus',
 ]
 // Pure factory, also embedded in the worklet. Keep all state outside the block loop.
 export function makeStage(sr: number, p: Clocked) {
   const k = p.kind,
     mix = p.amount
+  if (k === 'tapeDeck' || k === 'cabStack' || k === 'vocalShift') {
+    const size = 1 << 15,
+      mask = size - 1,
+      ring = [new Float32Array(size), new Float32Array(size)]
+    const memory = [0, 0],
+      low = [0, 0],
+      dc = [0, 0],
+      last = [0, 0],
+      band = [0, 0]
+    let pos = 0,
+      phase = 0
+    const depth = p.depth ?? 0.45,
+      bias = (p.shape ?? 0.54) - 0.5
+    const strength = 10 ** ((p.gain ?? 6) / 20)
+    const colour = p.cabinet === 'bright' ? 6200 : p.cabinet === 'closed' ? 3150 : 4650
+    const top = 1 - Math.exp((-6.283 * (k === 'tapeDeck' ? 13000 : colour * (1.22 - 0.55 * depth))) / sr)
+    const length = Math.max(32, Math.floor(0.048 * sr)),
+      increment = (1 - 2 ** ((p.shift ?? 2) / 12)) / length
+    const formant = 2 * Math.sin(Math.PI * Math.min(0.2, ((p.frequency ?? 920) * 2 ** (2 * bias)) / sr))
+    const tap = (c: number, t: number) => {
+      const f = pos - t,
+        i = Math.floor(f),
+        q = f - i
+      return ring[c][i & mask] * (1 - q) + ring[c][(i + 1) & mask] * q
+    }
+    return (L: Float32Array, R: Float32Array, n: number) => {
+      for (let i = 0; i < n; i++, pos++) {
+        const sec = pos / sr
+        const wow =
+          k === 'tapeDeck'
+            ? sr * (0.0012 + 0.0008 * depth * (Math.sin(3.17 * sec) + 0.22 * Math.sin(51.8 * sec)))
+            : 0
+        for (let c = 0; c < 2; c++) {
+          const x = c ? R : L,
+            dry = x[i]
+          ring[c][pos & mask] = dry
+          let wet = 0
+          if (k === 'vocalShift') {
+            const h = (phase + 0.5) % 1,
+              f = 0.5 - 0.5 * Math.cos(phase * 6.2831853)
+            const shifted =
+              increment === 0 ? dry : f * tap(c, 2 + phase * length) + (1 - f) * tap(c, 2 + h * length)
+            low[c] += formant * band[c]
+            const high = shifted - low[c] - 0.6 * band[c]
+            band[c] += formant * high
+            wet = shifted + 0.6 * depth * band[c]
+          } else {
+            let s = dry
+            if (k === 'tapeDeck') {
+              const input = tap(c, wow)
+              const drive = strength * (input + 0.09 * memory[c]) + bias * 0.55
+              const target = Math.tanh(drive) - Math.tanh(bias * 0.55)
+              memory[c] += (target - memory[c]) * (0.56 + 0.33 * Math.min(1, Math.abs(input - last[c]) * 8))
+              last[c] = input
+              s = memory[c] / Math.sqrt(strength)
+            } else {
+              dc[c] += (dry - dc[c]) * (1 - Math.exp(-440 / sr))
+              s = Math.tanh((dry - dc[c]) * strength * 2 + 0.14) - 0.139092
+              s = Math.tanh((s + 0.24 * memory[c]) * 1.7) * 0.54
+              memory[c] += (s - memory[c]) * 0.18
+            }
+            low[c] += top * (s - low[c])
+            wet = low[c]
+          }
+          x[i] = dry + mix * (wet - dry)
+        }
+        phase = (phase + 1 + increment) % 1
+      }
+    }
+  }
+  if (k === 'nyBus') {
+    let env = 0
+    const a = 1 - Math.exp(-1000 / ((p.attack ?? 4) * sr)),
+      r = 1 - Math.exp(-1000 / ((p.release ?? 83) * sr))
+    const th = 10 ** ((p.threshold ?? -24) / 20),
+      ratio = 1 / (p.ratio ?? 8) - 1,
+      makeup = 10 ** ((p.gain ?? 6) / 20)
+    return (L: Float32Array, R: Float32Array, n: number) => {
+      for (let i = 0; i < n; i++) {
+        const peak = Math.max(Math.abs(L[i]), Math.abs(R[i]))
+        env += (peak - env) * (peak > env ? a : r)
+        const g = makeup * Math.max(1, env / th) ** ratio
+        L[i] += mix * (Math.tanh(L[i] * g) - L[i])
+        R[i] += mix * (Math.tanh(R[i] * g) - R[i])
+      }
+    }
+  }
+  if (k === 'spectralMatch' || k === 'stereoBands') {
+    const widths = k === 'stereoBands'
+    const points = widths ? [160, 2700] : [65, 130, 260, 550, 1150, 2800, 7200]
+    const coef = points.map((f) => 1 - Math.exp((-6.283 * f) / sr))
+    const memory = Array.from({ length: 4 }, () => new Float64Array(points.length))
+    const scatter = new Float64Array(3)
+    const env = new Float64Array(8),
+      ref = new Float64Array(8),
+      g = new Float64Array(8).fill(1)
+    const weights = p.bands ?? (widths ? [-10, 1, 4] : [2, 1, -2, -1, 0, 1, 2, 1])
+    const depth = p.depth ?? 0.65
+    const part = (x: number, j: number, c: number) => {
+      const m = memory[c]
+      if (j < points.length) m[j] += coef[j] * (x - m[j])
+      return (j === points.length ? x : m[j]) - (j ? m[j - 1] : 0)
+    }
+    return (L: Float32Array, R: Float32Array, n: number, KL?: Float32Array, KR?: Float32Array) => {
+      for (let i = 0; i < n; i++) {
+        let l = 0,
+          r = 0
+        for (let j = 0; j <= points.length; j++) {
+          const a = part(L[i], j, 0),
+            b = part(R[i], j, 1)
+          if (widths) {
+            const mid = (a + b) * 0.5,
+              w = 10 ** (weights[j] / 20)
+            // Small all-pass decorrelation on expanded upper bands cancels on mono fold-down.
+            const diffuse = scatter[j] - 0.56 * mid
+            scatter[j] = mid + 0.56 * diffuse
+            const side = (a - b) * 0.5 * w + (j > 0 ? Math.max(0, w - 1) * 0.18 * diffuse : 0)
+            l += mid + side
+            r += mid - side
+          } else {
+            const v = (a * a + b * b) * 0.5
+            env[j] += (v - env[j]) * (v > env[j] ? 0.003 : 0.00015)
+            if (KL) {
+              const u = part(KL[i] ?? 0, j, 2),
+                w = part(KR?.[i] ?? KL[i] ?? 0, j, 3)
+              ref[j] += ((u * u + w * w) * 0.5 - ref[j]) * 0.0006
+            }
+            const correction =
+              KL && p.key
+                ? Math.max(-9, Math.min(9, 10 * Math.log10((ref[j] + 1e-6) / (env[j] + 1e-6))))
+                : weights[j] * (1 - depth * Math.min(0.8, Math.sqrt(env[j]) * 2))
+            g[j] += (10 ** (correction / 20) - g[j]) * 0.001
+            l += a * g[j]
+            r += b * g[j]
+          }
+        }
+        L[i] += mix * (l - L[i])
+        R[i] += mix * (r - R[i])
+      }
+    }
+  }
   if (k === 'autoPhase') {
     // A 128-frame lookahead permits advancing a late microphone. Search both
     // polarities against a smoothed history, then slew the selected delay.

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## [2.6.0] - 2026-12-31
+
+**From a hummed phrase to an interactive game score.** Run the portable editor in Chrome or Edge, or connect Claude Code and Codex to a local project. [Walkthrough, limits and verification](docs/2.6.md) · [MCP examples](docs/agents.md)
+
+- Fix four cases. Separate drum density from bass gain, honor every named bar in a disjoint selection, retain game settings across tabs and choose Victory after Combat when requested.
+- Ask Music Director for up to three measured arrangements. Inspect competing instruments, frequency, stereo balance and changes in energy. Audition a repair only after a second render. External audio review requires an explicit send.
+- Transcribe a single hummed line, correct the pitches, download MIDI or audition three accompaniments. Keep local project memories and merge selected notes, effects or automation points across branches.
+- Prepare two to four bars of live variation, capture recent changes and split four roles across two coding agents. Inspect per-lane worklet cost and test a reversible freeze against a reference signal.
+- Add six processors, insert comparisons, an Opus round trip, performance controls, a browser-local recording shelf and an optional [CC0 erhu pack](https://github.com/sfzinstruments/aliexpress-erhu). Third-party downloads remain optional.
+- Arrange five game scenes with bar ranges, pace, filters, a transition hit, Boss HP and video markers. Export 24-bit WAV, a manifest and Unity and Godot examples. Includes the [2.5 live and review features](docs/2.5.md) since the previous public release.
+
+**中文更新**
+
+修复鼓和贝斯指令互相影响、跳选小节漏改、切换页面丢失游戏设置、战斗后误判胜利状态四个问题。新增多指令编曲、听评与复测、四声部合奏、逐轨性能诊断、哼唱转 MIDI、项目记忆、分支选择合并和互动游戏场景。新增六种效果器、编码后峰值检查、自有音色库和可选二胡实录。单文件版可本机使用，连接 Agent 需启动本地服务。
+
 ## [2.5.0] - 2026-12-31
 
 **Play along with your arrangement.** In Production → Live, vary drums and bass, follow a MIDI pitch or switch between five game states. Export synchronized 24-bit loops, a manifest and Unity and Godot example scripts. [Guide and scope](docs/2.5.md)
@@ -245,6 +260,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.6.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.0
 [2.5.0]: docs/2.5.md
 [2.4.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.4.0
 [2.3.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.3.1

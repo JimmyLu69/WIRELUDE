@@ -11,6 +11,7 @@ export const packs = [
   'psaltery',
   'tenorRecorder',
   'tenorSax',
+  'erhuCC0',
 ] as const
 export type Pack = (typeof packs)[number]
 export const packNames: Record<Pack, string> = {
@@ -23,6 +24,7 @@ export const packNames: Record<Pack, string> = {
   psaltery: 'Bowed psaltery',
   tenorRecorder: 'Tenor recorder',
   tenorSax: 'Tenor sax',
+  erhuCC0: 'Erhu · 长弓 / 短弓 / 轻弓',
 }
 export const packSource: Record<Pack, Lane['source']> = {
   grand: 'piano',
@@ -34,19 +36,22 @@ export const packSource: Record<Pack, Lane['source']> = {
   psaltery: 'strings',
   tenorRecorder: 'winds',
   tenorSax: 'winds',
+  erhuCC0: 'erhu',
 }
 export const packInfo = (name: Pack) => {
   const data = index[name]
   return {
     source: 'https://github.com/' + data.repo + '/tree/' + data.ref,
     license:
-      name === 'grand'
-        ? 'CC BY 3.0 · Alexander Holm'
-        : name === 'virtuosity'
-          ? 'CC0 · Virtuosity Drums'
-          : name === 'upright'
-            ? 'CC0 · Karoryfer'
-            : 'CC0 · Versilian Studios',
+      name === 'erhuCC0'
+        ? 'CC0 · Karoryfer Samples'
+        : name === 'grand'
+          ? 'CC BY 3.0 · Alexander Holm'
+          : name === 'virtuosity'
+            ? 'CC0 · Virtuosity Drums'
+            : name === 'upright'
+              ? 'CC0 · Karoryfer'
+              : 'CC0 · Versilian Studios',
     count: data.files.length,
     bytes: data.files.reduce((s, a) => s + Number(a[2]), 0),
   }
@@ -77,7 +82,13 @@ export function zones(pack: Pack) {
         layer = 1,
         role = 'main',
         mic = ''
-      if (pack === 'virtuosity') {
+      if (pack === 'erhuCC0') {
+        // Original samples use a different octave convention. D5 and A5 sound near D4 and A4.
+        const hit = /erhu_([a-g]b?)(\d)_(stac|st|sus)_rr/.exec(name)!
+        root =
+          +hit[2] * 12 + ['c', 'db', 'd', 'eb', 'e', 'f', 'gb', 'g', 'ab', 'a', 'bb', 'b'].indexOf(hit[1])
+        role = hit[3] === 'sus' ? 'main' : hit[3] === 'stac' ? 'staccato' : 'soft'
+      } else if (pack === 'virtuosity') {
         const m = /^([a-z]+)_(.*)_vl(\d+)/.exec(name)!
         mic = m[1]
         root = kits[m[2]]
@@ -138,6 +149,12 @@ const enabled = (p: Pack) => localStorage.getItem(cacheName(p)) === 'yes'
 export function consent(p: Pack, on?: boolean) {
   if (on !== undefined) localStorage.setItem(cacheName(p), on ? 'yes' : 'no')
   return enabled(p)
+}
+export async function missingPack(p: Pack) {
+  const cached = new Set((await (await caches.open(cacheName(p))).keys()).map((k) => k.url))
+  return zones(p)
+    .filter((z) => !cached.has(address(p, z.file[0])))
+    .map((z) => z.file[0])
 }
 export async function installed(p: Pack) {
   return (await (await caches.open(cacheName(p))).keys()).length
@@ -381,7 +398,7 @@ export function plan(p: Pack, lane: Lane, h: Hit, round: number) {
             : mic === 'oh'
               ? (lane.overhead ?? 0.5)
               : mic
-                ? 1 - (lane.bleed ?? 0.1) * 0.35
+                ? (lane.closeMic ?? 1) * (1 - (lane.bleed ?? 0.1) * 0.35)
                 : 1
         if (mix > 0)
           hits.push({ z, level: gain * mix, delay, gate, rate: kit ? 1 : 2 ** ((root - key) / 12) })
@@ -390,7 +407,7 @@ export function plan(p: Pack, lane: Lane, h: Hit, round: number) {
     return true
   }
   const art = voiceRole(h.style)
-  const pedal = piano ? lane.pedal : 0
+  const pedal = piano ? (h.pedal ?? lane.pedal) : 0
   if (kit && kitMap[h.pitch] === undefined) return hits
   const key = kit ? kitMap[h.pitch] : h.pitch
   const sustain = kit ? 10 : h.length + (h.damper ?? pedal ** 1.6 * 2.4)
@@ -404,7 +421,7 @@ export function plan(p: Pack, lane: Lane, h: Hit, round: number) {
   } else if (!use(art, gain, 0, sustain, key)) use('main', gain, 0, sustain, key)
   if (!kit && !lane.releaseSample) use('release', lane.noise * (1 - 0.6 * pedal), h.length, 0.9)
   if (piano && pedal) {
-    use(h.length < 0.14 ? 'shortHarmonic' : 'resonance', 0.14 * pedal, 0, sustain)
+    use(h.length < 0.14 ? 'shortHarmonic' : 'resonance', (lane.resonance ?? 0.14) * pedal, 0, sustain)
     if (round === 0) use('down', lane.noise * pedal * 0.5, 0, 0.8, 60)
   }
   return hits
@@ -419,7 +436,7 @@ export async function renderPack(lane: Lane, notes: Hit[], frames: number, rate:
     counters.set(key, n + 1)
     return plan(pack, lane, h, n)
   })
-  if (pack === 'grand' && lane.pedal && notes.length) {
+  if (pack === 'grand' && (lane.pedal || lane.pedalCurve?.some((point) => point.value > 0)) && notes.length) {
     const last = notes.reduce(
         (last, h, i) => (h.t + h.length > notes[last].t + notes[last].length ? i : last),
         0,
@@ -431,7 +448,7 @@ export async function renderPack(lane: Lane, notes: Hit[], frames: number, rate:
         delay: notes[last].length,
         gate: 1,
         rate: 1,
-        level: lane.noise * lane.pedal * 0.5,
+        level: lane.noise * (notes[last].pedal ?? lane.pedal) * 0.5,
       })
     let down = false
     for (const set of sets)
@@ -526,6 +543,11 @@ export async function renderPack(lane: Lane, notes: Hit[], frames: number, rate:
           amp = ctx.createGain()
         src.buffer = buffers.get(z.file[1])!
         src.playbackRate.value = rate
+        if (pack === 'erhuCC0' && lane.bendCents) {
+          const time = Math.max(0, h.t - start / ctx.sampleRate + delay)
+          src.detune.setValueAtTime(-lane.bendCents, time)
+          src.detune.linearRampToValueAtTime(0, time + Math.min(0.17, gate * 0.6))
+        }
         const cal = setup(pack, src.buffer)
         const wind = packSource[pack] === 'winds' && z.role !== 'release'
         const connected = wind && h.connected && notes[i - 1]

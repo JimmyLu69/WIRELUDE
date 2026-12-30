@@ -1,20 +1,26 @@
 # WIRELUDE
 
-**An agent-native modular music workstation** · 本机浏览器音乐工作站
+**Make music with Claude Code and Codex.** · 用 Claude Code 和 Codex 一起写音乐。
 
 [![CI](https://github.com/JimmyLu69/WIRELUDE/actions/workflows/ci.yml/badge.svg)](https://github.com/JimmyLu69/WIRELUDE/actions/workflows/ci.yml)
 [Releases](https://github.com/JimmyLu69/WIRELUDE/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [GPL-3.0-only](LICENSE)
 
-Build a patch in the browser, lock a track and ask Codex, Claude Code or another MCP client to propose a variation. Audition it against your original, then keep just the notes or settings you like. The editor, synthesis and project history run locally. A model is optional.
+WIRELUDE is an open-source, browser-based modular music workstation. You and your coding agent share one local session. Try “Keep the melody, make the drums denser, lower the bass by 3 dB.” Inspect the notes, hear the alternatives at matched loudness and keep only the changes you like.
+
+[Download the single-file editor](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html) · [Connect an agent](#quick-start) · [中文指南](#中文指南) · [Release guide](docs/2.6.md)
+
+在浏览器里打开工程，让 Claude Code、Codex 或其他 MCP 客户端直接修改音符、合成器和混音。你可以锁住主旋律，等响试听不同编曲，只留下喜欢的几小节。编辑器和音频引擎都在本机运行。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/arrangement-dark.png">
   <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
 </picture>
 
+**[WIRELUDE 2.6.0](docs/2.6.md)** · Hum a melody into **Production → Live** and try three arrangements. In **Versions**, ask the music director for alternatives, check which sounds compete for space and audition a repair. For game audio, set up five scenes, mark a local video and export WAV loops with Unity and Godot examples.
+
 **[WIRELUDE 2.5.0](docs/2.5.md)** · Open **Production → Live** to try a drum and bass variation at the next bar, or switch a game score from exploration to combat and export the synchronized layers. **Versions** compares A/B/C at matched loudness and lets you keep individual drum parts. Run `npm run doctor` to check the local MCP connection.
 
-**[WIRELUDE 2.4.0](docs/2.4.md)** · In **Production → Versions**, try “Keep the melody. Vary the last four bars of drums.” Audition up to three takes and keep the notes you like. Explore a four-piece sampled band, six convolution spaces, dynamic resonance control and Match EQ. [Download the portable editor](https://github.com/JimmyLu69/WIRELUDE/releases/download/v2.4.0/Wirelude.html)
+**[WIRELUDE 2.4.0](docs/2.4.md)** · In **Production → Versions**, try “Keep the melody. Vary the last four bars of drums.” Audition up to three takes and keep the notes you like. Explore a four-piece sampled band, six convolution spaces, dynamic resonance control and Match EQ. [2.4 release notes](https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.4.0)
 
 **[WIRELUDE 2.3.1](docs/2.3.md#edit-one-repeat-in-231)** · Split a clip or start from the current mix, then use any of the six composition tools on a selected passage. Compare an edit to the second repeat while the original arrangement stays intact. Rose Pad notes and cobalt audio cables now work in both appearances.
 
@@ -54,9 +60,11 @@ Open [the patch canvas](http://127.0.0.1:4317/#modular) and press Play. In a sec
 
 ### 中文指南
 
+**[2.6.0](docs/2.6.md)** · 在「制作 → 现场」哼一段旋律，试试三种配器。到「版本」输入“鼓密一点，贝斯降低 3 dB”，点「音乐总监 → 测量编曲方案」。可以查看每段能量和声部遮蔽，试听后再决定是否采纳。给游戏配乐时，可以用录像打点、切换五种场景，并导出 Unity 和 Godot 示例。[下载单文件版](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html)
+
 **[2.5.0](docs/2.5.md)** · 进入「制作 → 现场」试试鼓和贝斯合奏，或在游戏配乐里切换探索和战斗，导出 Unity 和 Godot 分层包。在「版本」里输入“贝斯和主旋律都别动，只改最后四小节的军鼓”，可以等响对比 A/B/C，再挑出喜欢的声部。
 
-**[2.4.0](docs/2.4.md)** · 在「制作 → 版本」输入“保留主旋律，给最后四小节的鼓做三个版本”。点「生成变奏」，试听后合并，勾选想保留的音符。也可以从「实录乐队」开始，试试六种卷积空间、动态共振抑制和匹配均衡。[下载单文件版](https://github.com/JimmyLu69/WIRELUDE/releases/download/v2.4.0/Wirelude.html)
+**[2.4.0](docs/2.4.md)** · 在「制作 → 版本」输入“保留主旋律，给最后四小节的鼓做三个版本”。点「生成变奏」，试听后合并，勾选想保留的音符。也可以从「实录乐队」开始，试试六种卷积空间、动态共振抑制和匹配均衡。[2.4 更新记录](https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.4.0)
 
 **2.3.1** · 进入制作工作区，点「使用当前混音」。在默认 16 小节时间线上把创作范围设为 128–256 步，即可单独改写第二遍。切割后仍能继续创作。选中已改写的片段，点「跟随源轨」可恢复关联。[使用示例和限制](docs/2.3.md#edit-one-repeat-in-231)
 
