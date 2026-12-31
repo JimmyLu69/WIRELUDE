@@ -822,8 +822,15 @@ dialog:has(.wl-production) .modal-title {
   margin-block: 8px;
 }
 .wl-production .wl-toolbar {
-  overflow-x: auto;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 740px) {
+  .wl-production .wl-toolbar {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+  }
 }
 .wl-production .wl-toolbar > * {
   flex-shrink: 0;

@@ -1,3 +1,4 @@
+import { canAssign } from './melodic-role.ts'
 import { PackShelf } from './PackShelf.tsx'
 import { useEffect, useState, useRef } from 'react'
 import { conductor } from './conductor.ts'
@@ -538,6 +539,20 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
                   if (e.target.value !== l.name) change({ name: e.target.value })
                 }}
               />
+              {canAssign(l) && (
+                <select
+                  aria-label={w('Musical role', '音乐角色')}
+                  disabled={l.locked || !!l.frozen}
+                  value={l.musicalRole ?? ''}
+                  onChange={(e) =>
+                    change({ musicalRole: (e.target.value || undefined) as typeof l.musicalRole })
+                  }
+                >
+                  <option value="">{w('Auto', '自动')}</option>
+                  <option value="melody">{w('Melody', '主旋律')}</option>
+                  <option value="accompaniment">{w('Accompaniment', '伴奏')}</option>
+                </select>
+              )}
               <button title={w('Lock')} onClick={() => change({ locked: !l.locked })}>
                 {l.locked ? <Lock size={15} /> : <Unlock size={15} />}
               </button>

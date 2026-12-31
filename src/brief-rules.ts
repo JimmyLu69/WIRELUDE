@@ -22,12 +22,9 @@ const concrete: [RegExp, string[]][] = [
     [],
   ],
 ]
-export function partFor(l: Lane): TrackId {
-  if (l.from) return l.from
-  if (['drums', 'rustykit', 'membrane', 'drumRoom'].includes(l.source)) return 'drums'
-  if (['bass', 'doubleBass', 'electricBass', 'pickedbass'].includes(l.source)) return 'bass'
-  if (['strings', 'pad', 'choir'].includes(l.source)) return 'pad'
-  return 'lead'
+import { melodyChoice, resolvePart } from './melodic-role.ts'
+export function partFor(l: Lane, peers?: Lane[]): TrackId {
+  return resolvePart(l, peers ? melodyChoice(peers) : undefined)
 }
 export function namedTarget(p: Project, s: string) {
   const chosen = s.match(/@\[([^\]]+)\]/)

@@ -8,6 +8,7 @@
 
 - Ask a cello to answer a piano and leave space at the end. Inspect motif returns, phrase energy and measured mix changes. Use `auto` for reviewable suggestions, with no automatic commit.
 - Check written ranges independently of generated actions. Preserve parallel drum scopes, reject missing instruments and negated effects, and compare added notes with retained notes using precision, recall and F1.
+- Identify an upper melody in layered plucked parts or assign the role in the timeline. Recognize new layers, changes in melodic register and shared closing accents. Reduce spurious chord changes in busy broken chords.
 - Set exact low-pass destinations, sweep a cutoff, or change supported numbered insert parameters. Audition the wet-minus-dry signal and compare playback against exports through the premaster sum and master.
 - Continue playing across adjacent note clips, inspect sample coverage and breath limits, and restore delay and reverb history on seek. Batch recorded guitar, bass and drum voices in long offline renders.
 - Use fractional BPM, CLI and MCP progress, integrated loudness, true peak and isolated output folders. Export game stems with a one-time intro, wrapped tails, exact frame markers, Unity and Godot scripts, and Unreal Data Table CSV.

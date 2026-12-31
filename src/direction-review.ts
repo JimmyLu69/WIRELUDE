@@ -23,6 +23,7 @@ export function musicalReading(score: MapView) {
   }))
   return {
     context: thematicContext(score),
+    melodySelection: score.melodySelection,
     key: score.inferredKey,
     partial: score.partial,
     lines,

@@ -105,7 +105,7 @@ try {
   assert.equal(run.files.length, 2)
   const matched = []
   for (const file of run.files) {
-    assert.equal(dirname(file), resolve('artifacts'))
+    assert.equal(dirname(file), resolve(work, 'artifacts'))
     saved.push(file)
     const wav = await readFile(file)
     assert.equal(wav.toString('ascii', 0, 4), 'RIFF')

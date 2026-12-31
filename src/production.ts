@@ -458,6 +458,7 @@ const laneSchema = z
     human: unit,
     touch: unit.optional(),
     continuePhrase: z.boolean().optional(),
+    musicalRole: z.enum(['melody', 'accompaniment']).optional(),
     closeMic: unit.optional(),
     ensemble: number(1, 8).int().optional(),
     resonance: unit.optional(),

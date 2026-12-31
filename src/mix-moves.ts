@@ -13,7 +13,7 @@ export function needsEnvelope(p: Project, o: Passage, protectedTime: boolean) {
   // Retain selectable MIDI trims for ordinary phrases, but never trim an
   // entire sustain when the requested range cuts through it.
   return p.production.timeline.lanes.some((l) => {
-    if (l.source !== 'mix' && partFor(l) !== role) return false
+    if (l.source !== 'mix' && partFor(l, p.production?.timeline?.lanes) !== role) return false
     const track = p.tracks.find((t) => t.id === role)
     return l.clips.some((c) => {
       const notes =
@@ -39,7 +39,7 @@ export function automate(p: Project, o: Passage): Edit[] {
   const matches = timeline.lanes.filter(
     (l) =>
       l.source !== 'group' &&
-      (o.targetLane ? l.id === o.targetLane : l.source === 'mix' || partFor(l) === part),
+      (o.targetLane ? l.id === o.targetLane : l.source === 'mix' || partFor(l, timeline.lanes) === part),
   )
   if (matches.length !== 1) throw Error('Choose a single matching lane for this action')
   const l = matches[0]

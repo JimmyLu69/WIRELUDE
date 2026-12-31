@@ -31,7 +31,7 @@ const voices = [
     'kick(?: drum)?|snare(?: drum)?|open hi[- ]?hats?|closed hi[- ]?hats?|hi[- ]?hats?|drums?|底鼓|大鼓|军鼓|軍鼓|小鼓|开镲|開鈸|闭镲|閉鈸|踩镲|踩鈸|鼓组|鼓組|鼓',
   ],
   ['bass', 'bass|贝斯|貝斯|低音'],
-  ['pad', 'pads?|strings|铺底|鋪底|弦乐|弦樂'],
+  ['pad', 'pads?|strings|accompaniment|伴奏|铺底|鋪底|弦乐|弦樂'],
   ['lead', '(?:main )?melody|lead|主?旋律'],
 ] as const
 const englishCounts =
@@ -264,24 +264,14 @@ const openStart = (s: string) =>
   ) ??
   s.match(/\bbar\s+(\d+)\s+(?:onwards?|to the end)\b/i)
 
+import { melodyChoice, resolvePart } from './melodic-role.ts'
 export function auditPlan(p: Project, plan: Passage[], rows: ReturnType<typeof noteView>) {
   const clock = conductor(p.production?.timeline ?? { bars: p.patch?.bars ?? 8 }, p.bpm)
   const guarded = new Set(plan.flatMap((o) => o.protectedBars ?? []))
+  const choice = melodyChoice(p.production?.timeline?.lanes ?? [])
   const offending = rows.filter((r) => {
     const lane = p.production?.timeline?.lanes.find((l) => l.id === r.lane)
-    const role =
-      r.track !== 'project'
-        ? r.track
-        : (lane?.from ??
-          (lane
-            ? ['drums', 'rustykit', 'membrane', 'drumRoom'].includes(lane.source)
-              ? 'drums'
-              : ['bass', 'doubleBass', 'electricBass', 'pickedbass'].includes(lane.source)
-                ? 'bass'
-                : ['strings', 'pad', 'choir'].includes(lane.source)
-                  ? 'pad'
-                  : 'lead'
-            : r.track))
+    const role = r.track !== 'project' ? r.track : lane ? resolvePart(lane, choice) : r.track
     if (r.lane && plan.some((o) => o.heldLanes?.includes(r.lane!))) return true
     const bar = r.step == null ? undefined : clock.barAt(r.step) + 1
     if (r.mixMove) {
@@ -543,14 +533,22 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
           /(?:副歌前|主歌前|第\s*\d+\s*小节前|半小节|half (?:a )?bar|before (?:the )?(chorus|verse|bar \d+))/gi,
           '',
         )
-        const voice = parse((named ? partFor(named) + ' ' : '') + content + ' 第' + (start - 1) + '小节')
+        const voice = parse(
+          (named ? partFor(named, p.production?.timeline?.lanes) + ' ' : '') +
+            content +
+            ' 第' +
+            (start - 1) +
+            '小节',
+        )
         const targets = voice.parts ?? (['drums', 'bass', 'lead', 'pad'] as const)
         for (const k of targets)
           if (!voice.exclude?.includes(k)) {
             const lanes = p.production?.timeline?.lanes.filter(
               (l) =>
                 l.source !== 'group' &&
-                (named ? l.id === named.id : l.source === 'mix' || partFor(l) === k) &&
+                (named
+                  ? l.id === named.id
+                  : l.source === 'mix' || partFor(l, p.production?.timeline?.lanes) === k) &&
                 !heldLanes.has(l.id),
             )
             for (const l of lanes ?? [])
@@ -580,11 +578,12 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
       if (tonic) body += ' 收束' + (/小[节節]|\bbars?\b/i.test(body) ? '' : ' 最后1小节')
       if (/(?:插槽|效果器|\b(?:slot|insert))\s*#?\s*\d+/i.test(body))
         body = body.replace(/[+\-−]?\s*\d+(?:\.\d+)?\s*(?:db|分贝)/gi, '')
-      const o = parse(lane ? partFor(lane) + ' ' + body : body)
-      if (lane && o.parts?.some((k) => k !== partFor(lane)))
+      const o = parse(lane ? partFor(lane, p.production?.timeline?.lanes) + ' ' + body : body)
+      if (lane && o.parts?.some((k) => k !== partFor(lane, p.production?.timeline?.lanes)))
         throw Error('Choose one lane and its matching part')
       if (echo) {
-        if (!lane || partFor(lane) === 'drums') throw Error('Choose a melodic instrument lane to respond')
+        if (!lane || partFor(lane, p.production?.timeline?.lanes) === 'drums')
+          throw Error('Choose a melodic instrument lane to respond')
         const sources = score.music.melody.filter(
           (x) =>
             x.id !== lane.id &&
@@ -609,7 +608,7 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
         o.returnHome = true
       }
       if (lane) {
-        o.parts = [partFor(lane)]
+        o.parts = [partFor(lane, p.production?.timeline?.lanes)]
         o.targetLane = lane.id
       }
       const move = mixRequest(item)

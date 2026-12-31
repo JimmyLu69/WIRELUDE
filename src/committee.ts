@@ -206,11 +206,15 @@ export async function advise(p: Project, score: ReturnType<typeof scoreMap>, o: 
     return effect(eq, o.toneShift != null, o.rival)
   }
   const transient: Processor = { kind: 'transient', amount: 0.48, gain: 3.5 }
+  const names = new Map(p.production?.timeline?.lanes.map((l) => [l.id, l.name]))
+  const entries = score.music.entries
+  const layering = new Set(entries.map((x) => x.bar)).size >= 3
+  const ending = score.music.ending
   const composer = () =>
     audition(
       'Composer',
       o.allowPitch ? 'Resolve octave leaps' : 'Review the chord changes',
-      melody.map((t) => t.id + ' Δ' + t.maxLeap).join(', ') || 'unknown',
+      melody.map((t) => (names.get(t.id) ?? t.id) + ' Δ' + t.maxLeap).join(', ') || 'unknown',
       notes('compose'),
       'melody',
       natural ? 9 : 4,
@@ -218,8 +222,13 @@ export async function advise(p: Project, score: ReturnType<typeof scoreMap>, o: 
   const arranger = () =>
     audition(
       'Arranger',
-      'Compare repeated sections',
-      arrangement.map((s) => s.label + ' ' + s.from + '–' + s.to).join(', '),
+      layering ? 'Compare the successive entrances before changing the build' : 'Compare repeated sections',
+      layering
+        ? entries
+            .slice(0, 16)
+            .map((e) => (names.get(e.id) ?? e.id) + ' @ ' + e.bar)
+            .join(' → ')
+        : arrangement.map((s) => s.label + ' ' + s.from + '–' + s.to).join(', '),
       notes('arrange'),
       'contrast',
       score.sections.some((s) => s.repeatOf) ? 7 : 3,
@@ -268,8 +277,17 @@ export async function advise(p: Project, score: ReturnType<typeof scoreMap>, o: 
   const critic = () =>
     audition(
       'Critic',
-      'Discard overloads and regressions',
-      o.flags?.join(', ') || 'no threshold crossed',
+      ending
+        ? 'Check the ensemble stop and remaining attacks before shortening the tail'
+        : 'Discard overloads and regressions',
+      [
+        ending
+          ? `${ending.hits} shared hits in bars ${ending.firstBar}–${ending.lastBar}, ${ending.laterOnsets} later attacks, ${ending.restBars} resting bars`
+          : '',
+        ...(o.flags ?? []),
+      ]
+        .filter(Boolean)
+        .join(', ') || 'no threshold crossed',
       [],
       'audit',
       0,

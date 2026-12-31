@@ -1,3 +1,4 @@
+import { advise } from '../src/committee.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { demoProject } from '../src/demo.ts'
@@ -167,6 +168,57 @@ test('restrike, phrase continuity and cross-block impulse diagnostics', () => {
   const detect = transientCounter()
   assert.equal(detect(Float32Array.of(0, 0.9), 0), 0)
   assert.equal(detect(Float32Array.of(0.01, 0), 0), 1)
+})
+test('moving upper line or assigned solo is protected independently of instrument family', async () => {
+  const low = lane('cello', [
+    clip(
+      0,
+      192,
+      Array.from({ length: 96 }, (_, i) => n(i * 2, 47 + (i % 3), 2)),
+    ),
+  ])
+  const high = lane('strings', [
+    clip(
+      0,
+      192,
+      Array.from({ length: 40 }, (_, i) => n(i * 4, 72 + (i % 6), 2)),
+    ),
+  ])
+  const drums = lane('drumRoom', [
+    clip(
+      0,
+      192,
+      Array.from({ length: 24 }, (_, i) => n(i * 8, 36, 1)),
+    ),
+  ])
+  const p = given(12, [low, high, drums])
+  const s = scoreMap(p)
+  assert.deepEqual(
+    s.music.melody.map((v) => v.id),
+    [high.id],
+  )
+  const versions = run(p, '保留主旋律，伴奏更稀')
+  assert(versions.length > 0)
+  for (const v of versions)
+    assert.deepEqual(v.production!.timeline!.lanes[1], p.production!.timeline!.lanes[1])
+  const manual = structuredClone(p)
+  manual.production!.timeline!.lanes[0].musicalRole = 'melody'
+  assert.deepEqual(
+    scoreMap(validateProject(manual)).music.melody.map((v) => v.id),
+    [low.id],
+  )
+  const hits = Array.from({ length: 5 }, (_, i) => n(144 + i * 4, 61))
+  const lines = [
+    lane('guitar', [clip(0, 192, hits)]),
+    lane('piano', [clip(0, 192, hits)]),
+    lane('drumRoom', [clip(0, 192, [...hits.map((v) => ({ ...v, pitch: 36 })), n(168, 42)])]),
+  ]
+  const stop = given(12, lines)
+  const info = scoreMap(stop)
+  assert.equal(info.music.ending?.hits, 5)
+  assert.equal(info.music.ending?.laterOnsets, 1)
+  const advice = await advise(stop, info, { goal: 'natural' })
+  assert(advice.some((v) => v.evidence.includes('5 shared hits')))
 })
 test('fractional tempo, correction hints and advisory stereo positioning', () => {
   assert.equal(applyEdits(demoProject(), parseEdits([{ op: 'project', bpm: 93.75 }])).bpm, 93.75)

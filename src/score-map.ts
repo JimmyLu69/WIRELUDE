@@ -1,3 +1,4 @@
+import { melodyChoice, resolvePart } from './melodic-role.ts'
 import { conductor } from './conductor.ts'
 import type { Project } from './types.ts'
 import {
@@ -154,6 +155,7 @@ export function scoreMap(p: Project) {
     return true
   }
   const live = audibleTracks(p)
+  const choice = melodyChoice(song?.lanes ?? [])
   if (song) {
     const byId = new Map(song.lanes.map((l) => [l.id, l]))
     for (const l of song.lanes) {
@@ -236,7 +238,7 @@ export function scoreMap(p: Project) {
           if (p.patch) partial = true
           for (const t of live) place(l.id + '/' + t.id, role(t.id), clipTrackNotes(t, c))
         } else if (t) place(l.id, role(t.id), clipTrackNotes(t, c))
-        else place(l.id, role(l.source, l.from), sourceNotes(p, l, c))
+        else place(l.id, role(resolvePart(l, choice)), sourceNotes(p, l, c))
       }
     }
   } else for (const t of live) for (const n of t.notes) add(t.id, role(t.id), n)
@@ -277,6 +279,7 @@ export function scoreMap(p: Project) {
   }))
   return {
     music: readMusic(events, summary, sections, harmony(pcs), p.bpm, clock, partial || !!audioOnly),
+    melodySelection: choice,
     declaredKey: p.key,
     inferredKey: harmony(pcs),
     tempo: p.bpm,
@@ -439,6 +442,45 @@ function readMusic(
         segments.push({ start: at, end: next, hist: [...hist], bass: active.findIndex((n) => n > 0) })
     }
     signature[i] = hash >>> 0
+    // Dense broken chords can produce a new vertical sonority at each release.
+    // Pool only busy, staggered onsets. Keep separately attacked block chords
+    // and their exact time boundaries even when they last less than one beat.
+    const pitched = xs.filter((e) => e.role !== 'rhythm')
+    const counts = new Map<number, number>()
+    for (const e of pitched) if (e.at >= m.start) counts.set(e.at, (counts.get(e.at) ?? 0) + 1)
+    if (
+      pitched.length >= 8 &&
+      counts.size >= 6 &&
+      [...counts.values()].filter((n) => n >= 3).length < 2 &&
+      segments.length >= 4
+    ) {
+      const backing = pitched.filter((e) => e.role !== 'melody')
+      const foundation = new Set(backing.map((e) => e.pitch % 12)).size >= 3 ? backing : pitched
+      const pool = (start: number, end: number) => {
+        const notes = bins()
+        let bottom = 128
+        for (const e of foundation) {
+          const held = Math.min(e.at + e.length, end) - Math.max(e.at, start)
+          if (held <= 0) continue
+          notes[e.pitch % 12] += e.v * held
+          bottom = Math.min(bottom, e.pitch)
+        }
+        return { start, end, hist: notes, bass: bottom }
+      }
+      const middle = m.start + (m.end - m.start) / 2
+      const halves = [pool(m.start, middle), pool(middle, m.end)]
+      const full = pool(m.start, m.end)
+      const labels = halves.map((x) => harmony(x.hist, true))
+      if (
+        labels.every((x) => x && x.coverage > 0.8) &&
+        labels[0]?.name !== labels[1]?.name &&
+        halves[0].bass % 12 !== halves[1].bass % 12 &&
+        halves.every((x) => x.hist.filter((v) => v > 0).length >= 3)
+      )
+        return halves
+      if (full.hist.filter((x) => x > 0).length >= 3 && (harmony(full.hist, true)?.coverage ?? 0) > 0.64)
+        return [full]
+    }
     return segments
   })
   const changes: {
@@ -653,6 +695,36 @@ function readMusic(
     tension: functions[i].tension,
     change: round((v - (energy[i - 1] ?? v)) / peak),
   }))
+  // Compare adjacent two-bar textures on four-bar phrase boundaries. A
+  // repeated figure can change register while the mix energy stays constant.
+  const textureCuts = new Map<number, string>()
+  if (bars.length >= 12)
+    for (let i = 4; i + 1 < bars.length; i += 4) {
+      const texture = (j: number) => {
+        const xs = barsOfEvents
+          .slice(j, j + 2)
+          .flatMap((bar, k) => bar.filter((x) => x.bar === j + k && !x.continuation))
+        const top = xs.filter((e) => e.role === 'melody')
+        return {
+          voices: new Set(xs.map((e) => e.id)),
+          n: top.length,
+          register: top.reduce((a, e) => a + e.pitch, 0) / (top.length || 1),
+          drums: xs.filter((e) => e.role === 'rhythm').length,
+        }
+      }
+      const a = texture(i - 2),
+        b = texture(i)
+      const entering = [...parts[i]].some((id) => !a.voices.has(id))
+      if (entering && (b.voices.size > a.voices.size || b.drums > a.drums * 1.15))
+        textureCuts.set(i, 'layer entry')
+      else if (
+        a.n >= 3 &&
+        b.n >= 3 &&
+        Math.abs(a.register - b.register) >= 5 &&
+        Math.max(a.n, b.n) >= 1.5 * Math.min(a.n, b.n)
+      )
+        textureCuts.set(i, 'melody register and density')
+    }
   const cuts = [0]
   for (let i = 1; i < bars.length; i++) {
     const a = parts[i - 1],
@@ -667,6 +739,7 @@ function readMusic(
       (gap >= 2 &&
         (turnover >= 0.33 ||
           shift >= 0.32 ||
+          (gap >= 4 && textureCuts.has(i)) ||
           (returnToTheme && gap >= 4) ||
           (gap >= 4 && functions[i].modulationCandidate !== functions[i - 1].modulationCandidate)))
     )
@@ -708,6 +781,7 @@ function readMusic(
       active,
       coverage: round(sum(coverage.slice(i, to)) / (to - i)),
       evidence: {
+        boundary: textureCuts.get(i),
         onsets: sum(group.map((s) => s.notes)),
         returnBars: group.filter((s) => s.repeatOf && s.repeatOf <= i).map((s) => s.bar),
         cadences: changes.filter((c) => c.bar > i && c.bar <= to && c.cadence).map((c) => c.end),
@@ -795,7 +869,46 @@ function readMusic(
       returnsAt: returns.map((r) => r.from),
     }
   })
+  // Group nearly simultaneous notes across different parts. A drum pickup
+  // after the last ensemble accent must not be called a wholly silent bar.
+  const entries = new Map<string, number>()
+  const attacks: { at: number; bar: number; ids: Set<string> }[] = []
+  for (const e of sorted) {
+    if (e.continuation) continue
+    if (!entries.has(e.id)) entries.set(e.id, e.bar + 1)
+    const last = attacks.at(-1)
+    if (last && Math.abs(last.at - e.at) <= 0.06) last.ids.add(e.id)
+    else attacks.push({ at: e.at, bar: e.bar + 1, ids: new Set([e.id]) })
+  }
+  const shared = attacks.filter((x) => x.ids.size >= Math.max(2, Math.ceil(entries.size * 0.6)))
+  const final = shared.at(-1)
+  let hits = 1
+  const interval = final && shared.length >= 2 ? final.at - shared.at(-2)!.at : 0
+  if (final && interval >= 0.5 && interval <= 8)
+    for (let i = shared.length - 2; i >= 0; i--) {
+      if (
+        Math.abs(shared[i + 1].at - shared[i].at - interval) > 0.12 ||
+        shared[i].ids.size !== final.ids.size ||
+        [...final.ids].some((id) => !shared[i].ids.has(id))
+      )
+        break
+      hits++
+    }
+  const restBars = parts.length - 1 - parts.findLastIndex((x) => x.size)
+  const ending =
+    final && hits >= 3 && interval >= 0.5 && interval <= 8 && final.bar >= bars.length - restBars - 1
+      ? {
+          hits,
+          firstBar: shared.at(-hits)!.bar,
+          lastBar: final.bar,
+          intervalSteps: round(interval),
+          laterOnsets: attacks.filter((x) => x.at > final.at).length,
+          restBars,
+        }
+      : null
   return {
+    entries: Array.from(entries, ([id, bar]) => ({ id, bar })),
+    ending,
     form,
     phrases,
     harmony: functions,
@@ -806,6 +919,6 @@ function readMusic(
     arrangement,
     tempo: bpm,
     method:
-      'Event-boundary estimates require three pitch classes. Ranges are absolute sixteenths. Boundaries use voice activity, recurrence and energy. Confidence is heuristic.',
+      'Event-boundary estimates require three pitch classes. Ranges are absolute sixteenths. Dense staggered figures use duration-weighted evidence. Boundaries use entries, register, density, recurrence and energy. Confidence is heuristic.',
   }
 }

@@ -140,5 +140,14 @@ export function thematicContext(score: MapView) {
         ]
       : []),
   ]
-  return { echoes, repeats, sections, flags, repeatedBarsPct: repetition, partial: score.partial }
+  return {
+    echoes,
+    entries: music.entries,
+    ending: music.ending,
+    repeats,
+    sections,
+    flags,
+    repeatedBarsPct: repetition,
+    partial: score.partial,
+  }
 }

@@ -3,6 +3,7 @@
 ## 2.6.5 从草案到游戏循环
 
 - 先 `wirelude_read`，用同一修订号调用 `wirelude_plan` 和 `wirelude_music`。前者传 `brief`，后者传 `director`。输入 `auto` 或“自动创作”会根据工程里的重复、力度与乐句证据选择有界指令。核对返回的具体指令、保护范围、有效覆盖和各候选的差异。没有可分析的音符时，请明确给出素材。
+- 先读取 `reading.melodySelection` 和 `reading.lines`，核对实际轨道。可在时间线轨名旁指定独立乐器的音乐角色，或在生产编辑里为独立乐器轨设置 `musicalRole` 为 `melody` 或 `accompaniment`。手动指定优先。为新工程添加角色后重新读取修订号，再提出保留主旋律的要求。对不能确定的目标用轨道 ID。
 - 钢琴和大提琴各一轨时，可试“最后两小节让大提琴回应钢琴，保留原来的旋律动机，鼓不要动，最后两拍留白”。留白针对回应声部。副歌通过音符推测，识别不出时请用明确小节。先检查 `reading.context` 和 `verified.originalWords`，再决定是否用 `wirelude_propose` 暂存。只按用户选择保留。
 - 对已启用的参数均衡插槽，试 `Set piano slot 1 frequency 2 kHz gain -3 dB Q 1.2`。编号从 1 开始。效果器种类须匹配。只改湿声比例时单独发指令。检查回放与导出时，可依次选择源轨、插槽、Σ 总线合计和母带。
 - `wirelude_render` 的 `game` 留空时输出 WAV。显式传 `{"revision":12,"game":{"introBars":2,"tailSeconds":4}}` 导出游戏分层 ZIP。支持进度令牌。传 `preview:true` 导出待审稿，修订号必须来自刚读取的会话。请向用户说明分层不包含组和母带效果。
