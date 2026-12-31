@@ -41,7 +41,7 @@ try {
       Math.abs(loop.right + 0.1) < 1e-6,
   )
   console.log(
-    'PASS 2.6.5 · calibrated FX, automatic trials, processed seek, sustained cello, batched voices and game loops',
+    'PASS 2.6.6 · calibrated FX, automatic trials, processed seek, sustained cello, batched voices and game loops',
   )
 } finally {
   await browser.close()

@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-## [2.6.5] - 2026-12-31
+## [2.6.6] - 2026-12-31
 
-**From a phrase to a playable game loop.** [Try the web studio](https://wirelude.vercel.app/) · [Guide and twelve regression cases](docs/2.6.5.md) · [Connect an agent](docs/agents.md)
+**From a phrase to a playable game loop.** [Try the web studio](https://wirelude.vercel.app/) · [Guide and twelve regression cases](docs/2.6.6.md) · [Connect an agent](docs/agents.md)
 
 - Ask a cello to answer a piano and leave space at the end. Inspect motif returns, phrase energy and measured mix changes. Use `auto` for reviewable suggestions, with no automatic commit.
 - Check written ranges independently of generated actions. Preserve parallel drum scopes, reject missing instruments and negated effects, and compare added notes with retained notes using precision, recall and F1.
@@ -14,6 +14,10 @@
 - Use fractional BPM, CLI and MCP progress, integrated loudness, true peak and isolated output folders. Export game stems with a one-time intro, wrapped tails, exact frame markers, Unity and Godot scripts, and Unreal Data Table CSV.
 
 中文更新 · 修复 12 项范围、混音、演奏与跳播问题。可让大提琴回应钢琴，查看动机及新增音符的影响，分级验证效果器。游戏分层支持一次性引子和循环尾音，CLI 与 MCP 可以直接导出。分层位于轨道推子之后、编组与母带之前。Unreal 提供数据表及接线说明。
+
+## 2.6.5 · Unpublished candidate
+
+The original tag remains fixed. The release workflow stopped at the obsolete export-directory expectation. Use 2.6.6 for the verified build and additional melody analysis.
 
 ## [2.6.4] - 2026-12-31
 
@@ -322,7 +326,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
-[2.6.5]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.5
+[2.6.6]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.6
 [2.6.4]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.4
 [2.6.3]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.3
 [2.6.2]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.2

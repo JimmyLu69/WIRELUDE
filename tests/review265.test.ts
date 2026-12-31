@@ -202,6 +202,8 @@ test('moving upper line or assigned solo is protected independently of instrumen
   for (const v of versions)
     assert.deepEqual(v.production!.timeline!.lanes[1], p.production!.timeline!.lanes[1])
   const manual = structuredClone(p)
+  manual.production!.timeline!.lanes[0].from = 'pad'
+  manual.production!.timeline!.lanes[1].from = 'lead'
   manual.production!.timeline!.lanes[0].musicalRole = 'melody'
   assert.deepEqual(
     scoreMap(validateProject(manual)).music.melody.map((v) => v.id),

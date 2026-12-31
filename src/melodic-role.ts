@@ -9,7 +9,6 @@ export function instrumentPart(l: Lane): TrackId {
 }
 export function canAssign(l: Lane) {
   return (
-    !l.from &&
     !['mix', 'lead', 'pad', 'group', 'sample'].includes(l.source) &&
     ['lead', 'pad'].includes(instrumentPart(l))
   )
@@ -23,7 +22,7 @@ export function melodyChoice(lanes: Lane[]) {
   if (active.length < 2 || lanes.some((l) => l.from === 'lead' || l.source === 'lead' || l.source === 'mix'))
     return
   const lines = active
-    .filter((l) => !l.musicalRole)
+    .filter((l) => !l.musicalRole && !l.from)
     .flatMap((l) => {
       const pitches = new Set<number>()
       let count = 0,
