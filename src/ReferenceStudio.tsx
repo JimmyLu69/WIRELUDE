@@ -20,6 +20,9 @@ import {
   automatic,
   blendReferences,
   describeReference,
+  referenceExcerpt,
+  regions,
+  type ReferenceRegion,
   fileLimit,
   maxSources,
   tempo,
@@ -27,12 +30,20 @@ import {
   type Sources,
   type Reference,
 } from './reference-style.ts'
-import { directions, referenceSketch } from './reference-sketch.ts'
+import {
+  directions,
+  referenceSketch,
+  songLengths,
+  openStyle,
+  styleFile,
+  type SketchLength,
+} from './reference-sketch.ts'
 import type { Edit, Project } from './types.ts'
 import './reference-studio.css'
 
 type Props = {
   p: Project
+  master: number
   draft: boolean
   busy: boolean
   aud: boolean
@@ -44,6 +55,29 @@ type Props = {
 }
 const letter = (i: number) => 'ABCDEF'[i]
 type Sketch = ReturnType<typeof referenceSketch>
+type LocalReference = Reference & (Awaited<ReturnType<typeof analyzeFile>> | { region: 'saved' })
+const time = (seconds: number) =>
+  Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
+async function analyzeFile(file: File, region: ReferenceRegion = 'whole') {
+  if (file.size > fileLimit) throw Error('large')
+  const ctx = new OfflineAudioContext(2, 1, 24000)
+  const buffer = await ctx.decodeAudioData(await file.arrayBuffer())
+  const measurement = describeReference(buffer, region)
+  return { ...measurement, file, excerpt: referenceExcerpt(buffer, measurement) }
+}
+function excerptOfSketch(full: AudioBuffer, s: Sketch, part: number) {
+  if (part < 0) return full
+  const start = Math.round((full.length * part) / s.phrases.length)
+  const end = Math.round((full.length * (part + 1)) / s.phrases.length)
+  const slice = new AudioBuffer({
+    length: end - start,
+    numberOfChannels: full.numberOfChannels,
+    sampleRate: full.sampleRate,
+  })
+  for (let c = 0; c < full.numberOfChannels; c++)
+    slice.getChannelData(c).set(full.getChannelData(c).subarray(start, end))
+  return slice
+}
 const instruments: Record<string, [string, string]> = {
   drumRoom: ['Room drums', '原声鼓'],
   membrane: ['Synth drums', '合成鼓'],
@@ -76,6 +110,7 @@ function qualities(p: Style) {
 }
 function issue(reason: unknown) {
   const code = reason instanceof Error ? reason.message : ''
+  if (code === 'style') return w('Choose a valid WIRELUDE style file.', '请选择有效的 WIRELUDE 风格文件。')
   if (code === 'short') return w('Use at least 3 seconds.', '请使用至少 3 秒的音频。')
   if (code === 'long') return w('Choose a file up to 10 minutes.', '请使用不超过 10 分钟的音频。')
   if (code === 'large') return w('Choose a file up to 100 MiB.', '请使用不超过 100 MiB 的文件。')
@@ -92,10 +127,21 @@ function Wave({ levels }: { levels: number[] }) {
     </svg>
   )
 }
-function Pattern({ notes }: Pick<Sketch, 'notes'>) {
+function Pattern({ take, part }: { take: Sketch; part: number }) {
+  const phrases = part < 0 ? take.phrases : [take.phrases[part]]
+  const collect = (id: keyof Sketch['notes']) =>
+    phrases.flatMap((q, i) => q[id].map((n) => ({ ...n, step: n.step + i * 128 })))
+  const notes = { lead: collect('lead'), bass: collect('bass'), drums: collect('drums') }
+  const bars = phrases.length * 8
   return (
-    <svg className="ref-pattern" viewBox="0 0 256 62" preserveAspectRatio="none" aria-hidden="true">
-      {Array.from({ length: 8 }, (_, i) => (
+    <svg
+      className="ref-pattern"
+      data-bars={bars}
+      viewBox={`0 0 ${bars * 32} 62`}
+      preserveAspectRatio="none"
+      aria-hidden="true"
+    >
+      {Array.from({ length: bars }, (_, i) => (
         <rect
           key={i}
           x={32 * i}
@@ -148,15 +194,32 @@ function Pattern({ notes }: Pick<Sketch, 'notes'>) {
   )
 }
 
-export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, listen, run }: Props) {
-  const [refs, setRefs] = useState<Reference[]>([])
+export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, listen, run, master }: Props) {
+  const [refs, setRefs] = useState<LocalReference[]>([])
   const [pins, pin] = useState<Sources>(automatic)
   const [offset, override] = useState<number>()
   const [errors, setErrors] = useState<string[]>([])
   const [loading, loadingFile] = useState('')
   const [hover, setHover] = useState(false)
   const [sketches, show] = useState<Sketch[]>([])
-  const [listening, mark] = useState<number>()
+  const [listening, mark] = useState<number | string>()
+  const [part, section] = useState(-1)
+  const [preparing, prepare] = useState<number>()
+  const last = useRef<{ sketch: Sketch; p: Project; audio: AudioBuffer } | undefined>(undefined)
+  const jobId = useRef(0)
+  function stopAudition() {
+    jobId.current++
+    if (aud && listening !== undefined) idle()
+    mark(undefined)
+    prepare(undefined)
+  }
+  useEffect(() => {
+    if (!visible) {
+      jobId.current++
+      mark(undefined)
+      prepare(undefined)
+    }
+  }, [visible])
   const input = useRef<HTMLInputElement>(null)
   const alive = useRef(true)
   const result = useRef<HTMLDivElement>(null)
@@ -180,11 +243,13 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
     refs.length && (refs.some((r) => r.weight > 0) || Object.values(pins).every(Boolean))
       ? blendReferences(refs, pins)
       : null
-  const [bars, lengthen] = useState<8 | 16 | 32>(8)
+  const [bars, lengthen] = useState<SketchLength>(8)
   const bpm = offset ?? (style ? tempo(style) : 100)
   const titles = [w('Balanced', '均衡'), w('Stripped back', '留白'), w('More drive', '推进')]
   function reset() {
-    if (aud && listening !== undefined) idle()
+    stopAudition()
+    last.current = undefined
+    section(-1)
     show([])
   }
   function upload(files: File[]) {
@@ -202,16 +267,35 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
           }
           loadingFile(file.name)
           try {
-            if (file.size > fileLimit) throw Error('large')
-            const context = new OfflineAudioContext(2, 1, 24000)
-            const audio = await context.decodeAudioData(await file.arrayBuffer())
+            if (file.name.toLowerCase().endsWith('.json')) {
+              if (file.size > 8192) throw Error('style')
+              const { profile, bars: count, seed } = openStyle(await file.text())
+              if (!alive.current) return
+              const item: LocalReference = {
+                id: crypto.randomUUID(),
+                name: w('Saved style', '已保存的风格'),
+                weight: 50,
+                profile,
+                levels: profile.energy.flatMap((e) => Array(8).fill(Math.sqrt(e))),
+                seconds: 0,
+                region: 'saved',
+              }
+              accepted = [...accepted, item]
+              reset()
+              setRefs(accepted)
+              if (accepted.length === 1 && files.length === 1) {
+                override(undefined)
+                lengthen(count)
+                show(directions.map((d) => referenceSketch(profile, seed, d, count)))
+              }
+              continue
+            }
+            const profile = await analyzeFile(file)
             if (!alive.current) return
-            const profile = describeReference(audio)
             const item = { ...profile, id: crypto.randomUUID(), weight: 50, name: file.name }
             accepted = [...accepted, item]
             reset()
             setRefs(accepted)
-            override(undefined)
           } catch (e) {
             problems.push(file.name + ' · ' + issue(e))
           }
@@ -225,16 +309,38 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
       }
     })
   }
+  function selectRegion(r: LocalReference, region: ReferenceRegion) {
+    if (r.region === 'saved' || region === r.region || busy) return
+    run(async () => {
+      setErrors([])
+      loadingFile(r.name)
+      stopAudition()
+      try {
+        const profile = await analyzeFile(r.file, region)
+        if (!alive.current) return
+        setRefs((list) => list.map((item) => (item.id === r.id ? { ...item, ...profile } : item)))
+        reset()
+      } catch (e) {
+        if (alive.current) setErrors([r.name + ' · ' + issue(e)])
+      } finally {
+        if (alive.current) loadingFile('')
+      }
+    })
+  }
   function remove(id: string) {
     reset()
     const remaining = refs.filter((r) => r.id !== id)
     setRefs(remaining.length === 1 ? [{ ...remaining[0], weight: 50 }] : remaining)
-    pin({
-      groove: pins.groove === id ? '' : pins.groove,
-      tone: pins.tone === id ? '' : pins.tone,
-      mood: pins.mood === id ? '' : pins.mood,
-    })
-    override(undefined)
+    pin(
+      remaining.length < 2
+        ? automatic
+        : {
+            groove: pins.groove === id ? '' : pins.groove,
+            tone: pins.tone === id ? '' : pins.tone,
+            mood: pins.mood === id ? '' : pins.mood,
+          },
+    )
+    if (!remaining.length) override(undefined)
     setErrors([])
   }
   function generate() {
@@ -267,7 +373,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
           <div className="ref-files">
             <input
               type="file"
-              accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac,.aac"
+              accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac,.aac,.json"
               multiple
               hidden
               ref={input}
@@ -281,9 +387,42 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                 <div className="ref-row">
                   <span className="ref-letter">{letter(i)}</span>
                   <strong title={r.name}>{r.name}</strong>
-                  <small>
-                    {Math.floor(r.seconds / 60)}:{String(Math.floor(r.seconds % 60)).padStart(2, '0')}
-                  </small>
+                  {r.region !== 'saved' && (
+                    <>
+                      <button
+                        type="button"
+                        className={listening === r.id && aud ? 'selected' : ''}
+                        aria-label={
+                          (listening === r.id && aud
+                            ? w('Stop source', '停止原音')
+                            : w('Listen to source', '试听原音')) +
+                          ' ' +
+                          r.name
+                        }
+                        title={
+                          w('Source excerpt', '原音片段') +
+                          ' · ' +
+                          time(r.cue) +
+                          '–' +
+                          time(r.cue + r.excerpt.duration)
+                        }
+                        disabled={busy}
+                        onClick={() => {
+                          if (listening === r.id && aud) {
+                            stopAudition()
+                            return
+                          }
+                          stopAudition()
+                          listen(r.excerpt, () => mark(undefined))
+                          mark(r.id)
+                        }}
+                      >
+                        {listening === r.id && aud ? <Square size={13} /> : <Play size={13} />}{' '}
+                        {w('Source', '原音')}
+                      </button>
+                      <small>{time(r.seconds)}</small>
+                    </>
+                  )}
                   <button
                     type="button"
                     disabled={busy}
@@ -293,6 +432,35 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                     <X size={14} />
                   </button>
                 </div>
+                {r.region !== 'saved' && r.seconds > 3.1 && (
+                  <div className="ref-row ref-region">
+                    <label>
+                      {w('Analyze', '分析范围')}
+                      <select
+                        disabled={busy}
+                        aria-label={w('Analyze', '分析范围') + ' ' + r.name}
+                        value={r.region}
+                        onChange={(e) => selectRegion(r, e.target.value as ReferenceRegion)}
+                      >
+                        {regions.map((id, k) => (
+                          <option value={id} key={id}>
+                            {
+                              [
+                                w('Full track', '整首'),
+                                w('Opening', '前段'),
+                                w('Middle', '中段'),
+                                w('Ending', '后段'),
+                              ][k]
+                            }
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <small>
+                      {time(r.range.start)}–{time(r.range.end)}
+                    </small>
+                  </div>
+                )}
                 <div className="ref-row">
                   <Wave levels={r.levels} />
                   {refs.length > 1 && (
@@ -310,10 +478,14 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                           reset()
                           const weight = +e.currentTarget.value
                           setRefs(refs.map((x) => (x === r ? { ...r, weight } : x)))
-                          override(undefined)
                         }}
                       />
-                      <output>{r.weight}</output>
+                      <output>
+                        {Math.round(
+                          (100 * r.weight) / (refs.reduce((sum, item) => sum + item.weight, 0) || 1),
+                        )}
+                        %
+                      </output>
                     </label>
                   )}
                 </div>
@@ -346,7 +518,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                   ? w('Six references added', '已添加 6 首')
                   : refs.length
                     ? w('Add another track', '再加一首')
-                    : w('Drop audio here or choose files', '把音频拖到这里，或点击选择文件')}
+                    : w('Drop audio or a saved style here', '拖入音频或风格文件，也可以点击选择')}
               </b>
               {!refs.length && (
                 <small>
@@ -392,7 +564,6 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                         onChange={(e) => {
                           reset()
                           pin({ ...pins, [k]: e.currentTarget.value })
-                          if (k === 'groove') override(undefined)
                         }}
                       >
                         <option value="">{w('Auto blend', '自动混合')}</option>
@@ -451,10 +622,10 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                       value={bars}
                       onChange={(e) => {
                         reset()
-                        lengthen(Number(e.target.value) as 8 | 16 | 32)
+                        lengthen(Number(e.target.value) as SketchLength)
                       }}
                     >
-                      {[8, 16, 32].map((n) => (
+                      {songLengths.map((n) => (
                         <option key={n} value={n}>
                           {n} {w('bars', '小节')}
                         </option>
@@ -468,6 +639,23 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                           : w('Theme · variation · bridge · return', '主题 · 变奏 · 桥段 · 再现')}
                     </small>
                   </div>
+                  {refs.length > 1 && (
+                    <div className="ref-tags ref-blend" aria-label={w('Combined style', '混合结果')}>
+                      {qualities({ ...style, bpm })
+                        .slice(1)
+                        .map((tag) => (
+                          <span key={tag}>{tag}</span>
+                        ))}
+                    </div>
+                  )}
+                  {style.bpm && offset == null && style.confidence < 0.62 ? (
+                    <small>
+                      {w(
+                        'Uncertain beat. Check the tempo against the source.',
+                        '节拍不够明确，请试听原音并核对速度。',
+                      )}
+                    </small>
+                  ) : null}
                   {!style.bpm && offset == null && (
                     <small>
                       {w(
@@ -506,7 +694,51 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
               <small>
                 {bars} {w('bars · 4 editable tracks', '小节 · 4 条可编辑音轨')}
               </small>
+              {style && (
+                <button
+                  className="ref-save-style"
+                  disabled={busy}
+                  title={w(
+                    'Drop this file into an empty list to restore these three takes. No source audio or names are saved.',
+                    '将风格文件拖入空列表可恢复这三版。不保存文件名或原始音频。',
+                  )}
+                  onClick={() =>
+                    download(
+                      new Blob([styleFile({ ...style, bpm }, bars, sketches[0].seed)], {
+                        type: 'application/json',
+                      }),
+                      'WIRELUDE-style.json',
+                    )
+                  }
+                >
+                  <Download size={14} />
+                  {w('Save style', '保存风格')}
+                </button>
+              )}
             </h4>
+            {bars > 8 && (
+              <div className="ref-row ref-sections" role="group" aria-label={w('Audition range', '试听范围')}>
+                <span>{w('Listen', '试听')}</span>
+                {[-1, ...sketches[0].phrases.map((_, i) => i)].map((i) => (
+                  <button
+                    type="button"
+                    key={i}
+                    aria-pressed={part === i}
+                    disabled={busy}
+                    className={i === part ? 'selected' : ''}
+                    onClick={() => {
+                      stopAudition()
+                      section(i)
+                    }}
+                  >
+                    {i < 0 ? w('Full song', '全曲') : 1 + 8 * i + '–' + 8 * (i + 1)}
+                  </button>
+                ))}
+                <small>
+                  {w('WAV and draft always include the full song.', '导出 WAV 和设为草稿始终包含全曲。')}
+                </small>
+              </div>
+            )}
             <div className="ref-grid">
               {sketches.map((s, i) => {
                 const playing = listening === i && aud
@@ -519,28 +751,47 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                         {s.key.endsWith('minor') ? w('minor', '小调') : w('major', '大调')}
                       </small>
                     </div>
-                    <Pattern notes={s.notes} />
+                    <Pattern take={s} part={part} />
                     <small>{s.instruments.map((id) => w(...instruments[id])).join(' · ')}</small>
                     <div className="ref-actions">
                       <button
-                        disabled={busy}
-                        aria-label={(playing ? w('Stop', '停止') : w('Listen', '试听')) + ' ' + titles[i]}
+                        disabled={busy && preparing !== i}
+                        aria-label={
+                          preparing === i
+                            ? w('Cancel', '取消') + ' ' + titles[i]
+                            : (playing ? w('Stop', '停止') : w('Listen', '试听')) + ' ' + titles[i]
+                        }
                         onClick={() => {
-                          if (playing) {
-                            idle()
+                          if (playing || preparing === i) {
+                            stopAudition()
                             return
                           }
                           run(async () => {
                             if (aud) idle()
-                            const audio = await renderSong(preview(s))
-                            if (!alive.current || !active.current) return
-                            listen(audio, () => mark(undefined))
-                            mark(i)
+                            const token = ++jobId.current
+                            prepare(i)
+                            try {
+                              const cached = last.current
+                              const audio =
+                                cached?.sketch === s && cached.p === p
+                                  ? cached.audio
+                                  : await renderSong(preview(s))
+                              if (!alive.current || !active.current || token !== jobId.current) return
+                              last.current = { sketch: s, p, audio }
+                              listen(excerptOfSketch(audio, s, part), () => mark(undefined))
+                              mark(i)
+                            } finally {
+                              if (alive.current && jobId.current === token) prepare(undefined)
+                            }
                           })
                         }}
                       >
-                        {playing ? <Square size={13} /> : <Play size={13} />}
-                        {playing ? w('Stop', '停止') : w('Listen', '试听')}
+                        {playing || preparing === i ? <Square size={13} /> : <Play size={13} />}
+                        {preparing === i
+                          ? w('Cancel', '取消')
+                          : playing
+                            ? w('Stop', '停止')
+                            : w('Listen', '试听')}
                       </button>
                       <button
                         disabled={busy}
@@ -548,7 +799,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                         aria-label={'WAV ' + titles[i]}
                         onClick={() =>
                           run(async () =>
-                            download(await exportWav(preview(s)), 'WIRELUDE-' + s.direction + '.wav'),
+                            download(await exportWav(preview(s), master), 'WIRELUDE-' + s.direction + '.wav'),
                           )
                         }
                       >

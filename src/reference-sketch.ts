@@ -1,9 +1,47 @@
+import { z } from 'zod'
 import { makeClip, makeLane, type Lane } from './production.ts'
 import { IDS, type Edit, type Note, type TrackId } from './types.ts'
 import { type Style, bound, tempo } from './reference-style.ts'
 
 export const directions = ['balanced', 'sparse', 'driving'] as const
 export type Direction = (typeof directions)[number]
+
+// A portable style contains only aggregate descriptors and a seed. Parse
+// before use, including on local import, and never serialize file metadata.
+const fraction = z.number().finite().min(0).max(1)
+const savedStyle = z
+  .object({
+    format: z.literal('wirelude-style-1'),
+    bars: z.union([z.literal(8), z.literal(16), z.literal(32)]),
+    seed: z.number().int().min(0).max(4294967295),
+    profile: z
+      .object({
+        bpm: z.number().int().min(60).max(180),
+        confidence: fraction,
+        activity: fraction,
+        syncopation: fraction,
+        bass: fraction,
+        bright: fraction,
+        width: fraction,
+        contrast: fraction,
+        minor: fraction,
+        energy: z.array(fraction).length(8),
+      })
+      .strict(),
+  })
+  .strict()
+
+export function styleFile(profile: Style, bars: SketchLength, seed: number) {
+  return JSON.stringify(savedStyle.parse({ format: 'wirelude-style-1', profile, bars, seed }))
+}
+export function openStyle(text: string) {
+  if (text.length > 8192) throw Error('style')
+  try {
+    return savedStyle.parse(JSON.parse(text))
+  } catch {
+    throw Error('style')
+  }
+}
 
 // Composition starts from a seed and aggregate measurements. There is no
 // sample, note list, chord sequence or per-beat transcription in this API.
@@ -184,5 +222,5 @@ export function referenceSketch(style: Style, seed: number, direction: Direction
     return lane
   })
   edits.push({ op: 'production', value: { master: [], timeline: { bars, lanes } } })
-  return { edits, instruments, bpm, key, direction, notes, bars }
+  return { edits, instruments, bpm, key, direction, notes, bars, phrases, seed }
 }

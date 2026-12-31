@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## [2.7.1] - 2026-12-31
+
+**Reference studio update** · [Open the studio](https://wirelude.vercel.app/#reference) · [Usage and limitations / 用法与限制](docs/2.7.1.md)
+
+- Analyze a whole track or its opening, middle or ending. Listen to a short local excerpt of that selection, compare the combined style and see the relative influence of each input.
+- Save a small style file and drop it into an empty list to recreate all three arrangements. It includes aggregate descriptors, tempo, length and the generator seed. Original audio and filenames stay out of the file.
+- View all 16 or 32 bars and audition any eight-bar section. Drafts and WAV downloads retain the full arrangement.
+- Fix skipped audio in long quiet recordings, false pulse intervals across analysis windows, stale source assignments and manual tempos getting reset when weights change. Preserve the previous result if a selected section is silent.
+- Reference WAV export now uses the workstation master level. Cancel pending preview playback when switching tabs.
+
+可按段分析并试听原音，保存风格后能恢复三版配乐。修复长曲漏检、手动速度重置、长编曲预览不完整和 WAV 导出音量不跟随主音量等问题。[中文操作指南](docs/reference-studio.md)
+
 ## [2.7.0] - 2026-12-31
 
 **Create from references** · [Try it in your browser](https://wirelude.vercel.app/#reference) · [Guide and verification / 用法与验证](docs/2.7.0.md)
@@ -381,6 +393,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.7.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.7.1
 [2.7.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.7.0
 [2.6.9]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.9
 [2.6.8]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.8

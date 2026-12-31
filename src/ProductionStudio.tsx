@@ -629,7 +629,7 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
         </p>
       )}
       <ReferenceStudio
-        {...{ p, busy, aud, idle, stage, listen, run }}
+        {...{ p, busy, aud, idle, stage, listen, run, master }}
         visible={page === 7}
         draft={!!s.draft}
       />

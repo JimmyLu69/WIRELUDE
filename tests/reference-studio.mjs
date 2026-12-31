@@ -42,9 +42,9 @@ const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
 page.setDefaultTimeout(process.env.CI ? 18000 : 7000)
 // Test pulses have deliberately different spectra, rates and channel energy.
-function audio(name, bpm, hz) {
+function audio(name, bpm, hz, seconds = 8, activeSeconds = seconds) {
   const rate = 24000,
-    frames = 8 * rate,
+    frames = seconds * rate,
     b = Buffer.alloc(44 + 2 * frames)
   b.write('RIFF')
   b.writeUInt32LE(b.length - 8, 4)
@@ -58,7 +58,7 @@ function audio(name, bpm, hz) {
   b.writeUInt16LE(16, 34)
   b.write('data', 36)
   b.writeUInt32LE(2 * frames, 40)
-  for (let i = 0; i < frames; i++) {
+  for (let i = 0; i < activeSeconds * rate; i++) {
     const t = (i % Math.round((rate * 60) / bpm)) / rate
     b.writeInt16LE(Math.round(18000 * Math.sin(t * hz * Math.PI * 2) * Math.exp(-t * 19)), 44 + 2 * i)
   }
@@ -77,6 +77,18 @@ try {
     await studio.locator('.ref-drop:enabled').waitFor()
   }
   const btn = (name) => studio.getByRole('button', { name, exact: true })
+  await add([audio('sparse.wav', 120, 245, 96, 3)])
+  await studio.locator('.ref-file').first().waitFor()
+  await btn('Listen to source sparse.wav').click()
+  await btn('Stop source sparse.wav').click()
+  const range = studio.getByLabel('Analyze sparse.wav', { exact: true })
+  await range.selectOption('ending')
+  await studio.locator('[role=alert]').waitFor()
+  assert.equal(await range.inputValue(), 'whole')
+  await range.selectOption('opening')
+  await studio.locator('.ref-drop:enabled').waitFor()
+  assert.equal(await range.inputValue(), 'opening')
+  await btn('Remove sparse.wav').click()
   await add([audio('silent.wav', 90, 0), audio('low.wav', 90, 95)])
   await studio.locator('.ref-file').first().waitFor()
   assert.match(await studio.locator('[role=alert]').innerText(), /silent/)
@@ -102,7 +114,12 @@ try {
     await studio.locator('.ref-tags').allTextContents(),
     await page.locator('#ref-bpm').inputValue(),
   )
+  await page.locator('#ref-bpm').press('End')
+  await weights.first().press('ArrowLeft')
   await studio.getByLabel('Groove', { exact: true }).selectOption({ index: 2 })
+  assert.equal(await page.locator('#ref-bpm').inputValue(), '180')
+  await btn('Auto').click()
+  assert.equal(await page.locator('#ref-bpm').inputValue(), '144')
   await studio.getByLabel('Instruments', { exact: true }).selectOption({ index: 1 })
   await studio.locator('.ref-create').click()
   assert.equal(await page.locator('#ref-bpm').inputValue(), '144')
@@ -128,6 +145,27 @@ try {
   await page.locator('#ref-bars').selectOption('32')
   assert.equal(await studio.locator('.ref-take').count(), 0)
   await studio.locator('.ref-create').click()
+  const view = () => studio.locator('.ref-pattern').evaluateAll((nodes) => nodes.map((n) => n.innerHTML))
+  const before = await view()
+  assert.equal(await studio.locator('.ref-pattern').first().getAttribute('data-bars'), '32')
+  await btn('25–32').click()
+  assert.equal(await studio.locator('.ref-pattern').first().getAttribute('data-bars'), '8')
+  await btn('Listen Balanced').click()
+  await btn('Stop Balanced').waitFor()
+  await btn('Full song').click()
+  assert.deepEqual(await view(), before)
+  const [style] = await Promise.all([page.waitForEvent('download'), btn('Save style').click()])
+  const profile = await readFile(await style.path())
+  assert(!profile.toString().includes('.wav'))
+  assert.equal(JSON.parse(profile.toString()).bars, 32)
+  await btn('Remove low.wav').click()
+  await btn('Remove top.wav').click()
+  await add([{ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{"seed":-1}') }])
+  assert.match(await studio.locator('[role=alert]').innerText(), /style file/)
+  await add([{ name: 'demo.json', mimeType: 'application/json', buffer: profile }])
+  await studio.locator('.ref-take').nth(2).waitFor()
+  assert.deepEqual(await view(), before)
+  assert.equal(await page.locator('#ref-bars').inputValue(), '32')
   await btn('Use as draft Stripped back').click()
   await studio.waitFor({ state: 'hidden' })
   const after = await get()

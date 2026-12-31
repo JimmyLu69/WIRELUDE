@@ -150,6 +150,36 @@
   background: var(--fill);
   padding: 3px 7px;
 }
+.ref-page .ref-region {
+  justify-content: space-between;
+  color: var(--secondary);
+  flex-wrap: wrap;
+}
+.ref-page .ref-region select {
+  height: 26px;
+  font-size: 12px;
+}
+.ref-page .ref-region small,
+.ref-page .ref-file small {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ref-page .ref-sections,
+.ref-output h4 {
+  flex-wrap: wrap;
+}
+.ref-page .ref-save-style {
+  margin-inline-start: auto;
+}
+.ref-page .ref-file output {
+  min-width: 37px;
+}
+.ref-file .ref-row:first-child button {
+  flex-shrink: 0;
+}
+.ref-page .ref-sections small {
+  color: var(--secondary);
+}
 .ref-settings {
   align-self: start;
   padding: 17px;
@@ -171,6 +201,10 @@
 .wl-production button.ref-create {
   min-height: 36px;
   font-size: 13px;
+}
+.ref-blend span {
+  background: color-mix(in srgb, var(--blue) 7%, var(--surface));
+  color: var(--text);
 }
 .ref-tip {
   text-align: center;
