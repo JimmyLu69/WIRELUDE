@@ -206,6 +206,42 @@
   background: color-mix(in srgb, var(--blue) 7%, var(--surface));
   color: var(--text);
 }
+.ref-score {
+  display: grid;
+  gap: 7px;
+}
+.ref-page .ref-check {
+  color: var(--blue);
+  align-self: flex-start;
+}
+.ref-inspect {
+  font-size: 12px;
+  line-height: 1.5;
+  min-width: 0;
+}
+.ref-inspect summary {
+  color: var(--blue);
+  cursor: pointer;
+}
+.ref-inspect > :not(summary) {
+  margin-top: 9px;
+}
+.ref-inspect small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.ref-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(94px, 1fr));
+  gap: 5px;
+}
+.ref-form span {
+  display: grid;
+  background: color-mix(in srgb, var(--blue) 6%, var(--surface));
+  border-radius: 7px;
+  padding: 6px;
+  font-size: 11px;
+}
 .ref-tip {
   text-align: center;
 }

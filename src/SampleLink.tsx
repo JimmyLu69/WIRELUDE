@@ -1,3 +1,4 @@
+import { referenceProposal } from './reference-review.ts'
 import { checkRepair, directMusic } from './ear.ts'
 import { useEffect, useRef, useState } from 'react'
 import type { Session } from './types.ts'
@@ -33,14 +34,16 @@ export function SampleLink({ s, visible }: { s: Session; visible: boolean }) {
         // Only statistics and edit proposals cross the bridge. Never serialize PCM.
         const result =
           task.mode === 'music'
-            ? options.director
-              ? await directMusic(p, options.director, options.shape)
-              : options.feedbackLoop
-                ? await checkRepair(p)
-                : await musicReview(p, {
-                    ...options,
-                    compareWith: task.compare ? snapshot.draft?.project : undefined,
-                  })
+            ? options.referenceStyle
+              ? await referenceProposal(p, options.referenceStyle, options.variation, options.passes)
+              : options.director
+                ? await directMusic(p, options.director, options.shape)
+                : options.feedbackLoop
+                  ? await checkRepair(p)
+                  : await musicReview(p, {
+                      ...options,
+                      compareWith: task.compare ? snapshot.draft?.project : undefined,
+                    })
             : task.mode === 'diagnose'
               ? await diagnoseProject(p, options.profile)
               : task.mode === 'mix'

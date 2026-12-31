@@ -1,0 +1,229 @@
+import { z } from 'zod'
+import { ratio, mean } from './reference-rhythm.ts'
+import type { Fingerprint } from './mix-analysis.ts'
+import type { evidence } from './music-critic.ts'
+import type { Profile } from './hearing.ts'
+
+const palette = z
+  .object({
+    drums: ratio,
+    bass: ratio,
+    keys: ratio,
+    strings: ratio,
+    guitar: ratio,
+    synth: ratio,
+    winds: ratio,
+    register: ratio,
+    sustain: ratio,
+  })
+  .strict()
+const mix = z
+  .object({ sub: ratio, low: ratio, body: ratio, space: ratio, compression: ratio, drive: ratio })
+  .strict()
+const harmony = z
+  .object({
+    seventh: ratio,
+    extension: ratio,
+    minor: ratio,
+    rate: ratio,
+    modulation: ratio,
+    cadence: ratio,
+    confidence: ratio,
+  })
+  .strict()
+const section = z
+  .object({
+    density: ratio,
+    bass: ratio,
+    bright: ratio,
+    space: ratio,
+    register: ratio,
+    drums: ratio,
+    melody: ratio,
+    chords: ratio,
+    change: ratio,
+    repeat: z.number().int().min(-1).max(6),
+    role: z.enum(['rest', 'opening', 'build', 'peak', 'break', 'return', 'flow', 'outro']),
+  })
+  .strict()
+export const detailSchema = z
+  .object({ palette, mix, harmony, form: z.array(section).length(8) })
+  .strict()
+  .refine((s) => s.form.every((v, i) => v.repeat < i))
+export type Details = z.infer<typeof detailSchema>
+type Data = ReturnType<typeof evidence>
+const clamp = (x: number) => Math.min(1, Math.max(0, x))
+const share = <T>(arr: T[], test: (x: T) => boolean) =>
+  arr.length ? arr.filter(test).length / arr.length : 0
+function harmonyStats(data: Data, duration: number, bpm: number | null) {
+  const voiced = data.frames.filter((f) => f.pitches.length >= 3)
+  const chords = voiced.filter((f) => f.chord)
+  const seventh = share(voiced, (f) => {
+    if (f.chord?.endsWith('7')) return true
+    const pcs = new Set(f.pitches.map((n) => n % 12))
+    return [...pcs].some((root) => {
+      const has = (d: number) => pcs.has((root + d) % 12)
+      return (has(3) || has(4)) && has(7) && (has(10) || has(11))
+    })
+  })
+  const edges = chords
+    .slice(1)
+    .filter(
+      (f, i) =>
+        chords[i].chord !== f.chord &&
+        f.seconds - chords[i].seconds < 0.8 &&
+        (duration <= 32 || Math.floor(f.seconds / 4) === Math.floor(chords[i].seconds / 4)),
+    )
+  const roots = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'B♭', 'B']
+  const root = (s: string) => roots.indexOf(s.replace(/(maj7|m7|7|m|dim|sus4)$/, ''))
+  const changes = chords
+    .slice(1)
+    .flatMap((f, i) => (edges.includes(f) ? [(root(f.chord!) - root(chords[i].chord!) + 12) % 12] : []))
+  // Sustained local pitch distributions, never retain the roots or their sequence.
+  const global = new Set(data.frames.flatMap((f) => f.pitches.map((p) => p % 12)))
+  const centers = Array.from({ length: 4 }, (_, i) => {
+    const hist = Array(12).fill(0)
+    for (const f of voiced) if (Math.floor((f.bar - 1) / 2) === i) for (const p of f.pitches) hist[p % 12]++
+    return hist
+  })
+  const shifts = centers.slice(1).map((b, i) => {
+    const a = centers[i],
+      norm = Math.sqrt(a.reduce((v, p) => v + p * p, 0) * b.reduce((v, p) => v + p * p, 0))
+    return norm ? 1 - a.reduce((v, p, j) => v + p * b[j], 0) / norm : 0
+  })
+  return {
+    confidence: clamp(chords.length / Math.max(3, data.frames.length)),
+    seventh,
+    extension: share(voiced, (f) => new Set(f.pitches.map((p) => p % 12)).size >= 5),
+    minor: chords.length ? share(chords, (f) => /m7?$/.test(f.chord!)) : 0.5,
+    rate: clamp((edges.length * 120) / (Math.min(32, duration) * (bpm ?? 100))),
+    modulation: clamp(mean(shifts) * Math.max(0, global.size - 7) * 0.7),
+    cadence: share(changes, (n) => n === 5),
+  }
+}
+
+export function analyzeDetails(
+  view: AudioBuffer,
+  duration: number,
+  energy: number[],
+  data: Data,
+  fp: Fingerprint,
+  profile: Profile,
+  bpm: number | null,
+): Details {
+  const harmony = harmonyStats(data, duration, bpm)
+  const [sub, low, body] = fp.bands.map((b) => b.percent / 100)
+  const x = view.getChannelData(0),
+    y = view.getChannelData(1)
+  const dt = view.duration / 8
+  const raw = energy.map((energy, i) => {
+    const active = energy > 0.023
+    const here = (t: number) => t >= dt * i && t < dt * (i + 1)
+    const frames = fp.frames.filter((f) => here(f.time))
+    const partials = data.frames.filter((f) => f.bar === i + 1)
+    const pitches = partials.flatMap((f) => f.pitches)
+    const attacks = data.onsets.filter(here)
+    let power = 0,
+      bottom = 0,
+      air = 0,
+      side = 0,
+      sum = 0,
+      peak = 0
+    for (const f of frames)
+      f.power.forEach((p, k) => {
+        power += p
+        if (fp.bins[k] <= 180) bottom += p
+        if (fp.bins[k] >= 2000) air += p
+      })
+    for (let j = Math.floor((view.length * i) / 8); j < Math.floor((view.length * (i + 1)) / 8); j++) {
+      side += (x[j] - y[j]) ** 2
+      sum += x[j] ** 2 + y[j] ** 2
+      peak = Math.max(peak, Math.abs(x[j]), Math.abs(y[j]))
+    }
+    const crest = peak / Math.sqrt(sum / (view.length / 4) || 1)
+    const density = clamp(attacks.length / dt / 5.5)
+    const bass = clamp(bottom / (power || 1))
+    const bright = clamp((air / (power || 1)) * 4)
+    const space = clamp(Math.sqrt(side / (sum || 1)))
+    const register = pitches.length ? clamp((mean(pitches) - 32) / 54) : 0.5
+    const drums = clamp(density * 0.8 + clamp((crest - 2.5) / 6) * 0.55)
+    const melody = share(partials, (f) => f.pitches.some((m) => m >= 55))
+    const chords = share(partials, (f) => f.pitches.length >= 3)
+    return { active, energy, density, bass, bright, space, register, drums, melody, chords }
+  })
+  const live = raw.filter((r) => r.active)
+  const avg = (f: (r: (typeof raw)[number]) => number) => mean(live.map(f))
+  const sustain = clamp(
+    clamp((14 - profile.crest) / 10) * 0.36 +
+      avg((r) => r.chords) * 0.3 +
+      (1 - avg((r) => r.density)) * 0.19 +
+      avg((r) => r.melody) * 0.15,
+  )
+  const transient = avg((r) => r.drums)
+  const width = avg((r) => r.space)
+  const poly = avg((r) => r.chords)
+  const air = avg((r) => r.bright)
+  const spectralMotion = avg((r) => Math.abs(r.bright - air))
+  const tonal = share(data.frames, (f) => f.pitches.some((n) => n >= 50 && n <= 90))
+  const palette = {
+    drums: transient,
+    bass: clamp((low + sub) * 2.4 + share(data.frames, (f) => f.pitches.some((n) => n < 49)) * 0.32),
+    keys: clamp(0.55 * poly + 0.23 * tonal + 0.22 * (1 - sustain)),
+    strings: clamp(poly * 0.32 + sustain * 0.51 + width * 0.31),
+    guitar: clamp(0.14 * body + 0.37 * air + 0.26 * transient + 0.24 * spectralMotion + 0.17 * (1 - poly)),
+    synth: clamp(1.2 * sub + 0.25 * air + 0.32 * (1 - spectralMotion) * (1 - poly) + 0.2 * width),
+    winds: clamp(tonal * (1 - poly) * sustain + 0.21 * width),
+    register: avg((r) => r.register),
+    sustain,
+  }
+  // These are matching targets, not estimates of an exact signal chain.
+  const mix = {
+    sub,
+    low,
+    body,
+    space: clamp(0.6 * width + 0.4 * clamp(((data.decayRetention ?? 0.5) - 0.72) * 3) * sustain),
+    compression: clamp((14 - profile.crest) / 11),
+    drive: clamp(body * 0.23 + air * 0.43 + transient * 0.21 + profile.motion / 160),
+  }
+  const distance = (a: (typeof raw)[number], b: (typeof raw)[number]) =>
+    Math.abs(a.energy - b.energy) * 0.32 +
+    Math.abs(a.density - b.density) * 0.2 +
+    Math.abs(a.bass - b.bass) * 0.14 +
+    Math.abs(a.bright - b.bright) * 0.12 +
+    Math.abs(a.chords - b.chords) * 0.12 +
+    Math.abs(a.register - b.register) * 0.1
+  const peak = raw.reduce(
+    (best, r, i) => (r.energy + 0.35 * r.density > raw[best].energy + 0.35 * raw[best].density ? i : best),
+    0,
+  )
+  const form: Details['form'] = raw.map((row, i) => {
+    const { active, energy, ...features } = row
+    const change = i ? clamp(distance(row, raw[i - 1]) * 3) : 0
+    const repeat =
+      active && change > 0.24
+        ? raw.findIndex((r, j) => r.active && j + 1 < i && distance(row, r) < 0.082)
+        : -1
+    const diff = energy - (raw[i - 1]?.energy ?? 0)
+    return {
+      ...features,
+      change,
+      repeat,
+      role: !active
+        ? 'rest'
+        : repeat >= 0
+          ? 'return'
+          : i === 0
+            ? 'opening'
+            : peak === i
+              ? 'peak'
+              : diff > 0.17
+                ? 'build'
+                : diff < -0.22
+                  ? 'break'
+                  : i === 7
+                    ? 'outro'
+                    : 'flow',
+    }
+  })
+  return { harmony, palette, mix, form }
+}

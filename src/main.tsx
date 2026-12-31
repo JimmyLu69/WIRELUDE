@@ -1,6 +1,7 @@
 import { Updates, useUpdates } from './Updates.tsx'
 import { RefreshCw } from 'lucide-react'
 import { rememberChoice } from './taste.ts'
+import { referenceProposal } from './reference-review.ts'
 import { checkRepair, directMusic } from './ear.ts'
 import OfflineDSP from './offline-worker.ts?worker&inline'
 import { registerOfflineDSP } from './async-dsp.ts'
@@ -1809,12 +1810,17 @@ if (portable && location.hash === '#render') {
         target?: number
         ceiling?: number
         profile?: boolean
+        referenceStyle?: string
+        variation?: 'balanced' | 'sparse' | 'driving'
+        passes?: number
         feedbackLoop?: boolean
         director?: string
         shape?: boolean
       },
     ) {
       const p = validateProject(raw)
+      if (mode === 'music' && options.referenceStyle)
+        return referenceProposal(p, options.referenceStyle, options.variation, options.passes)
       if (mode === 'music' && options.director) return directMusic(p, options.director, options.shape)
       if (mode === 'music' && options.feedbackLoop) return checkRepair(p)
       if (mode === 'music') return musicReview(p, options)

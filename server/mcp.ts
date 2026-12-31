@@ -528,6 +528,22 @@ for (const [name, description] of Object.entries({
         ...musicSchema,
         ...(name === 'music' || name === 'improve'
           ? {
+              referenceStyle: z
+                .string()
+                .min(1)
+                .max(32768)
+                .optional()
+                .describe(
+                  'Contents of a saved WIRELUDE style JSON file. Create an editable arrangement and remeasure a short render. Use only revision, referenceStyle, optional variation and passes. No raw audio.',
+                ),
+              variation: z.enum(['balanced', 'sparse', 'driving']).optional(),
+              passes: z
+                .number()
+                .int()
+                .min(0)
+                .max(3)
+                .optional()
+                .describe('Bounded corrections after the first reference measurement. Default 2.'),
               director: z
                 .string()
                 .trim()
@@ -546,6 +562,13 @@ for (const [name, description] of Object.entries({
       },
     },
     async ({ revision, ...options }) => {
+      if (options.referenceStyle) {
+        if (Object.keys(options).some((k) => !['referenceStyle', 'variation', 'passes'].includes(k)))
+          throw Error('Use referenceStyle with variation and passes only')
+        return reply(await analyzeStudio(revision, 'music', options))
+      }
+      if (options.variation != null || options.passes != null)
+        throw Error('variation and passes require referenceStyle')
       if (options.director) {
         if (Object.keys(options).some((k) => k !== 'director' && k !== 'shape'))
           throw Error('Use director alone or with shape')

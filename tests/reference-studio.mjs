@@ -1,3 +1,5 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { chromium } from 'playwright'
 import { mkdtemp, readFile, mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -38,6 +40,27 @@ const browser = await chromium.launch({
   args: ['--mute-audio', '--autoplay-policy=no-user-gesture-required'],
 })
 const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1260, height: 812 } })
+await page.addInitScript(() => {
+  window.audioDecodes = 0
+  window.workerMeasurements = 0
+  const post = Worker.prototype.postMessage
+  Worker.prototype.postMessage = function (...args) {
+    if (args[0]?.region === 'whole' && args[0].channels)
+      this.addEventListener(
+        'message',
+        (event) => {
+          if (event.data?.measurement) window.workerMeasurements++
+        },
+        { once: true },
+      )
+    return post.apply(this, args)
+  }
+  const decode = BaseAudioContext.prototype.decodeAudioData
+  BaseAudioContext.prototype.decodeAudioData = function (...args) {
+    window.audioDecodes++
+    return decode.apply(this, args)
+  }
+})
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
 page.setDefaultTimeout(process.env.CI ? 18000 : 7000)
@@ -77,8 +100,25 @@ try {
     await studio.locator('.ref-drop:enabled').waitFor()
   }
   const btn = (name) => studio.getByRole('button', { name, exact: true })
+  const quiet = audio('steady.wav', 120, 440)
+  for (let i = 0; i < (quiet.buffer.length - 44) / 2; i++)
+    quiet.buffer.writeInt16LE(Math.round(327.67 * Math.sin((2 * Math.PI * 440 * i) / 24000)), 44 + i * 2)
+  await add([quiet])
+  await studio.locator('.ref-create').click()
+  const [steady] = await Promise.all([page.waitForEvent('download'), btn('Save style').click()])
+  const saved = await readFile(await steady.path(), 'utf8')
+  assert(JSON.parse(saved).profile.energy.every((v) => v <= 1))
+  await btn('Remove steady.wav').click()
+  await add([{ name: 'steady.json', mimeType: 'application/json', buffer: Buffer.from(saved) }])
+  await studio.locator('.ref-take').nth(2).waitFor()
+  await btn('Remove Saved style').click()
   await add([audio('sparse.wav', 120, 245, 96, 3)])
   await studio.locator('.ref-file').first().waitFor()
+  assert(
+    await page.evaluate(() => window.workerMeasurements > 0),
+    'analysis must complete in a worker when available',
+  )
+  const decodeCount = await page.evaluate(() => window.audioDecodes)
   await btn('Listen to source sparse.wav').click()
   await btn('Stop source sparse.wav').click()
   const range = studio.getByLabel('Analyze sparse.wav', { exact: true })
@@ -88,6 +128,11 @@ try {
   await range.selectOption('opening')
   await studio.locator('.ref-drop:enabled').waitFor()
   assert.equal(await range.inputValue(), 'opening')
+  assert.equal(
+    await page.evaluate(() => window.audioDecodes),
+    decodeCount,
+    'changing regions must reuse decoded PCM',
+  )
   await btn('Remove sparse.wav').click()
   await add([audio('silent.wav', 90, 0), audio('low.wav', 90, 95)])
   await studio.locator('.ref-file').first().waitFor()
@@ -134,6 +179,10 @@ try {
     await btn('Stop ' + title).waitFor()
     await btn('Stop ' + title).click()
   }
+  await studio.locator('.ref-check').first().click()
+  await studio.locator('.ref-score').first().waitFor()
+  assert.match(await studio.locator('.ref-score').innerText(), /Match/)
+  assert.deepEqual(await get(), original)
   const [wav] = await Promise.all([page.waitForEvent('download'), btn('WAV More drive').click()])
   const bytes = await readFile(await wav.path())
   assert.equal(bytes.toString('ascii', 0, 4), 'RIFF')
@@ -158,6 +207,42 @@ try {
   const profile = await readFile(await style.path())
   assert(!profile.toString().includes('.wav'))
   assert.equal(JSON.parse(profile.toString()).bars, 32)
+  assert.equal(JSON.parse(profile.toString()).format, 'wirelude-style-2')
+  const rpc = new Client({ name: 'reference-check', version: '1' })
+  try {
+    await rpc.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: ['--import', 'tsx', 'server/mcp.ts'],
+        env: {
+          WIRELUDE_PORT: String(server.address().port),
+          WIRELUDE_DATA_DIR: dir,
+          BROWSER: process.env.BROWSER || 'chrome',
+        },
+      }),
+    )
+    const request = {
+      name: 'wirelude_music',
+      arguments: {
+        revision: original.revision,
+        referenceStyle: profile.toString(),
+        variation: 'sparse',
+        passes: 1,
+      },
+    }
+    const response = await rpc.callTool(request, undefined, { timeout: 16000 })
+    assert(!response.isError, response.content[0].text.slice(0, 240))
+    const proposal = JSON.parse(response.content[0].text)
+    assert.equal(proposal.bars, 32)
+    assert.equal(proposal.edits.at(-1).value.timeline.bars, 32)
+    assert(proposal.report.after.score >= proposal.report.before.score)
+    assert.deepEqual(await get(), original)
+    const rejected = await rpc.callTool({ ...request, arguments: { ...request.arguments, passes: 4 } })
+    assert(rejected.isError)
+    console.log('MCP reference proposal verified', proposal.report.before.score, proposal.report.after.score)
+  } finally {
+    await rpc.close()
+  }
   await btn('Remove low.wav').click()
   await btn('Remove top.wav').click()
   await add([{ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{"seed":-1}') }])
@@ -238,7 +323,11 @@ try {
   assert.deepEqual(errors, [])
   console.log('ok', p.bpm, p.key, bytes.length)
 } catch (e) {
-  console.error((await page.locator('body').innerText()).slice(-680), errors)
+  console.error(
+    (await page.locator('body').innerText()).slice(-680),
+    await page.locator('.danger').allTextContents(),
+    errors,
+  )
   await page.screenshot({ path: 'artifacts/ref-fail.png' })
   throw e
 } finally {

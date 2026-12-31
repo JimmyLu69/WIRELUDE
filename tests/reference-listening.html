@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WIRELUDE · 参考创作盲听</title>
+<style>
+:root{font:16px/1.6 system-ui;color:#202632;background:#f6f7fa}
+body{max-width:940px;margin:5vh auto;padding:0 18px}
+h1,h2{letter-spacing:-.03em;margin:0}h2{font-size:1.2rem}
+small{color:#405fb2;letter-spacing:.1em}
+article{background:white;padding:20px;border:1px solid #dde3ef;border-radius:15px;margin:14px 0}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:16px;margin:12px 0}
+audio,select{display:block;width:100%;margin-top:6px}select,button{padding:.6rem;border:1px solid #dce3f2;border-radius:8px;background:white;font:inherit}
+button{background:#2854c4;color:white;cursor:pointer}output{display:block;white-space:pre-line;padding:10px}
+</style>
+<small>WIRELUDE / REFERENCE STUDIO</small>
+<h1>哪一版更接近参考片段？</h1>
+<p>六组合成练习，每段 3 秒。先听参考，再比较 A、B。每组顺序独立随机，依次评估节奏、配器和整体风格。请从低音量开始。选择只保留在本页，全部完成后可保存结果。</p>
+<form><main></main><button>查看结果</button></form><output></output>
+<script>
+const rounds=/*ROUNDS*/[]
+const titles=['爵士','电子','摇滚','交响','Lo-fi','游戏配乐']
+const dimensions=['律动','配器','整体风格']
+const main=document.querySelector('main')
+rounds.forEach((r,i)=>{
+ const article=document.createElement('article')
+ article.innerHTML='<h2>'+String(i+1).padStart(2,'0')+'　'+titles[i]+'</h2><section>'+['参考','A','B'].map((s,j)=>'<label>'+s+'<audio controls preload="none" src="data:audio/wav;base64,'+r.audio[j]+'"></audio></label>').join('')+'</section><section>'+dimensions.map(d=>'<label>'+d+'<select required><option value="">请选择</option><option>A</option><option>B</option><option>接近</option><option>都不像</option></select></label>').join('')+'</section>'
+ main.append(article)
+})
+const players=[...document.querySelectorAll('audio')]
+players.forEach(p=>p.onplay=()=>players.forEach(q=>{if(p!==q)q.pause()}))
+let url
+document.querySelector('form').onsubmit=e=>{
+ e.preventDefault()
+ const out=document.querySelector('output')
+ const votes=[...main.children].map((el,i)=>{
+  const {id,order}=rounds[i]
+  const ratings=Object.fromEntries([...el.querySelectorAll('select')].map((s,j)=>[dimensions[j],order[s.selectedIndex-1]??s.value]))
+  return {id,order,ratings}
+ })
+ out.innerText=votes.map(({order},i)=>titles[i]+'　A '+order[0]+'　B '+order[1]).join('\n')+'\n'
+ if(url)URL.revokeObjectURL(url)
+ const save=document.createElement('a')
+ save.download='reference-ratings.json'
+ save.href=url=URL.createObjectURL(new Blob([JSON.stringify(votes,null,2)],{type:'application/json'}))
+ save.innerText='保存评分'
+ out.append(save)
+}
+</script>
+</html>

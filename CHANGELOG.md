@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## [2.8.0] - 2026-12-31
+
+**Reference Studio** · [Release guide](docs/2.8.0.md) · [中文操作指南](docs/reference-studio.md)
+
+- Fixed rounding errors that prevented style downloads, missing center and surround channels, swing and fast tempo misreads, misleading confidence on half-time blends, and missing sub-bass.
+- Added meter and tempo estimates, richer voicings, section activity, returns, rests, instrument and effect matching, and editable arrangements with up to eight lanes.
+- Split reference choices for drums, bass, harmony, structure and mix. Cached regional analysis in a local worker. Existing style files use the original generator.
+- Added short render comparisons and optional mix corrections in the browser and through `wirelude_music`. Users can switch back to the original take.
+- Added six labeled audio exercises and an offline A/B listening sheet. Synthetic checks do not predict preference on real recordings.
+
+参考创作新增分声部混合、三种拍号、分段编曲、乐器与效果匹配、试听修正及六类风格评测。风格文件可直接交给 Agent 使用，不含参考录音。
+
 ## [2.7.1] - 2026-12-31
 
 **Reference studio update** · [Open the studio](https://wirelude.vercel.app/#reference) · [Usage and limitations / 用法与限制](docs/2.7.1.md)
@@ -393,6 +405,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.8.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.8.0
 [2.7.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.7.1
 [2.7.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.7.0
 [2.6.9]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.9

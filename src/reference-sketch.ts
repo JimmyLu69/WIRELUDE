@@ -1,3 +1,6 @@
+import { arrange } from './reference-arrange.ts'
+import { detailSchema } from './reference-features.ts'
+import { rhythmSchema } from './reference-rhythm.ts'
 import { z } from 'zod'
 import { makeClip, makeLane, type Lane } from './production.ts'
 import { IDS, type Edit, type Note, type TrackId } from './types.ts'
@@ -11,13 +14,15 @@ export type Direction = (typeof directions)[number]
 const fraction = z.number().finite().min(0).max(1)
 const savedStyle = z
   .object({
-    format: z.literal('wirelude-style-1'),
+    format: z.enum(['wirelude-style-1', 'wirelude-style-2']),
     bars: z.union([z.literal(8), z.literal(16), z.literal(32)]),
     seed: z.number().int().min(0).max(4294967295),
     profile: z
       .object({
-        bpm: z.number().int().min(60).max(180),
+        bpm: z.number().int().min(60).max(200),
         confidence: fraction,
+        rhythm: rhythmSchema.optional(),
+        detail: detailSchema.optional(),
         activity: fraction,
         syncopation: fraction,
         bass: fraction,
@@ -30,12 +35,22 @@ const savedStyle = z
       .strict(),
   })
   .strict()
+  .refine(({ format, profile }) =>
+    format === 'wirelude-style-1' ? !profile.detail : !!profile.detail && !!profile.rhythm,
+  )
 
 export function styleFile(profile: Style, bars: SketchLength, seed: number) {
-  return JSON.stringify(savedStyle.parse({ format: 'wirelude-style-1', profile, bars, seed }))
+  return JSON.stringify(
+    savedStyle.parse({
+      format: profile.detail ? 'wirelude-style-2' : 'wirelude-style-1',
+      profile,
+      bars,
+      seed,
+    }),
+  )
 }
 export function openStyle(text: string) {
-  if (text.length > 8192) throw Error('style')
+  if (text.length > 32768) throw Error('style')
   try {
     return savedStyle.parse(JSON.parse(text))
   } catch {
@@ -49,6 +64,7 @@ export const songLengths = [8, 16, 32] as const
 export type SketchLength = (typeof songLengths)[number]
 export function referenceSketch(style: Style, seed: number, direction: Direction, bars: SketchLength = 8) {
   if (!songLengths.includes(bars)) throw Error('Invalid sketch length')
+  if (style.detail && style.rhythm) return arrange(style, style.detail, style.rhythm, seed, direction, bars)
   const sparse = direction === 'sparse',
     driving = direction === 'driving'
   let state = (seed ^ (sparse ? 0x3ef1 : driving ? 0x51f7 : 0x24a9)) >>> 0
@@ -202,7 +218,7 @@ export function referenceSketch(style: Style, seed: number, direction: Direction
     }
   }
   notes = phrases[0]
-  const edits: Edit[] = [{ op: 'project', bpm, key }]
+  const edits: Edit[] = [{ op: 'project', bpm: Math.min(180, bpm), key }]
   const lanes = IDS.map((id, i) => {
     const lane = makeLane(sounds[id], ['Drums', 'Bass', 'Lead', 'Harmony'][i])
     lane.from = id
@@ -221,6 +237,16 @@ export function referenceSketch(style: Style, seed: number, direction: Direction
     edits.push({ op: 'replace', track: id, from: 0, to: 128, notes: notes[id] })
     return lane
   })
-  edits.push({ op: 'production', value: { master: [], timeline: { bars, lanes } } })
+  edits.push({
+    op: 'production',
+    value: {
+      master: [],
+      timeline: {
+        bars,
+        lanes,
+        ...(bpm > 180 ? { changes: [{ bar: 0, bpm, beats: 4, unit: 4 as const }] } : {}),
+      },
+    },
+  })
   return { edits, instruments, bpm, key, direction, notes, bars, phrases, seed }
 }
