@@ -1,0 +1,173 @@
+import { chromium } from 'playwright'
+import { mkdtemp, readFile, mkdir, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { createHandler } from '../server/api.ts'
+
+const dir = await mkdtemp(join(tmpdir(), 'wirelude-reference-'))
+await mkdir('artifacts', { recursive: true })
+const server = createServer(
+  createHandler(dir, async (req, res) => {
+    const name = req.url === '/' ? 'index.html' : req.url.slice(1)
+    if (!/^[a-zA-Z0-9.\/_-]+$/.test(name) || name.includes('..')) return res.writeHead(404).end()
+    try {
+      const bytes = await readFile(join('dist', name))
+      res.setHeader(
+        'Content-Type',
+        name.endsWith('.js')
+          ? 'text/javascript'
+          : name.endsWith('.css')
+            ? 'text/css'
+            : name.endsWith('.html')
+              ? 'text/html'
+              : 'application/octet-stream',
+      )
+      res.end(bytes)
+    } catch {
+      res.writeHead(404).end()
+    }
+  }),
+).listen(0, '127.0.0.1')
+await once(server, 'listening')
+const root = 'http://127.0.0.1:' + server.address().port
+const browser = await chromium.launch({
+  channel: process.env.BROWSER || 'chrome',
+  args: ['--mute-audio', '--autoplay-policy=no-user-gesture-required'],
+})
+const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1260, height: 812 } })
+const errors = []
+page.on('pageerror', (e) => errors.push(e.message))
+page.setDefaultTimeout(7000)
+// Test pulses have deliberately different spectra, rates and channel energy.
+function audio(name, bpm, hz) {
+  const rate = 24000,
+    frames = 8 * rate,
+    b = Buffer.alloc(44 + 2 * frames)
+  b.write('RIFF')
+  b.writeUInt32LE(b.length - 8, 4)
+  b.write('WAVEfmt ', 8)
+  b.writeUInt32LE(16, 16)
+  b.writeUInt16LE(1, 20)
+  b.writeUInt16LE(1, 22)
+  b.writeUInt32LE(rate, 24)
+  b.writeUInt32LE(2 * rate, 28)
+  b.writeUInt16LE(2, 32)
+  b.writeUInt16LE(16, 34)
+  b.write('data', 36)
+  b.writeUInt32LE(2 * frames, 40)
+  for (let i = 0; i < frames; i++) {
+    const t = (i % Math.round((rate * 60) / bpm)) / rate
+    b.writeInt16LE(Math.round(18000 * Math.sin(t * hz * Math.PI * 2) * Math.exp(-t * 19)), 44 + 2 * i)
+  }
+  return { name, mimeType: 'audio/wav', buffer: b }
+}
+const get = async () => fetch(root + '/api/session').then((r) => r.json())
+try {
+  const original = await get()
+  await page.goto(root + '/#reference')
+  const studio = page.locator('.ref-page')
+  await studio.waitFor({ state: 'visible' })
+  const file = studio.locator('input[type=file]')
+  const add = async (files) => {
+    await file.setInputFiles(files)
+    await studio.locator('.ref-drop:enabled').waitFor()
+  }
+  const btn = (name) => studio.getByRole('button', { name, exact: true })
+  await add([audio('silent.wav', 90, 0), audio('low.wav', 90, 95)])
+  await studio.locator('.ref-file').first().waitFor()
+  assert.match(await studio.locator('[role=alert]').innerText(), /silent/)
+  assert.equal(await page.locator('#ref-bpm').inputValue(), '90')
+  console.log('one', await studio.locator('.ref-tags').allTextContents())
+  await studio.locator('.ref-create').click()
+  assert.equal(await studio.locator('.ref-take').count(), 3)
+  await add([audio('top.wav', 144, 3200)])
+  await studio.locator('.ref-file').nth(1).waitFor()
+  assert.equal(await studio.locator('.ref-take').count(), 0)
+  assert.equal(await page.locator('#ref-bpm').inputValue(), '117')
+  const weights = studio.locator('.ref-file input[type=range]')
+  await weights.first().press('Home')
+  assert.equal(await page.locator('#ref-bpm').inputValue(), '144')
+  await weights.last().press('Home')
+  assert.match(await studio.locator('[role=alert]').innerText(), /weight/)
+  await btn('Remove top.wav').click()
+  assert.equal(await page.locator('#ref-bpm').inputValue(), '90')
+  await add([audio('top.wav', 144, 3200)])
+  await studio.locator('.ref-file').nth(1).waitFor()
+  console.log(
+    'blend',
+    await studio.locator('.ref-tags').allTextContents(),
+    await page.locator('#ref-bpm').inputValue(),
+  )
+  await studio.getByLabel('Groove', { exact: true }).selectOption({ index: 2 })
+  await studio.getByLabel('Instruments', { exact: true }).selectOption({ index: 1 })
+  await studio.locator('.ref-create').click()
+  assert.equal(await page.locator('#ref-bpm').inputValue(), '144')
+  await page.screenshot({ path: 'artifacts/reference.png' })
+  console.log(
+    'pinned',
+    await page.locator('#ref-bpm').inputValue(),
+    await studio.locator('.ref-output').innerText(),
+  )
+  for (const title of ['Balanced', 'Stripped back', 'More drive']) {
+    await btn('Listen ' + title).click()
+    await btn('Stop ' + title).waitFor()
+    await btn('Stop ' + title).click()
+  }
+  const [wav] = await Promise.all([page.waitForEvent('download'), btn('WAV More drive').click()])
+  const bytes = await readFile(await wav.path())
+  assert.equal(bytes.toString('ascii', 0, 4), 'RIFF')
+  assert.equal(bytes.length, 44 + 4 * Math.round(((8 * 4 * 60) / 144) * 48000))
+  let peak = 0
+  for (let i = 44; i < bytes.length; i += 2) peak = Math.max(peak, Math.abs(bytes.readInt16LE(i)))
+  assert(peak > 128 && peak < 32767, 'signal peak ' + peak)
+  assert.deepEqual(await get(), original)
+  await btn('Use as draft Stripped back').click()
+  await studio.waitFor({ state: 'hidden' })
+  const after = await get()
+  assert.deepEqual(after.project, original.project)
+  const p = after.draft.project
+  assert.equal(p.bpm, 144)
+  assert.equal(p.production.timeline.bars, 8)
+  assert.equal(p.production.timeline.lanes.length, 4)
+  assert(p.tracks.every((t) => t.notes.length))
+  assert(!JSON.stringify(after).includes('low.wav'))
+  const res = await fetch(root + '/api/action', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision: after.revision, type: 'reject' }),
+  })
+  assert(res.ok)
+  const restored = await get()
+  assert.deepEqual(restored.project, original.project)
+  assert(!restored.draft)
+  const zh = await browser.newPage({ locale: 'zh-CN', viewport: { width: 390, height: 844 } })
+  zh.on('pageerror', (e) => errors.push(e.message))
+  zh.setDefaultTimeout(5500)
+  await zh.goto(root + '/#reference')
+  const panel = zh.locator('.ref-page')
+  await panel.waitFor({ state: 'visible' })
+  await panel
+    .locator('input[type=file]')
+    .setInputFiles([audio('节奏.wav', 90, 97), audio('色彩.wav', 144, 3100)])
+  await panel.locator('.ref-file').nth(1).waitFor()
+  await panel.locator('.ref-create').click()
+  await zh.screenshot({ path: 'artifacts/reference-zh.png' })
+  assert.equal(await panel.locator('.ref-take').count(), 3)
+  assert.match(await panel.innerText(), /参考曲/)
+  assert(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 2), 'horizontal overflow')
+  await zh.close()
+  assert.deepEqual(errors, [])
+  console.log('ok', p.bpm, p.key, bytes.length)
+} catch (e) {
+  console.error((await page.locator('body').innerText()).slice(-680), errors)
+  await page.screenshot({ path: 'artifacts/ref-fail.png' })
+  throw e
+} finally {
+  await browser.close()
+  server.closeAllConnections()
+  server.close()
+  await rm(dir, { recursive: true, force: true })
+}

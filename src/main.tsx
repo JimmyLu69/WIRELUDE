@@ -763,7 +763,7 @@ function App() {
     }
     if (
       (dialog === 'production' || dialog === 'sounds' || dialog === 'mix' || dialog === 'listen') &&
-      location.hash === '#' + dialog
+      (location.hash === '#' + dialog || (dialog === 'production' && location.hash === '#reference'))
     )
       history.replaceState(null, '', location.pathname + location.search)
     if (dialog === 'fork' && location.hash.startsWith('#patch='))
@@ -797,7 +797,7 @@ function App() {
         setDialog(location.hash === '#mix' ? 'mix' : 'listen')
         return
       }
-      if (location.hash === '#production') {
+      if (location.hash === '#production' || location.hash === '#reference') {
         setDialog('production')
         return
       }

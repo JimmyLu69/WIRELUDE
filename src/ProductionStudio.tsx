@@ -1,3 +1,4 @@
+import { ReferenceStudio } from './ReferenceStudio.tsx'
 import { HistoryDesk } from './History.tsx'
 import { Director } from './Director.tsx'
 import { StageRoom, CompareTakes, type OpenDeck } from './StageRoom.tsx'
@@ -6,6 +7,7 @@ import { branchSet, previewPlan } from './arrange.ts'
 import { useEffect, useState, useRef, useMemo } from 'react'
 import {
   GitBranch,
+  Blend,
   Play,
   Pause,
   Square,
@@ -364,7 +366,7 @@ function Connections() {
   )
 }
 export function ProductionStudio({ s, engine, send, master, portable, playing, start, stop, close }: Props) {
-  const [page, go] = useState(0),
+  const [page, go] = useState(location.hash === '#reference' ? 7 : 0),
     [busy, setBusy] = useState(false),
     [message, fail] = useState(''),
     [pos, move] = useState(0)
@@ -387,8 +389,9 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
     w('Versions', '版本'),
     w('Coach', '音乐分析'),
     w('Live', '现场'),
+    w('References', '参考创作'),
   ]
-  const icons = [LayoutList, SlidersHorizontal, AudioLines, Activity, History, AudioLines, Activity]
+  const icons = [LayoutList, SlidersHorizontal, AudioLines, Activity, History, AudioLines, Activity, Blend]
   useEffect(() => () => cancel.current?.(), [])
   useEffect(() => {
     if (!playing) return
@@ -464,6 +467,7 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
                 key={i}
                 className={page === i ? 'selected' : ''}
                 onClick={() => {
+                  if (page === 7 && i !== 7 && aud) idle()
                   go(i)
                   fail('')
                 }}
@@ -542,7 +546,12 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
           {message}
         </p>
       )}
-      {page === 0 ? (
+      <ReferenceStudio
+        {...{ p, busy, aud, idle, stage, listen, run }}
+        visible={page === 7}
+        draft={!!s.draft}
+      />
+      {page === 7 ? null : page === 0 ? (
         <ProductionTimeline {...{ p, prod, save, run, fail, position: pos, seek, listen, open }} />
       ) : page === 1 ? (
         <div className="wl-page">

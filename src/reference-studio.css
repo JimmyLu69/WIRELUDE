@@ -1,0 +1,217 @@
+.wl-production .ref-page[hidden] {
+  display: none;
+}
+.wl-production .ref-page {
+  flex: 1;
+}
+.ref-page section {
+  max-width: 1030px;
+  gap: 20px;
+}
+.ref-page .ref-head,
+.ref-page .ref-row,
+.ref-page h4,
+.ref-page .ref-actions,
+.ref-privacy,
+.ref-tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ref-head {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.ref-head h3 {
+  font-size: 21px;
+  letter-spacing: -0.025em;
+}
+.ref-head p {
+  margin: 4px 0 0;
+  color: var(--secondary);
+  font-size: 13px;
+}
+.ref-privacy {
+  font-size: 11px;
+  color: var(--secondary);
+}
+.ref-layout,
+.ref-files,
+.ref-grid,
+.ref-output {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.ref-layout.has-files {
+  grid-template-columns: minmax(0, 1.45fr) minmax(270px, 1fr);
+  gap: 18px;
+}
+.ref-files {
+  align-content: start;
+}
+.wl-production button.ref-drop {
+  border: 1.5px dashed color-mix(in srgb, var(--blue) 48%, var(--line));
+  min-height: 210px;
+  gap: 12px;
+  flex-direction: column;
+  white-space: normal;
+  padding: 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--blue) 4%, var(--surface));
+  color: var(--blue);
+}
+.wl-production .ref-drop b {
+  font-size: 15px;
+  font-weight: 570;
+}
+.wl-production .has-files .ref-drop {
+  min-height: 40px;
+  padding: 9px;
+  flex-direction: row;
+  gap: 7px;
+}
+.wl-production .has-files .ref-drop b {
+  font-size: 12px;
+}
+.wl-production .ref-drop.hovering {
+  background: color-mix(in srgb, var(--blue) 16%, var(--surface));
+  border-style: solid;
+}
+.ref-file,
+.ref-take,
+.ref-settings {
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 16px;
+}
+.ref-file .ref-row,
+.ref-take .ref-row {
+  min-width: 0;
+}
+.ref-page strong {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.ref-file button,
+.wl-production .ref-auto {
+  background: none;
+  padding: 4px;
+  color: var(--secondary);
+}
+.ref-letter {
+  color: var(--blue);
+  font-weight: 650;
+  font-size: 12px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+  width: 23px;
+  height: 23px;
+  border-radius: 7px;
+}
+.ref-take:nth-child(2),
+.ref-file:nth-child(2n) {
+  --ref-hue: #a078e8;
+}
+.ref-take:nth-child(3),
+.ref-file:nth-child(3n) {
+  --ref-hue: #ca7397;
+}
+.ref-wave,
+.ref-pattern {
+  color: var(--ref-hue, var(--blue));
+  min-width: 0;
+}
+.ref-wave {
+  height: 31px;
+  flex: 1;
+}
+.ref-page output {
+  min-width: 25px;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.ref-tags {
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.ref-tags span {
+  font-size: 11px;
+  border-radius: 6px;
+  color: var(--secondary);
+  background: var(--fill);
+  padding: 3px 7px;
+}
+.ref-settings {
+  align-self: start;
+  padding: 17px;
+  gap: 13px;
+  background: color-mix(in srgb, var(--blue) 3%, var(--surface));
+}
+.wl-production .ref-settings label {
+  justify-content: space-between;
+}
+.wl-production .ref-settings select {
+  width: 68%;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.wl-production .ref-settings input[type='range'] {
+  flex: 1;
+  min-width: 48px;
+}
+.wl-production button.ref-create {
+  min-height: 36px;
+  font-size: 13px;
+}
+.ref-tip {
+  text-align: center;
+}
+.ref-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.ref-take {
+  padding: 14px;
+  gap: 12px;
+}
+.ref-take.is-playing {
+  border-color: var(--blue);
+}
+.ref-pattern {
+  width: 100%;
+  height: 62px;
+}
+.ref-actions {
+  flex-wrap: wrap;
+  margin-block-start: auto;
+  gap: 6px;
+}
+.ref-actions .primary {
+  margin-inline-start: auto;
+}
+.ref-page :is(.danger, [role='status']) {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 880px) {
+  .ref-layout.has-files,
+  .ref-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ref-page section {
+    padding: 12px;
+  }
+  .ref-page .ref-take {
+    gap: 8px;
+  }
+  .wl-production .ref-page .ref-file input[type='range'] {
+    width: 74px;
+  }
+}
