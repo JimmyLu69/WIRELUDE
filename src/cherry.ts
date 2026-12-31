@@ -178,7 +178,7 @@ function timelineChanges(before: Project, after: Project): Change[] | undefined 
           '–' +
           (1 + clock.barAt(m.to - 0.0001)) +
           ' · ' +
-          m.amount,
+          (m.frequency ? m.frequency + ' Hz' : m.amount),
         selectNotes: (song) => {
           ;(song.timeline!.lanes[i].moves ??= []).push(m)
         },

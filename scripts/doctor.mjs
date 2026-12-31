@@ -3,7 +3,9 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { baseURL } from '../server/port.ts'
-const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+import { installedVersion } from '../server/installed.ts'
+const workspace = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
+const version = (process.env.WIRELUDE_SOURCE !== '1' && installedVersion()) || workspace
 const client = new Client({ name: 'Wirelude doctor', version })
 try {
   await client.connect(
@@ -39,7 +41,8 @@ try {
     (!visible || Number(visible) === tools.length)
   console.log(
     JSON.stringify({
-      workspace: version,
+      workspace,
+      ...(version !== workspace ? { installed: version } : {}),
       stdio: server?.version,
       tools: tools.length,
       clientVisible: visible ? Number(visible) : undefined,

@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { IDS, type Project } from '../src/types.ts'
 import { Conflict, openStore } from './store.ts'
 import { versions } from './versions.ts'
+import { manageUpdate } from './updates.ts'
 
 const ask = z
   .object({
@@ -128,6 +129,18 @@ export function createHandler(directory: string, web?: RequestListener, harness?
       }
       if (req.method === 'POST') {
         const studio = req.headers['x-wirelude'] === 'studio'
+        if (
+          path === '/api/updates' &&
+          studio &&
+          origin === 'http://' + host &&
+          req.headers['sec-fetch-site'] === 'same-origin'
+        ) {
+          const data = z
+            .object({ install: z.string().max(32).optional() })
+            .strict()
+            .parse(await readBody(req))
+          return json(res, await manageUpdate(data.install))
+        }
         if (path === '/api/capabilities' && !origin) {
           const report = z
             .object({ version: z.string().max(40), tools: z.number().int().min(1).max(500) })

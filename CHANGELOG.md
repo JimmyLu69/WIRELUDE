@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## [2.6.4] - 2026-12-31
+
+**Edit a passage and check what actually changed.** [Open the web studio](https://wirelude.vercel.app/) · [Twelve regression cases](docs/2.6.4.md) · [Updates and deployment](docs/web-updates.md)
+
+- Respect written bar numbers and carry a leading range across coordinated instructions. Ask for a target when the named instrument is missing. Reject ambiguous removal requests and measure narrowing against the side signal.
+- Route drum parts once, preserve hit order and bound per-window rendering. Restore delay, reverb, saturation and filter history on seek. Low-pass moves now retain an explicit cutoff in Hz or kHz.
+- Follow audible sections of a held chord through mute automation. Check wind phrasing across cuts. Keep recorded cello tremolo sounding in its upper register and preserve velocity layers when changing ensemble size.
+- Score exact notes, rhythm and intervals beyond onset 128. Report how much was checked and withhold incomplete percentages. Add independent note, audio and render-allocation regressions.
+- Check for updates from the project menu in 19 languages. The web app prepares new builds in the background. Local installations can opt in to verified stable releases on the next start. Standalone HTML keeps manual downloads.
+
+**中文** · 修复 12 组问题。多条指令共用小节范围，单独静音军鼓保留原始击打顺序，跳播能接上段落尾音。新增整段旋律核对与实测频响回归。点击工程名选择「检查更新」。本地自动安装默认关闭，安装后用 `npm start` 或桌面启动器重启，并重连 MCP。在线体验版和独立 HTML 在浏览器中工作，使用 Codex 或 Claude Code 请启动本地工作站。
+
 ## [2.6.3] - 2026-12-31
 
 **Give one instrument a direction, then hear the result in context.** [Guide and verification](docs/2.6.3.md) · [Connect an agent](docs/agents.md)
@@ -297,6 +309,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.6.4]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.4
 [2.6.3]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.3
 [2.6.2]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.2
 [2.6.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.1

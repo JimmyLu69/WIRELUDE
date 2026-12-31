@@ -173,6 +173,44 @@ export type RenderOptions = {
   signal?: AbortSignal
 }
 export async function renderSong(p: Project, opts: RenderOptions = {}) {
+  const w = opts.window
+  if (!w?.start) return renderRange(p, opts)
+  const rate = opts.rate ?? 48000
+  const t = p.production?.timeline
+  const grid = t?.changes?.length ? conductor(t, p.bpm) : undefined
+  const frame = (n: number) => Math.round(rate * (grid ? grid.at(n) : (n * 15) / p.bpm))
+  // Seek and continuous playback use the same bounded history. The delay has
+  // four feedback taps, the room has a 1.25 s RT60. Dry windows pay no cost.
+  let history = 0
+  for (const l of t?.lanes ?? []) {
+    if (l.frozen) continue
+    let needed = 0
+    for (const m of (l.moves ?? []).slice().reverse()) {
+      const warm =
+        m.kind === 'delay'
+          ? 4
+          : m.kind === 'room'
+            ? 2.5
+            : m.kind === 'saturation'
+              ? 0.45
+              : m.kind === 'filter'
+                ? 0.12
+                : 0
+      if (!warm || frame(m.to) <= w.start - needed || frame(m.from) >= w.start + w.frames) continue
+      needed = Math.max(needed, Math.min(w.start - frame(m.from), needed + Math.ceil(warm * rate), 8 * rate))
+    }
+    history = Math.max(history, needed)
+  }
+  if (!history) return renderRange(p, opts)
+  const full = await renderRange(p, {
+    ...opts,
+    window: { ...w, start: w.start - history, frames: w.frames + history },
+  })
+  const result = stereo(w.frames, rate)
+  for (let ch = 0; ch < 2; ch++) result.copyToChannel(full.getChannelData(ch).subarray(history), ch)
+  return result
+}
+async function renderRange(p: Project, opts: RenderOptions) {
   const rate = opts.rate ?? 48000,
     dt = 15 / p.bpm,
     prod = p.production,
@@ -310,6 +348,44 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
     const begin = performance.now()
     const b = buses.get(lane.id) ?? stereo(frames, rate)
     buses.delete(lane.id)
+    // Isolated drum keys share the original performance and window origin.
+    async function drawVoice(target: AudioBuffer, c: Lane['clips'][number], keys?: number[]) {
+      const notes = sourceNotes(p, lane, c)
+      const length = Math.ceil(
+        (c.offset + (c.length + ((c.reverse ? c.trimHead : c.trimTail) ?? 0)) / c.stretch) * dt * rate,
+      )
+      if (length > rate * 1200) throw Error('Clip source is too long')
+      if (opts.window && length > rate * 10) {
+        // Bound long clips too. Keep held notes, release tails and stretch grains.
+        const step = (frame: number) => (clock ? clock.step(frame / rate) : frame / rate / dt)
+        const logical = (f: number) =>
+          c.offset + (c.reverse ? c.at + c.length - step(f) : step(f) - c.at) / c.stretch
+        const a = logical(offsetFrame),
+          z = logical(offsetFrame + frames)
+        const lo = Math.max(0, Math.min(a, z) - 7 / dt),
+          hi = Math.max(0, Math.max(a, z) + 0.2 / dt)
+        const subset = notes.filter(
+          (n) => n.step + n.length * 1.4 + (lane.pack ? 11 : 6) / dt >= lo && n.step < hi,
+        )
+        if (!subset.length) return
+        const start = Math.floor(
+          Math.max(0, Math.min(lo, ...subset.map((n) => n.step - 0.04 / dt))) * dt * rate,
+        )
+        const source = await cachedVoice(
+          lane,
+          notes,
+          dt,
+          Math.max(1, Math.min(length, Math.ceil(hi * dt * rate)) - start),
+          rate,
+          start,
+          keys,
+        )
+        placeClip(target, source, c, dt, clock, offsetFrame, start)
+        return
+      }
+      const full = await cachedVoice(lane, notes, dt, length, rate, 0, keys)
+      placeClip(target, full, c, dt, clock, offsetFrame)
+    }
     if (lane.frozen) {
       const audio = await decodeSample(decode, lane.frozen)
       placeClip(
@@ -340,43 +416,11 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
           (at(c.at + c.length) * rate <= offsetFrame || at(c.at) * rate >= offsetFrame + frames)
         )
           continue
-        const notes = sourceNotes(p, lane, c)
-        const length = Math.ceil(
-          (c.offset + (c.length + ((c.reverse ? c.trimHead : c.trimTail) ?? 0)) / c.stretch) * dt * rate,
-        )
-        if (length > rate * 1200) throw Error('Clip source is too long')
-        let source: AudioBuffer
-        if (c.samples.length) source = await decodeSample(decode, c.samples[c.take])
+        if (c.samples.length)
+          placeClip(b, await decodeSample(decode, c.samples[c.take]), c, dt, clock, offsetFrame)
         else if (lane.source === 'mix' || IDS.some((id) => id === lane.source))
-          source = await pattern(lane.source, c.patternNotes)
-        else if (opts.window && length > rate * 10) {
-          // Bound long clips too. Keep held notes, release tails and stretch grains.
-          const step = (frame: number) => (clock ? clock.step(frame / rate) : frame / rate / dt)
-          const logical = (f: number) =>
-            c.offset + (c.reverse ? c.at + c.length - step(f) : step(f) - c.at) / c.stretch
-          const a = logical(offsetFrame),
-            z = logical(offsetFrame + frames)
-          const lo = Math.max(0, Math.min(a, z) - 7 / dt),
-            hi = Math.max(0, Math.max(a, z) + 0.2 / dt)
-          const subset = notes.filter(
-            (n) => n.step + n.length * 1.4 + (lane.pack ? 11 : 6) / dt >= lo && n.step < hi,
-          )
-          if (!subset.length) continue
-          const start = Math.floor(
-            Math.max(0, Math.min(lo, ...subset.map((n) => n.step - 0.04 / dt))) * dt * rate,
-          )
-          source = await cachedVoice(
-            lane,
-            notes,
-            dt,
-            Math.max(1, Math.min(length, Math.ceil(hi * dt * rate)) - start),
-            rate,
-            start,
-          )
-          placeClip(b, source, c, dt, clock, offsetFrame, start)
-          continue
-        } else source = await cachedVoice(lane, notes, dt, length, rate)
-        placeClip(b, source, c, dt, clock, offsetFrame)
+          placeClip(b, await pattern(lane.source, c.patternNotes), c, dt, clock, offsetFrame)
+        else await drawVoice(b, c)
       }
     if (lane.moves?.length && !lane.frozen) {
       const at = (s: number) => (clock ? clock.at(s) : s * dt)
@@ -404,13 +448,8 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
                 keys?.length ? { [part]: notes.filter((n) => keys.includes(n.pitch)) } : c.patternNotes,
               )
             } else {
-              const notes = sourceNotes(p, lane, c).filter((n) => !keys || keys.includes(n.pitch))
-              const length = Math.ceil(
-                (c.offset + (c.length + ((c.reverse ? c.trimHead : c.trimTail) ?? 0)) / c.stretch) *
-                  dt *
-                  rate,
-              )
-              voice = await cachedVoice(lane, notes, dt, length, rate)
+              await drawVoice(stem, c, keys)
+              continue
             }
             placeClip(stem, voice, c, dt, clock, offsetFrame)
           }
@@ -458,9 +497,10 @@ async function cachedVoice(
   length: number,
   rate: number,
   origin = 0,
+  keys?: number[],
 ) {
   if (l.bank || l.pack || l.releaseSample || length * 8 > 32 * 1024 * 1024)
-    return renderPlayer(l, notes, dt, length, rate, origin)
+    return renderPlayer(l, notes, dt, length, rate, origin, keys)
   const {
     name,
     id,
@@ -480,7 +520,7 @@ async function cachedVoice(
     vca,
     ...voice
   } = l
-  const key = JSON.stringify([voice, notes, dt, length, rate, origin])
+  const key = JSON.stringify([voice, notes, dt, length, rate, origin, keys])
   let audio = memo.get(key)
   if (audio) {
     memo.delete(key)
@@ -489,7 +529,7 @@ async function cachedVoice(
   }
   const existing = pendingVoices.get(key)
   if (existing) return existing
-  const work = renderPlayer(l, notes, dt, length, rate, origin)
+  const work = renderPlayer(l, notes, dt, length, rate, origin, keys)
   pendingVoices.set(key, work)
   let current = false
   try {

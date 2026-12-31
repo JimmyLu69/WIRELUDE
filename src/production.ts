@@ -355,6 +355,7 @@ const moveSchema = z
     from: number(0, 65536),
     to: number(0, 65536),
     amount: number(-48, 18),
+    frequency: number(20, 20000).optional(),
     part: z.enum(IDS),
     keys: z.array(z.number().int().min(0).max(127)).max(32).optional(),
   })
@@ -365,7 +366,9 @@ const moveSchema = z
       (m.kind === 'insert'
         ? m.slot != null && m.processor != null && !m.keys
         : m.slot == null && m.processor == null) &&
-      (m.kind === 'gain' || (m.amount >= (m.kind === 'pan' ? -1 : 0) && m.amount <= 1)) &&
+      (m.frequency == null || m.kind === 'filter') &&
+      (m.kind === 'gain' ||
+        (m.amount >= (m.kind === 'pan' || m.kind === 'width' ? -1 : 0) && m.amount <= 1)) &&
       (!m.keys?.length || m.part === 'drums'),
   )
 export type MixMove = z.infer<typeof moveSchema>

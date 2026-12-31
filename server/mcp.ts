@@ -22,6 +22,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
 import { modes, followsHarmony } from '../src/harmony.ts'
 import { readFileSync } from 'node:fs'
+import { useInstalled } from './installed.ts'
 import { changes, selectedEdits, noteView } from '../src/cherry.ts'
 import { agentEditsSchema } from '../src/core.ts'
 import {
@@ -682,4 +683,4 @@ server.registerTool(
     return reply(await request<object>('versions', { action: input.brief ? 'arrange' : 'save', ...input }))
   },
 )
-await server.connect(new StdioServerTransport())
+if (!(await useInstalled('mcp'))) await server.connect(new StdioServerTransport())

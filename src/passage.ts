@@ -37,7 +37,7 @@ export type Passage = {
   preserveCadence?: boolean
   returnHome?: boolean
   targetLane?: string
-  mixer?: Pick<import('./production.ts').MixMove, 'kind' | 'amount' | 'slot'>
+  mixer?: Pick<import('./production.ts').MixMove, 'kind' | 'amount' | 'slot' | 'frequency'>
   request?: string
   followPitch?: number
   from?: number

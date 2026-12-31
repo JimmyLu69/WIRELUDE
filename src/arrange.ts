@@ -1,5 +1,5 @@
 import {
-  bindClauses,
+  scopedClauses,
   checkInstruction,
   mixRequest,
   namedTarget,
@@ -278,6 +278,7 @@ export function auditPlan(p: Project, plan: Passage[], rows: ReturnType<typeof n
             o.mixer?.kind === m.kind &&
             o.mixer.slot === m.slot &&
             o.mixer.amount === m.amount &&
+            o.mixer.frequency === m.frequency &&
             m.from === (o.from ?? 0) &&
             m.to === (o.to ?? clock.span) &&
             o.parts?.includes(m.part) &&
@@ -331,7 +332,7 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
   const heldLanes = new Set<string>()
   let preserveCadence = false
   const raw = normalizeRanges(
-    normalizeBrief(text, score.sections.length).replace(
+    normalizeBrief(text, score.sections.length, barCount).replace(
       /half (?:a )?bar before bar (\d+)/gi,
       '第$1小节前留半小节',
     ),
@@ -353,12 +354,7 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
     .trim()
     .replace(/\bbass drum\b/gi, 'kick')
     .replace(/低音鼓/g, '底鼓')
-  const clauses = bindClauses(
-    raw
-      .split(/[,，。;；\n]|(?:\.\s+)|(?:\s+then\s+)|然后|接着/i)
-      .map((v) => v.trim())
-      .filter(Boolean),
-  )
+  const clauses = scopedClauses(raw)
   // A prohibition is never a requested edit. Resolve protected time intervals
   // independently, then subtract them from every allowed passage.
   const blocks: string[] = [],
@@ -549,7 +545,7 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
       const move = mixRequest(item)
       if (move) o.mixer = move
       o.request = item
-      checkInstruction(item, o)
+      checkInstruction(item, o, p)
       if (/突然安静|突然安靜|drop to silence/i.test(item))
         Object.assign(o, { direction: 'trim', gainDb: -16 })
       plan.push(o)
@@ -613,7 +609,28 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
     if (o.mixer && o.parts?.includes('drums') && o.protectedKeys?.length && !o.drumKeys?.length)
       throw Error('Choose an unprotected drum')
   }
-  return guarded.size ? result.map((p) => ({ ...p, protectedBars: [...guarded] })) : result
+  // Coalesce redundant mutes before generating review rows. Broader mutes
+  // already cover their children even when the clauses arrive in reverse order.
+  const unique = result.filter(
+    (x, i) =>
+      x.mixer?.kind !== 'mute' ||
+      !result.some(
+        (y, j) =>
+          j !== i &&
+          y.mixer?.kind === 'mute' &&
+          x.targetLane === y.targetLane &&
+          x.parts?.[0] === y.parts?.[0] &&
+          (y.from ?? 0) <= (x.from ?? 0) &&
+          (y.to ?? Infinity) >= (x.to ?? Infinity) &&
+          (!y.drumKeys?.length ||
+            (!!x.drumKeys?.length && x.drumKeys.every((k) => y.drumKeys!.includes(k)))) &&
+          (j < i ||
+            x.from !== y.from ||
+            x.to !== y.to ||
+            (y.drumKeys?.length ?? 128) > (x.drumKeys?.length ?? 128)),
+      ),
+  )
+  return guarded.size ? unique.map((p) => ({ ...p, protectedBars: [...guarded] })) : unique
 }
 export function previewPlan(p: Project, text: string) {
   const score = scoreMap(p)

@@ -144,21 +144,51 @@ export async function mixPassages(
   monitor?: MoveMonitor,
 ) {
   const rate = b.sampleRate
-  const groups = new Map<string, MixMove[]>()
+  const parts = new Map<TrackId, MixMove[]>()
   for (const m of l.moves ?? []) {
-    if (m.kind === 'insert') continue
-    if (at(m.to) * rate <= frame || at(m.from) * rate >= frame + b.length) continue
-    const name = [m.part, ...(m.keys ?? [])].join('/')
-    const list = groups.get(name) ?? []
-    list.push(m)
-    groups.set(name, list)
+    if (m.kind === 'insert' || at(m.to) * rate <= frame || at(m.from) * rate >= frame + b.length) continue
+    const group = parts.get(m.part) ?? []
+    group.push(m)
+    parts.set(m.part, group)
   }
-  // A submix is processed separately. Add only its wet-minus-dry difference.
-  for (const moves of groups.values()) {
-    const m = moves[0]
-    const src = l.source === 'mix' || m.keys?.length ? await extract(m.part, m.keys) : b
-    const tmp = stereo(b.length, rate)
-    for (let c = 0; c < 2; c++) tmp.copyToChannel(src.getChannelData(c), c)
+  function copy(src: AudioBuffer) {
+    const t = stereo(b.length, rate)
+    for (let c = 0; c < 2; c++) t.copyToChannel(src.getChannelData(c), c)
+    return t
+  }
+  function addDelta(out: AudioBuffer, dry: AudioBuffer, wet: AudioBuffer) {
+    for (let c = 0; c < 2; c++) {
+      const x = dry.getChannelData(c),
+        y = wet.getChannelData(c),
+        dest = out.getChannelData(c)
+      for (let i = 0; i < b.length; i++) dest[i] += y[i] - x[i]
+    }
+  }
+  // Route each drum key through its applicable operations exactly once.
+  // Apply whole-part automation to the recombined bus, including its children.
+  for (const [part, moves] of parts) {
+    const broad = moves.filter((m) => !m.keys?.length)
+    const keys = new Set(moves.flatMap((m) => m.keys ?? []))
+    const dry = broad.length && l.source === 'mix' ? await extract(part) : b
+    const target = dry === b ? b : copy(dry)
+    const sets = new Map<string, { keys: number[]; moves: MixMove[] }>()
+    for (const key of keys) {
+      const ids = moves.flatMap((m, i) => (m.keys?.includes(key) ? [i] : []))
+      const k = ids.join('/')
+      const match = sets.get(k) ?? { keys: [], moves: ids.map((i) => moves[i]) }
+      match.keys.push(key)
+      sets.set(k, match)
+    }
+    for (const group of sets.values()) {
+      const src = await extract(part, group.keys)
+      const wet = copy(src)
+      process(wet, group.moves)
+      addDelta(target, src, wet)
+    }
+    process(target, broad)
+    if (target !== b) addDelta(b, dry, target)
+  }
+  function process(tmp: AudioBuffer, moves: MixMove[]) {
     for (const move of moves) {
       const { kind, amount } = move
       const lo = Math.round(at(move.from) * rate) - frame,
@@ -173,7 +203,11 @@ export async function mixPassages(
       if (wet) {
         for (let c = 0; c < 2; c++) wet.copyToChannel(tmp.getChannelData(c).subarray(first, last), c)
         if (kind === 'filter') {
-          const alpha = 1 - Math.exp((-2 * Math.PI * (16000 * 2 ** (-5 * amount))) / rate)
+          // Match the requested -3 dB point of a one-pole digital low-pass.
+          const v0 = 1 - Math.cos(2 * Math.PI * Math.min(0.5, (move.frequency ?? 0) / rate))
+          const alpha = move.frequency
+            ? Math.sqrt(v0 * v0 + 2 * v0) - v0
+            : 1 - Math.exp((-2 * Math.PI * 16000 * 2 ** (-5 * amount)) / rate)
           for (let c = 0; c < 2; c++) {
             const x = wet.getChannelData(c)
             let v = 0
@@ -194,6 +228,8 @@ export async function mixPassages(
       const wl = wet?.getChannelData(0),
         wr = wet?.getChannelData(1)
       const trim = 10 ** (amount / 20)
+      let sideBefore = 0,
+        sideAfter = 0
       let al = 0,
         ar = 0,
         bl = 0,
@@ -226,6 +262,8 @@ export async function mixPassages(
         L[i] = a + fade * (x - a)
         R[i] = d + fade * (y - d)
         if (monitor && fade === 1) {
+          sideBefore += (a - d) ** 2
+          sideAfter += (L[i] - R[i]) ** 2
           al += a * a
           ar += d * d
           bl += L[i] * L[i]
@@ -249,7 +287,9 @@ export async function mixPassages(
               ? Math.abs(after - before - amount) < 0.05
               : kind === 'pan'
                 ? Math.sign(balance) === Math.sign(amount)
-                : true)
+                : kind === 'width'
+                  ? sideBefore > 1e-12 && Math.abs(Math.sqrt(sideAfter / sideBefore) - (1 + amount)) < 1e-4
+                  : true)
         monitor(
           { lane: l.id, move, before, after, balance: +balance.toFixed(2), delta, passed },
           tmp,
@@ -257,12 +297,6 @@ export async function mixPassages(
           last,
         )
       }
-    }
-    for (let c = 0; c < 2; c++) {
-      const x = src.getChannelData(c),
-        y = tmp.getChannelData(c),
-        out = b.getChannelData(c)
-      for (let i = 0; i < b.length; i++) out[i] += y[i] - x[i]
     }
   }
 }

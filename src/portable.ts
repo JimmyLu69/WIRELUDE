@@ -8,16 +8,93 @@ import type { Action, Project, Session } from './types.ts'
 // No credentials, prompt history, previous projects or local paths are included.
 const capsule = 'wirelude-snapshot'
 const readMeta = () => document.querySelector<HTMLMetaElement>('meta[name="' + capsule + '"]')
-export async function portableCopy(s: Session, omitted: string[], embedded: boolean) {
+// Request independent ranges so a dropped transfer does not restart a large export.
+// Verify the complete template pinned by the current build before embedding any project.
+let template: Promise<string> | undefined
+async function webTemplate(meta: HTMLMetaElement, progress?: (n: number) => void) {
+  const size = Number(meta.dataset.size),
+    hash = meta.dataset.template
+  if (
+    !Number.isSafeInteger(size) ||
+    size < 1 ||
+    size > 150 * 1024 * 1024 ||
+    !hash ||
+    !/^[0-9a-f]{64}$/.test(hash)
+  )
+    throw Error('Invalid template manifest')
+  const bytes = new Uint8Array(size)
+  let done = 0,
+    next = 0
+  const chunk = 2 * 1024 * 1024
+  const read = async (start: number) => {
+    const end = Math.min(size - 1, start + chunk - 1)
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const r = await fetch('/review-template.bin', {
+          headers: { Range: 'bytes=' + start + '-' + end },
+          signal: AbortSignal.timeout(60000),
+        })
+        if (r.status === 200 && start === 0) {
+          const body = new Uint8Array(await r.arrayBuffer())
+          if (body.length !== size) throw Error('Incomplete template')
+          bytes.set(body)
+          done = next = size
+        } else {
+          if (
+            r.status !== 206 ||
+            r.headers.get('Content-Range') !== 'bytes ' + start + '-' + end + '/' + size
+          )
+            throw Error('Unexpected template range')
+          const body = new Uint8Array(await r.arrayBuffer())
+          if (body.length !== end - start + 1) throw Error('Incomplete template range')
+          bytes.set(body, start)
+          done += body.length
+        }
+        progress?.(Math.floor((done / size) * 100))
+        return
+      } catch (error) {
+        if (attempt === 2) throw error
+      }
+    }
+  }
+  next = chunk
+  await read(0)
+  await Promise.all(
+    Array.from({ length: 5 }, async () => {
+      while (next < size) {
+        const start = next
+        next += chunk
+        await read(start)
+      }
+    }),
+  )
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) =>
+    b.toString(16).padStart(2, '0'),
+  ).join('')
+  if (digest !== hash) throw Error('The studio changed. Reload before exporting.')
+  return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+}
+export async function portableCopy(
+  s: Session,
+  omitted: string[],
+  embedded: boolean,
+  progress?: (n: number) => void,
+) {
   let source: string
-  if (embedded) {
+  const hosted = document.querySelector<HTMLMetaElement>('meta[name="wirelude-build"]')
+  if (hosted) {
+    template ??= webTemplate(hosted, progress).finally(() => {
+      template = undefined
+    })
+    source = await template
+  } else if (embedded) {
     const copy = document.documentElement.cloneNode(true) as HTMLElement
     copy.querySelector('#root')!.replaceChildren()
     copy.querySelector('meta[name="' + capsule + '"]')?.remove()
     source = '<!doctype html>\n' + copy.outerHTML
   } else {
     const response = await fetch('/review-template.html')
-    if (!response.ok) throw Error('Run npm run build to create the portable player.')
+    if (!response.ok || !response.body) throw Error('Run npm run build to create the portable player.')
     source = await response.text()
   }
   if (!source.includes('window.__WIRELUDE_PORTABLE__=true')) throw Error('Missing portable player')
@@ -159,6 +236,14 @@ export function openPortable(onUpdate: (session: Session) => void) {
   window.addEventListener('storage', sync)
   publish()
   return {
+    canReload() {
+      if (memoryOnly) return false
+      try {
+        return localStorage.getItem(key) === last
+      } catch {
+        return false
+      }
+    },
     dispatch(action: Action) {
       if (refresh()) publish()
       state = change(state, action)

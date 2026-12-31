@@ -1,7 +1,13 @@
 import { gestureCurve, takeOrdinal } from './types.ts'
 import { renderPack } from './packs.ts'
 import { recordedPlayer } from './recorded.ts'
-import { createAcoustic, prepareAcoustic, acousticRoot, acousticTakes } from './voices-acoustic.ts'
+import {
+  createAcoustic,
+  prepareAcoustic,
+  acousticRoot,
+  acousticTakes,
+  strokeDuration,
+} from './voices-acoustic.ts'
 import { createInstrumentBank } from './voices-regions.ts'
 import { makeNode } from './patch.ts'
 import { decodeSample } from './samples.ts'
@@ -176,13 +182,20 @@ function planTake(lane: Lane, h: ReturnType<typeof phrased>[number], turns: Map<
   const n =
     style === 'tremolo'
       ? index === 15
-        ? Math.ceil(h.length / 2.75)
+        ? Math.max(
+            1,
+            Math.ceil(
+              h.length /
+                strokeDuration(index, pitch, 0.35 + Math.max(0, ...(h.expression ?? []).map((e) => e.bend))),
+            ),
+          )
         : Math.max(1, Math.min(128, Math.round(h.length * 10)))
       : 1
   const key = index == null ? -1 : index * 128 + acousticRoot(index, pitch)
   const turn = turns.get(key) ?? 0
   turns.set(key, turn + count * n)
-  const strength = (v * (bowed ? (0.82 + 0.3 * pressure) * (bowDown ? 1 : 0.93) : 1)) / count ** 0.75
+  if (n * count > 16384) throw Error('Split the repeated strokes into shorter clips')
+  const strength = v * (bowed ? (0.82 + 0.3 * pressure) * (bowDown ? 1 : 0.93) : 1)
   return {
     index,
     turn,
@@ -622,6 +635,7 @@ export async function renderPlayer(
   frames: number,
   rate: number,
   origin = 0,
+  onlyKeys?: number[],
 ) {
   const hits = phrased(notes, lane, dt)
   const notesWithTime =
@@ -629,7 +643,11 @@ export async function renderPlayer(
       ? allocate(hits, lane.polyphony ?? 32, lane.voiceMode, lane.voiceOffsets)
       : hits
   // Plan the entire performance before trimming the viewport so event identities stay stable.
-  for (const hit of notesWithTime) hit.t = (Math.round(hit.t * rate) - origin) / rate
+  for (const hit of notesWithTime) {
+    hit.t = (Math.round(hit.t * rate) - origin) / rate
+    // Muting a component must not renumber other strikes or discard hat chokes.
+    if (onlyKeys?.length && !onlyKeys.includes(hit.pitch)) hit.trimDb = -Infinity
+  }
   if (lane.pack && !lane.bank) {
     const rendered = await renderPack(lane, notesWithTime, frames, rate)
     if (lane.pack !== 'virtuosity' && lane.room)
@@ -683,6 +701,11 @@ export async function renderPlayer(
         continue
       }
       if (t >= frames / rate) continue
+      if (trim === 0 && !lane.bank) {
+        live?.(h, h.connected ? previous : 0)
+        previous = pitch
+        continue
+      }
       const touch = lane.touch ?? 0
       if (lane.hammer && ['piano', 'feltkeys', 'modalKeys'].includes(lane.source)) {
         const boot = ctx.createBuffer(1, Math.ceil(0.036 * rate), rate),
@@ -860,7 +883,9 @@ export async function renderPlayer(
                     bendTime: Math.min(120, gate * 300),
                   }
                 : {}),
-              trimDb: h.trimDb,
+              // Choose samples at performance velocity. Compensate the section
+              // level after the acoustic player's 0.83 velocity exponent.
+              trimDb: (h.trimDb ?? 0) - 20 * 0.75 * 0.83 * Math.log10(count),
               ...(touch && bowed ? { vibratoRate: h.bowDown ? 5.2 : 5.8 } : {}),
               length: gate / dt,
               vibrato: style === 'vibrato' ? 0.24 : style === 'breath' ? 0.12 : bowed ? 0.11 * touch : 0,

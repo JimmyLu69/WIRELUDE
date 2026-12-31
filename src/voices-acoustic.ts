@@ -68,6 +68,16 @@ const sources = entries.map(({ id, zones }, index) => {
 export function acousticRoot(index: number, pitch: number) {
   return sources[index].roots.reduce((a, b) => (Math.abs(b - pitch) < Math.abs(a - pitch) ? b : a))
 }
+// Reserve the release overlap before a non-looped stroke runs out of PCM.
+// Use the shortest take at this root so RR, tuning and a positive bend are safe.
+export function strokeDuration(index: number, pitch: number, bend: number) {
+  const root = acousticRoot(index, pitch)
+  const entry = entries[index]
+  const lengths = sources[index].byKey
+    .get(root)!
+    .map((z) => entry.zones[z.slot][4] / 44100 / 2 ** ((pitch - root + bend + z.tune / 100) / 12))
+  return Math.max(0.035, Math.min(2.75, Math.min(...lengths) - 0.18))
+}
 export function acousticTakes(index: number, pitch: number, velocity: number, turn: number) {
   const { id, byKey } = sources[index]
   const root = acousticRoot(index, pitch)

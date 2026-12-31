@@ -8,7 +8,7 @@ import {
   sourceWindow,
   voices,
 } from './production.ts'
-import type { scoreMap } from './score-map.ts'
+import { fullTheme, type scoreMap } from './score-map.ts'
 import type { Scope, scoped } from './committee.ts'
 import { includesVoice } from './passage.ts'
 import { conductor } from './conductor.ts'
@@ -67,7 +67,8 @@ export function develop(
       throw Error('Choose an unlocked response lane separate from the melody')
     const span = hi - lo
     const start = Math.max(0, lo - span)
-    const theme = source.memory.filter((n) => n.at >= start && n.at < lo)
+    const memory = fullTheme(source.memory).filter((n) => n.at < hi && n.at + n.length > start)
+    const theme = memory.filter((n) => n.at >= start && n.at < lo)
     if (theme.length < 2) throw Error('Choose a later passage after the theme')
     const seed = (scope.seed ?? 3) % 3
     const floor =
@@ -85,7 +86,7 @@ export function develop(
         (scope.preserveCadence && (at >= hi - beat || score.music.harmony[clock.barAt(at)]?.cadence))
       )
         continue
-      const active = source.memory.filter((m) => m.at <= at && m.at + m.length > at)
+      const active = memory.filter((m) => m.at <= at && m.at + m.length > at)
       const chord =
         score.music.changes.find((c) => c.start <= at && at < c.end)?.chord ??
         score.sections[clock.barAt(at)]?.chord?.name

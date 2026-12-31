@@ -1,5 +1,5 @@
 import type { Project } from './types.ts'
-import { audibleLanes, sourceNotes } from './production.ts'
+import { audibleLanes, sourceNotes, analyticalClips } from './production.ts'
 import { fingering } from './players.ts'
 import { conductor } from './conductor.ts'
 // Indicative writing ranges, not the hard limits of a sample bank.
@@ -33,39 +33,50 @@ export function playability(p: Project) {
       breath = 0,
       technique = 0,
       notes = 0
-    for (const c of l.clips) {
-      if (c.samples.length) continue
-      const events = sourceNotes(p, l, c)
-        .filter((n) => n.step >= c.offset && n.step < c.offset + c.length / c.stretch)
-        .map((n) => ({ ...n, style: n.style ?? l.style }))
-        .sort((a, b) => a.step - b.step || a.pitch - b.pitch)
-      const frets = guitar
-        ? fingering(events, ['electricBass', 'pickedbass'].includes(l.source), l.fretHand)
-        : []
-      let last = -1,
-        start = -1
-      for (const [i, n] of events.entries()) {
-        notes++
-        if (bounds && (n.pitch < bounds[0] || n.pitch > bounds[1])) range++
-        if (guitar && (!frets[i] || frets[i]?.collision)) hands++
-        if (
-          guitar &&
-          ['slide', 'hammer', 'pull'].includes(n.style) &&
-          (!i || frets[i]?.string !== frets[i - 1]?.string)
-        )
-          technique++
-        if (wind) {
-          const at = c.at + (n.step - c.offset) * c.stretch
-          const t = clock.at(at),
-            end = clock.at(Math.min(at + n.length * c.stretch, c.at + c.length))
-          if (t - last > 0.1) start = t
-          if (end - start > (l.breathSeconds ?? 6)) {
-            breath++
-            start = end
-          }
-          if (last > t + 0.05) technique++
-          last = end
+    // A cut is not a breath. Work in conductor time across the entire lane.
+    const events = analyticalClips(l)
+      .flatMap((c) => {
+        if (c.samples.length || !c.gain) return []
+        return sourceNotes(p, l, c).flatMap((n) => {
+          const lo = Math.max(0, (n.step - c.offset) * c.stretch)
+          const hi = Math.min(c.length, (n.step + n.length - c.offset) * c.stretch)
+          if (hi <= lo) return []
+          return [
+            {
+              ...n,
+              style: n.style ?? l.style,
+              step: c.at + (c.reverse ? c.length - hi : lo),
+              length: hi - lo,
+            },
+          ]
+        })
+      })
+      .sort((a, b) => a.step - b.step || a.pitch - b.pitch)
+    const frets = guitar
+      ? fingering(events, ['electricBass', 'pickedbass'].includes(l.source), l.fretHand)
+      : []
+    let last = -1,
+      start = -1
+    for (const [i, n] of events.entries()) {
+      notes++
+      if (bounds && (n.pitch < bounds[0] || n.pitch > bounds[1])) range++
+      if (guitar && (!frets[i] || frets[i]?.collision)) hands++
+      if (
+        guitar &&
+        ['slide', 'hammer', 'pull'].includes(n.style) &&
+        (!i || frets[i]?.string !== frets[i - 1]?.string)
+      )
+        technique++
+      if (wind) {
+        const t = clock.at(n.step),
+          end = clock.at(n.step + n.length)
+        if (t - last > 0.1) start = t
+        if (end - start > (l.breathSeconds ?? 6)) {
+          breath++
+          start = end
         }
+        if (last > t + 0.05) technique++
+        last = Math.max(last, end)
       }
     }
     return notes ? [{ id: l.id, source: l.source, notes, range, hands, breath, technique }] : []

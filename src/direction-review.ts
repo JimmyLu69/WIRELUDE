@@ -120,6 +120,7 @@ export function reviewDirections(
             e.move.kind === o.mixer!.kind &&
             e.move.slot === o.mixer!.slot &&
             e.move.amount === o.mixer!.amount &&
+            e.move.frequency === o.mixer!.frequency &&
             o.parts?.includes(e.move.part) &&
             (!o.targetLane || o.targetLane === e.lane) &&
             JSON.stringify(o.drumKeys ?? []) === JSON.stringify(e.move.keys ?? []),
@@ -129,7 +130,12 @@ export function reviewDirections(
       ? changed.length > 0
       : o.mixer
         ? signal?.passed === true &&
-          changed.some((x) => x.mixMove?.kind === o.mixer!.kind && x.mixMove.amount === o.mixer!.amount)
+          changed.some(
+            (x) =>
+              x.mixMove?.kind === o.mixer!.kind &&
+              x.mixMove.amount === o.mixer!.amount &&
+              x.mixMove.frequency === o.mixer!.frequency,
+          )
         : o.direction === 'denser' || o.direction === 'counterline'
           ? count > 0
           : o.direction === 'sparser' || o.direction === 'space'

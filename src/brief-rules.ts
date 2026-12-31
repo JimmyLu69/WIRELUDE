@@ -64,14 +64,15 @@ export function namedTarget(p: Project, s: string) {
     )
   return selected[0]
 }
-export function normalizeBrief(text: string, bars: number) {
+export function normalizeBrief(text: string, bars: number, count: (n: string) => number) {
   const after = (_: string, n: string) => {
-    if (+n < 1 || +n >= bars) throw Error('Choose a bar before the end')
-    return ' 第' + (+n + 1) + '到第' + bars + '小节 '
+    const index = count(n)
+    if (index < 1 || index >= bars) throw Error('Choose a bar before the end')
+    return ' 第' + (index + 1) + '到第' + bars + '小节 '
   }
   return text
-    .replace(/\bafter\s+(?:the\s+)?bar\s+(\d+)\b/gi, after)
-    .replace(/第\s*(\d+)\s*小[节節]\s*(?:之[后後]|过后)/g, after)
+    .replace(/\bafter\s+(?:the\s+)?bar\s+(\d+|[a-z]+)\b/gi, after)
+    .replace(/第\s*([\d一二三四五六七八九十两兩]+)\s*小[节節]\s*(?:之|过|過)?[后後]/g, after)
     .replace(
       /\bexcept(?: for)?\s+((?:bars?\s+)[\d]+(?:\s*(?:-|to|through|and)\s*(?:bars?\s+)?\d+)?)\b/gi,
       ',protect $1,',
@@ -95,6 +96,39 @@ export function normalizeBrief(text: string, bars: number) {
 }
 const amountOnly =
   /^(?:(?:降低|调低|提高|减少|压低|调高|增加|lower|raise|reduce|increase|turn down|turn up|boost|by)(?:\s+by)?\s*)?[+\-−]?\s*\d+(?:\.\d+)?\s*(?:db|分贝|分貝)[。.]?$/i
+// A leading time expression scopes a coordinated sentence. A new sentence,
+// an explicit time, or a guard starts a separate scope.
+export function scopedClauses(raw: string) {
+  return raw.split(/[。;；\n]|(?:\.\s+)|(?:\s+then\s+)|然后|接着/i).flatMap((sentence) => {
+    const clauses = bindClauses(
+      sentence
+        .split(/[,，]/)
+        .map((x) => x.trim())
+        .filter(Boolean),
+    )
+    let prefix = ''
+    return clauses.map((s) => {
+      const next = s.match(
+        /^(?:(?:只(?:把|给|改)?|仅|把|在|从|從|only\s+|in\s+|from\s+)\s*)*(第\s*[\d一二三四五六七八九十两兩]+(?:到第?[\d一二三四五六七八九十两兩]+)?小[节節](?:开始|開始|起)?|bars?\s+[\da-z]+(?:-[\da-z]+)?\b)/i,
+      )
+      if (
+        /不要|别|別|不动|不改|不变|保留|保[护護]|\b(?:leave|protect|preserve|keep|never|do not|don['’]t|unchanged|alone|intact)\b/i.test(
+          s,
+        )
+      )
+        prefix = ''
+      else if (next) prefix = next[1]
+      else if (
+        /小[节節]|\bbars?\b|主歌|副歌|桥段|尾奏|前奏|\b(verse|chorus|bridge|intro|outro|whole|global|entire)\b|全曲|整首/i.test(
+          s,
+        )
+      )
+        prefix = ''
+      else if (prefix) return prefix + ' ' + s
+      return s
+    })
+  })
+}
 export function bindClauses(clauses: string[]) {
   const items: string[] = []
   for (const s of clauses) {
@@ -113,9 +147,20 @@ export function mixRequest(s: string): Passage['mixer'] {
   const level = s.match(/(\d+(?:\.\d+)?)\s*%/)
   const amount = Number(level?.[1] ?? 0) / 100
   if (amount > 1) throw Error('Use 0–100%')
+  const remove =
+    /取消(?:.*?静音|.*?靜音)|撤销|移除|关掉|关闭|關閉|關掉|去掉|去除|拿掉|禁用|旁通|\b(?:unmute|remove|disable|bypass|turn off|switch off|off|without|no reverb|no delay)\b/i.test(
+      s,
+    )
+  const reducing =
+    /缩小|縮小|收窄|变窄|減少|减少|降低|减小|调低|\b(?:narrow(?:er)?|reduce|less|decrease|lower|turn down)\b/i.test(
+      s,
+    )
   const slot = s.match(/(?:插槽|效果器|\b(?:slot|insert))\s*#?\s*(\d+)/i)
   if (slot) {
     if (
+      remove ||
+      reducing ||
+      /[-−]\s*\d+(?:\.\d+)?\s*%/.test(s) ||
       !level ||
       +slot[1] < 1 ||
       +slot[1] > 24 ||
@@ -144,8 +189,23 @@ export function mixRequest(s: string): Passage['mixer'] {
     )
   )
     throw Error('Separate these controls or use a dedicated effects lane. No notes changed.')
-  if (!kinds.length) return
+  if (!kinds.length) {
+    if (remove && /\bunmute\b/i.test(s)) throw Error('Choose the existing mute to remove. No changes made.')
+    return
+  }
   const kind = kinds[0]
+  if (remove) throw Error('Choose the existing automation or insert to remove. No effect added.')
+  if (kind === 'width' && (reducing || /[-−]\s*\d+(?:\.\d+)?\s*%/.test(s)))
+    return { kind, amount: -(level ? amount : 0.25) }
+  if (kind === 'filter' && /(?:hz|赫兹|赫茲)/i.test(s)) {
+    const hz = s.match(/(?<![-−.\d])(\d+(?:\.\d+)?)\s*(k|千)?(?:hz|赫兹|赫茲)/i)
+    const frequency = hz ? Number(hz[1]) * (hz[2] ? 1000 : 1) : 0
+    if (level || frequency < 20 || frequency > 20000 || /(?:by\s+\d|降低|升高|减少|增加)/i.test(s))
+      throw Error('Choose an absolute cutoff between 20 and 20000 Hz')
+    return { kind, amount: 1, frequency }
+  }
+  if (reducing || /[-−]\s*\d+(?:\.\d+)?\s*%|\d\s*(?:ms|khz|hz|毫秒|赫兹|秒)/i.test(s))
+    throw Error('Specify a supported absolute mix value or choose an existing insert')
   if (kind === 'pan') {
     const left = /左|\bleft\b/i.test(s),
       right = /右|\bright\b/i.test(s)
@@ -154,7 +214,30 @@ export function mixRequest(s: string): Passage['mixer'] {
   }
   return { kind, amount: kind === 'mute' ? 1 : level ? amount : kind === 'room' ? 0.18 : 0.25 }
 }
-export function checkInstruction(s: string, o: Passage) {
+export function checkInstruction(s: string, o: Passage, p: Project) {
+  if ((o.direction === 'denser' || o.direction === 'sparser') && !o.parts?.length && !o.targetLane) {
+    const unknown = s
+      .toLowerCase()
+      .replace(
+        /(?:第|前|后|最后)?[\d一二三四五六七八九十两兩]+(?:到第?[\d一二三四五六七八九十两兩]+)?小[节節]|主歌|副歌|桥段|前奏|尾奏|整首|全曲|整体|所有声部|编曲|密一点|更密|稀一点|更稀|密集|加密|精简|简化|稀疏|少一点|节奏|把|让|请|变得|更|的|在|给|再/g,
+        '',
+      )
+      .replace(
+        /\b(?:bars?|first|last|verse|chorus|intro|bridge|outro|in|from|to|through|all|parts|tracks|whole|entire|mix|rhythm|song|arrangement|it|this|everything|please|make|the|a|bit|little|more|less|dense|denser|busier|sparser|busy|hits|fewer|simplify|one|two|three|four|five|six|seven|eight)\b/g,
+        '',
+      )
+      .replace(/[\d\s.,!？?–—-]/g, '')
+    if (unknown) {
+      const choices = p.production?.timeline?.lanes
+        .filter((l) => !['mix', 'group'].includes(l.source))
+        .slice(0, 16)
+        .map((l) => l.name + ' @[' + l.id + ']')
+      throw Error(
+        'Unknown target. Choose a part or instrument lane: ' +
+          (choices?.length ? choices.join(' / ') : p.tracks.map((t) => t.id).join(' / ')),
+      )
+    }
+  }
   if (
     o.direction === 'trim' &&
     !o.parts?.length &&

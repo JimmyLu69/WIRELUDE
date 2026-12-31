@@ -1,3 +1,5 @@
+import { Updates, useUpdates } from './Updates.tsx'
+import { RefreshCw } from 'lucide-react'
 import { rememberChoice } from './taste.ts'
 import { checkRepair, directMusic } from './ear.ts'
 import OfflineDSP from './offline-worker.ts?worker&inline'
@@ -89,6 +91,7 @@ const portable = !!(window as Window & { __WIRELUDE_PORTABLE__?: boolean }).__WI
 import { syncScripts } from './scriptHost.ts'
 const engine = new Engine()
 type Dialog =
+  | 'updates'
   | 'production'
   | 'sounds'
   | 'mix'
@@ -211,13 +214,21 @@ function App() {
   const [rendering, setRendering] = useState(false)
   const [audition, setAudition] = useState(false)
   const [status, setStatus] = useState('')
+  const [sharingFile, setSharingFile] = useState(false)
   const wrapper = useRef<HTMLDivElement>(null)
   const file = useRef<HTMLInputElement>(null)
   const clock = useRef<HTMLDivElement>(null)
   const playToken = useRef(0)
   const lastMaster = useRef(0.8)
   const unlocked = useRef(false)
-  const local = useRef<null | { dispatch: (a: Action) => Session; close: () => void }>(null)
+  const local = useRef<ReturnType<typeof openPortable> | null>(null)
+  const updatePaused =
+    playing || recordingInput || sessionBusy || audition || !!live || !connected || sharingFile || rendering
+  const updates = useUpdates(portable, updatePaused)
+  function checkUpdates() {
+    projectMenu('updates')
+    if (!updates.available) void updates.run()
+  }
   const notify = useCallback((message: string) => {
     clearTimeout(timer.current)
     setToast(message)
@@ -724,12 +735,20 @@ function App() {
     }
   }
   async function shareFile() {
-    setStatus('Preparing portable project…')
+    if (sharingFile) return
+    setSharingFile(true)
+    const progress = (n: number) => setStatus(tr('Preparing portable project…') + ' ' + n + '%')
+    progress(0)
     try {
-      download(await portableCopy(s, omitted, portable), baseName + (s.draft ? ' — Review' : '') + '.html')
+      download(
+        await portableCopy(s, omitted, portable, progress),
+        baseName + (s.draft ? ' — Review' : '') + '.html',
+      )
       setStatus('Saved an offline copy. Send the HTML file to your collaborator.')
     } catch (e) {
       setStatus(msg(e))
+    } finally {
+      setSharingFile(false)
     }
   }
   function closeDialog() {
@@ -1062,6 +1081,14 @@ function App() {
         run: () => projectMenu('connect'),
       },
       {
+        id: 'updates',
+        label: 'Check for updates',
+        group: 'Help',
+        keywords: '更新 版本 upgrade version',
+        icon: RefreshCw,
+        run: checkUpdates,
+      },
+      {
         id: 'help',
         label: 'Keyboard shortcuts',
         group: 'Help',
@@ -1133,6 +1160,7 @@ function App() {
               onClick={() => setMenu(menu === 'project' ? null : 'project')}
             >
               <span dir="auto">{project.name}</span>
+              {updates.available && <i className="update-dot" title="Update available" />}
               <ChevronDown size={14} />
             </button>
             {menu === 'project' && (
@@ -1186,6 +1214,11 @@ function App() {
                 <button onClick={() => projectMenu('connect')}>
                   <Terminal />
                   Agent setup
+                </button>
+                <button className="update-entry" onClick={checkUpdates}>
+                  <RefreshCw />
+                  Check for updates
+                  {updates.available && <i className="update-dot" />}
                 </button>
                 <button onClick={() => projectMenu('keyboard')}>
                   <Keyboard />
@@ -1537,6 +1570,7 @@ function App() {
         <Modal
           title={
             {
+              updates: 'Check for updates',
               new: 'New project',
               demo: 'Load Night Signal',
               rename: 'Rename project',
@@ -1553,7 +1587,9 @@ function App() {
           }
           onClose={closeDialog}
         >
-          {dialog === 'production' ? (
+          {dialog === 'updates' ? (
+            <Updates model={updates} paused={updatePaused} canReload={() => !!local.current?.canReload()} />
+          ) : dialog === 'production' ? (
             <ProductionStudio
               {...{ s, engine, master, send, portable, playing }}
               start={(pos) => void play(s.project, pos)}
@@ -1652,7 +1688,7 @@ function App() {
                   ? 'Save the original, every proposed change and your selection in one file. Recipients can preview and keep individual changes offline.'
                   : 'Save your instruments, arrangement and a working copy of the studio in one file. Anyone can open and edit a copy offline.'}
               </p>
-              <button className="primary" onClick={shareFile}>
+              <button className="primary" disabled={sharingFile} onClick={shareFile}>
                 <Download size={15} />
                 {s.draft ? 'Download review HTML' : 'Download playable HTML'}
               </button>

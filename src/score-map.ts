@@ -77,24 +77,44 @@ export function scoreMap(p: Project) {
   >()
   let audioOnly = 0,
     partial = !!p.patch && !song
-  function add(id: string, role: string, n: PerformanceNote, at = n.step, length = n.length) {
+  function add(
+    id: string,
+    role: string,
+    n: PerformanceNote,
+    at = n.step,
+    length = n.length,
+    continuation = false,
+  ) {
     if (at >= clock.span || at + length <= 0) return
-    const row = rows.get(id) ?? { id, role, notes: 0, low: 128, high: 0, sum: 0, square: 0, off: 0, grid: 0 }
-    row.notes++
-    row.sum += n.velocity
-    row.square += n.velocity ** 2
-    row.low = Math.min(row.low, n.pitch)
-    row.high = Math.max(row.high, n.pitch)
-    row.off += +(Math.abs(at / 4 - Math.round(at / 4)) > 0.05)
-    row.grid += +(Math.abs(at - Math.round(at)) < 0.015)
-    rows.set(id, row)
     const bar = clock.barAt(at),
       b = summary[bar]
-    b.notes++
-    if (events.length < 65536) events.push({ id, role, at, pitch: n.pitch, length, v: n.velocity, bar })
+    if (events.length < 65536)
+      events.push({ id, role, at, pitch: n.pitch, length, v: n.velocity, bar, continuation })
     else partial = true
-    if (b.pattern.length < 1024)
-      b.pattern.push([role, round(at - clock.markers[bar].start), n.pitch, round(length)].join('/'))
+    if (!continuation) {
+      const row = rows.get(id) ?? {
+        id,
+        role,
+        notes: 0,
+        low: 128,
+        high: 0,
+        sum: 0,
+        square: 0,
+        off: 0,
+        grid: 0,
+      }
+      row.notes++
+      row.sum += n.velocity
+      row.square += n.velocity ** 2
+      row.low = Math.min(row.low, n.pitch)
+      row.high = Math.max(row.high, n.pitch)
+      row.off += +(Math.abs(at / 4 - Math.round(at / 4)) > 0.05)
+      row.grid += +(Math.abs(at - Math.round(at)) < 0.015)
+      rows.set(id, row)
+      b.notes++
+      if (b.pattern.length < 1024)
+        b.pattern.push([role, round(at - clock.markers[bar].start), n.pitch, round(length)].join('/'))
+    }
     if (role === 'rhythm') return
     for (let k = bar; k < bars && clock.markers[k].start < at + length; k++) {
       const weight =
@@ -154,6 +174,7 @@ export function scoreMap(p: Project) {
         audioOnly++
         continue
       }
+      const mutes = (l.moves ?? []).filter((m) => m.kind === 'mute').sort((a, b) => a.from - b.from)
       for (const c of analyticalClips(l)) {
         if (!c.gain) continue
         if (c.samples.length) {
@@ -174,21 +195,22 @@ export function scoreMap(p: Project) {
                   : scope === 'accompaniment'
                     ? 'pad'
                     : 'bass'
-            if (
-              l.moves?.some(
-                (m) =>
-                  m.kind === 'mute' &&
-                  m.part === role &&
-                  m.from <= start &&
-                  m.to >= start + hi - lo &&
-                  (!m.keys?.length || m.keys.includes(n.pitch)),
-              ) ||
-              controls.some((curve) => closed(curve, start, start + hi - lo))
-            ) {
-              silentAutomation.add(id)
-              continue
+            // Only audible portions contribute to harmony. Reopening a gate is not a new attack.
+            const end = start + hi - lo
+            let cursor = start
+            const emit = (until: number) => {
+              if (until <= cursor) return
+              if (controls.some((curve) => closed(curve, cursor, until))) silentAutomation.add(id)
+              else add(id, scope, n, cursor, until - cursor, cursor > start)
             }
-            add(id, scope, n, start, hi - lo)
+            for (const m of mutes) {
+              if (m.from >= end || cursor >= end) break
+              if (m.part !== role || m.to <= cursor || (m.keys?.length && !m.keys.includes(n.pitch))) continue
+              emit(m.from)
+              silentAutomation.add(id)
+              cursor = m.to
+            }
+            emit(end)
           }
         }
         const t = p.tracks.find((t) => t.id === l.source)
@@ -205,7 +227,7 @@ export function scoreMap(p: Project) {
   // a candidate be compared with the source even if its phrase breaks move.
   const melodyByBar = summary.map(() => new Map<number, number>())
   for (const event of events) {
-    if (event.role !== 'melody') continue
+    if (event.role !== 'melody' || event.continuation) continue
     const line = melodyByBar[event.bar]
     line.set(event.at, Math.max(line.get(event.at) ?? -1, event.pitch))
   }
@@ -248,7 +270,20 @@ export function scoreMap(p: Project) {
   }
 }
 
+type ThemeNote = Pick<ScoredEvent, 'at' | 'length' | 'pitch' | 'v'>
+// Keep the API summary compact without restricting local analysis to the first 128 attacks.
+const completeLines = new WeakMap<ThemeNote[], ThemeNote[]>()
+function remember(line: ScoredEvent[]) {
+  const memory = line.slice(0, 128).map(({ at, length, pitch, v }) => ({ at, length, pitch, v }))
+  if (line.length > memory.length) completeLines.set(memory, line)
+  return memory
+}
+export function fullTheme(memory: ThemeNote[]) {
+  return completeLines.get(memory) ?? memory
+}
+
 type ScoredEvent = {
+  continuation: boolean
   id: string
   role: string
   at: number
@@ -467,6 +502,7 @@ function readMusic(
     k = 0,
     hat = 0
   for (const e of sorted) {
+    if (e.continuation) continue
     if (e.role === 'melody') {
       const line = leads.get(e.id) ?? []
       if (line.at(-1)?.at !== e.at) line.push(e)
@@ -550,7 +586,8 @@ function readMusic(
     return {
       id,
       phrases,
-      memory: line.slice(0, 128).map(({ at, length, pitch, v }) => ({ at, length, pitch, v })),
+      totalOnsets: line.length,
+      memory: remember(line),
       resolution: {
         assessed: membership.filter((x) => x != null).length,
         outside: nonChord.length,

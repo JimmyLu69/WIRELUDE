@@ -1,5 +1,5 @@
 import type { Project } from './types.ts'
-import type { scoreMap } from './score-map.ts'
+import { fullTheme, type scoreMap } from './score-map.ts'
 import { playability } from './feasibility.ts'
 import { restore, summarizeVotes } from './preference.ts'
 type Score = ReturnType<typeof scoreMap>
@@ -17,12 +17,38 @@ export function qualityCard(p: Project, before: Score, after: Score, intent: num
   const contrast = activity.length ? +(Math.max(...activity) - Math.min(...activity)).toFixed(3) : null
   const themes = before.music.melody.map((line) => {
     const part = lines.find((l) => l.id === line.id)
-    const seen = new Map(part?.memory.map((n) => [n.at, n]))
-    const kept = line.memory.filter((n) => {
+    const source = fullTheme(line.memory)
+    const edited = part ? fullTheme(part.memory) : []
+    const seen = new Map(edited.map((n) => [n.at, n]))
+    const partial =
+      before.partial ||
+      after.partial ||
+      source.length < line.totalOnsets ||
+      edited.length < (part?.totalOnsets ?? 0)
+    let rhythm = 0,
+      kept = 0,
+      intervals = 0
+    for (const [i, n] of source.entries()) {
       const m = seen.get(n.at)
-      return m && m.pitch === n.pitch && Math.abs(m.length - n.length) < 1e-5
-    })
-    return { id: line.id, checked: line.memory.length, retained: pct(kept.length, line.memory.length) }
+      if (!m) continue
+      if (Math.abs(m.length - n.length) < 1e-5) {
+        rhythm++
+        if (m.pitch === n.pitch) kept++
+      }
+      const prev = source[i - 1]
+      const other = prev && seen.get(prev.at)
+      if (other && m.pitch - other.pitch === n.pitch - prev.pitch) intervals++
+    }
+    return {
+      id: line.id,
+      checked: source.length,
+      total: line.totalOnsets,
+      partial,
+      coveragePct: pct(source.length, line.totalOnsets),
+      retained: partial ? null : pct(kept, source.length),
+      rhythmPct: partial ? null : pct(rhythm, source.length),
+      intervalPct: partial ? null : pct(intervals, source.length - 1),
+    }
   })
   const votes = restore()
   return {
@@ -48,6 +74,6 @@ export function qualityCard(p: Project, before: Score, after: Score, intent: num
       n: votes.length,
       ...summarizeVotes(votes.map((v) => v.choice)),
     },
-    partial: after.partial,
+    partial: before.partial || after.partial || themes.some((t) => t.partial),
   }
 }

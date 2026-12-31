@@ -466,8 +466,14 @@ export class LiveSong {
             ? {
                 pool: this.slices,
                 key: (a: number, b: number) => {
+                  // Invalidate a cached tail if its source in the effect pre-roll changed.
+                  const history = l.moves?.some((m) =>
+                    ['delay', 'room', 'filter', 'saturation'].includes(m.kind),
+                  )
+                    ? 8 * 48000
+                    : 0
                   const clips = l.clips.filter(
-                    (c) => clock.at(c.at) * 48000 < b && clock.at(c.at + c.length) * 48000 > a,
+                    (c) => clock.at(c.at) * 48000 < b && clock.at(c.at + c.length) * 48000 > a - history,
                   )
                   return [
                     a,

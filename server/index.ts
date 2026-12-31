@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { askHarness, getHarnesses } from '../harness.ts'
 import { createHandler } from './api.ts'
 import { baseURL, port } from './port.ts'
+import { useInstalled } from './installed.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 import { york } from '../src/york.ts'
@@ -109,5 +110,7 @@ const staticOrDev: RequestListener = (req, res) => {
     })
     .pipe(res)
 }
-server.on('request', createHandler(directory, staticOrDev, { getHarnesses, askHarness }))
-server.listen(port, '127.0.0.1', () => console.log('WIRELUDE  ' + baseURL))
+if (!process.argv.includes('--prod') || !(await useInstalled('index'))) {
+  server.on('request', createHandler(directory, staticOrDev, { getHarnesses, askHarness }))
+  server.listen(port, '127.0.0.1', () => console.log('WIRELUDE  ' + baseURL))
+}

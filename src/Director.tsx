@@ -95,7 +95,9 @@ export function Director({ p, idea: input, stage, run, listen }: DeskProps & { i
             o.targetLane ? p.production?.timeline?.lanes.find((l) => l.id === o.targetLane)?.name : '',
             o.protectedBars?.length ? '🔒 ' + o.protectedBars.join(', ') : '',
             o.parts?.join(' + '),
-            o.mixer ? o.mixer.kind + ' ' + o.mixer.amount : o.direction,
+            o.mixer
+              ? o.mixer.kind + ' ' + (o.mixer.frequency ? o.mixer.frequency + ' Hz' : o.mixer.amount)
+              : o.direction,
             o.gainDb != null ? o.gainDb + ' dB' : '',
             o.exclude?.length ? '🔒 ' + o.exclude.join(', ') : '',
             o.protectedKeys?.length ? '🔒 MIDI ' + o.protectedKeys.join(', ') : '',
@@ -241,12 +243,29 @@ export function Director({ p, idea: input, stage, run, listen }: DeskProps & { i
               {w('Heuristic scores · compare by ear', '启发式评分 · 请试听确认')} ·{' '}
               {t.evidence.features.join(' / ')}
             </small>
+            {t.evidence.quality.melody.themes.map((x) => {
+              const [id, part] = x.id.split('/')
+              const lane = p.production?.timeline?.lanes.find((l) => l.id === id)
+              const name = lane ? [lane.name, part].filter(Boolean).join(' / ') : x.id
+              const pct = (v: number | null) => (v == null ? '—' : v + '%')
+              return (
+                <small key={x.id}>
+                  {name} · {x.checked}/{x.total} ({pct(x.coveragePct)}) ·{' '}
+                  {x.partial
+                    ? w('Not measured', '未测量')
+                    : [
+                        w('Exact notes', '原音符保留') + ' ' + pct(x.retained),
+                        w('Rhythm match', '节奏保留') + ' ' + pct(x.rhythmPct),
+                        w('Interval match', '音程保留') + ' ' + pct(x.intervalPct),
+                      ].join(' · ')}
+                </small>
+              )
+            })}
             <small>
-              {w('Phrasing', '乐句')} ·{' '}
-              {t.evidence.quality.melody.themes.map((x) => x.id + ' ≡ ' + x.retained + '%').join(' / ')} · ↘{' '}
-              {t.evidence.quality.melody.resolved}/{t.evidence.quality.melody.tones} · Δ{' '}
-              {t.evidence.quality.form.contrast} · {w('Articulation', '演奏法')} ⚠{' '}
-              {t.evidence.quality.performance.flags}/{t.evidence.quality.performance.checked} · A/B n=
+              {w('Phrasing', '乐句')} · ↘ {t.evidence.quality.melody.resolved}/
+              {t.evidence.quality.melody.tones} · Δ {t.evidence.quality.form.contrast} ·{' '}
+              {w('Articulation', '演奏法')} ⚠ {t.evidence.quality.performance.flags}/
+              {t.evidence.quality.performance.checked} · A/B n=
               {t.evidence.quality.human.n}
             </small>
             {t.evidence.clauses.map((c, j) => (
