@@ -13,7 +13,19 @@ import {
   type TrackPatch,
 } from './types.ts'
 
+function movement(
+  a?: Pick<Note, 'length' | 'trimDb' | 'velocity'>,
+  b?: Pick<Note, 'length' | 'trimDb' | 'velocity'>,
+) {
+  return {
+    count: Number(!!b) - Number(!!a),
+    velocity: a && b ? b.velocity - a.velocity : 0,
+    trim: a && b ? (b.trimDb ?? 0) - (a.trimDb ?? 0) : 0,
+    length: a && b ? b.length - a.length : 0,
+  }
+}
 export type Change = {
+  movement?: ReturnType<typeof movement>
   id: string
   track: TrackId | 'project'
   label: string
@@ -211,6 +223,7 @@ function timelineChanges(before: Project, after: Project): Change[] | undefined 
                 (n.trimDb ? ' · ' + n.trimDb + ' dB' : '')
               : '–'
           rows.push({
+            movement: movement(old, now),
             id: id(i),
             track: t?.id ?? 'project',
             lane: l.id,
@@ -252,6 +265,7 @@ export function noteView(p: Project, rows: Change[]): Change[] {
       return [
         {
           ...c,
+          movement: movement(a, b),
           id: 'event:' + e.track + ':' + k,
           step: n.step,
           pitch: n.pitch,

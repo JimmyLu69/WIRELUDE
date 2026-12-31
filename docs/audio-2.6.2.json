@@ -1,0 +1,614 @@
+{
+  "briefs": [
+    {
+      "text": "从第9小节开始不要改动，鼓密一点",
+      "plan": [
+        [
+          1,
+          8,
+          "denser",
+          null
+        ]
+      ],
+      "takes": [
+        {
+          "barsByPart": {
+            "drums": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8
+            ]
+          },
+          "changes": 65,
+          "example": "MIDI 36 · – → 1 × 56%",
+          "fx": []
+        },
+        {
+          "barsByPart": {
+            "drums": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8
+            ]
+          },
+          "changes": 64,
+          "example": "MIDI 42 · – → 1 × 16%",
+          "fx": []
+        },
+        {
+          "barsByPart": {
+            "drums": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8
+            ]
+          },
+          "changes": 65,
+          "example": "MIDI 36 · – → 1 × 56%",
+          "fx": []
+        }
+      ]
+    },
+    {
+      "text": "Do not change anything from bar 9 onward, denser drums",
+      "plan": [
+        [
+          1,
+          8,
+          "denser",
+          null
+        ]
+      ],
+      "takes": [
+        {
+          "barsByPart": {
+            "drums": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8
+            ]
+          },
+          "changes": 65,
+          "example": "MIDI 36 · – → 1 × 56%",
+          "fx": []
+        },
+        {
+          "barsByPart": {
+            "drums": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8
+            ]
+          },
+          "changes": 64,
+          "example": "MIDI 42 · – → 1 × 16%",
+          "fx": []
+        },
+        {
+          "barsByPart": {
+            "drums": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8
+            ]
+          },
+          "changes": 65,
+          "example": "MIDI 36 · – → 1 × 56%",
+          "fx": []
+        }
+      ]
+    },
+    {
+      "text": "Lower bass by 3 dB from bar 5 to bar 8",
+      "plan": [
+        [
+          5,
+          8,
+          "trim",
+          -3
+        ]
+      ],
+      "takes": [
+        {
+          "barsByPart": {
+            "bass": [
+              5,
+              6,
+              7,
+              8
+            ]
+          },
+          "changes": 26,
+          "example": "MIDI 30 · 2 × 82% → 2 × 82% · -3 dB",
+          "fx": []
+        }
+      ]
+    },
+    {
+      "text": "从第5小节到第8小节把贝斯降低3 dB",
+      "plan": [
+        [
+          5,
+          8,
+          "trim",
+          -3
+        ]
+      ],
+      "takes": [
+        {
+          "barsByPart": {
+            "bass": [
+              5,
+              6,
+              7,
+              8
+            ]
+          },
+          "changes": 26,
+          "example": "MIDI 30 · 2 × 82% → 2 × 82% · -3 dB",
+          "fx": []
+        }
+      ]
+    },
+    {
+      "text": "从第5小节开始到第8小节，贝斯降低3 dB",
+      "plan": [
+        [
+          5,
+          8,
+          "trim",
+          -3
+        ]
+      ],
+      "takes": [
+        {
+          "barsByPart": {
+            "bass": [
+              5,
+              6,
+              7,
+              8
+            ]
+          },
+          "changes": 26,
+          "example": "MIDI 30 · 2 × 82% → 2 × 82% · -3 dB",
+          "fx": []
+        }
+      ]
+    },
+    {
+      "text": "只给第 8 小节的军鼓加一点混响",
+      "rejected": "Use a dedicated effects lane for this request. Isolate the target first. No notes were changed."
+    }
+  ],
+  "scoped": [
+    {
+      "compliance": 100,
+      "proof": {
+        "clauses": 1,
+        "edits": 8,
+        "protectedChanges": 0,
+        "protectedBars": [
+          2,
+          3,
+          4
+        ],
+        "violations": []
+      },
+      "compared": true,
+      "violations": 0,
+      "bars": [
+        1
+      ]
+    },
+    {
+      "compliance": 100,
+      "proof": {
+        "clauses": 1,
+        "edits": 6,
+        "protectedChanges": 0,
+        "protectedBars": [
+          2,
+          3,
+          4
+        ],
+        "violations": []
+      },
+      "compared": true,
+      "violations": 0,
+      "bars": [
+        1
+      ]
+    },
+    {
+      "compliance": 100,
+      "proof": {
+        "clauses": 1,
+        "edits": 8,
+        "protectedChanges": 0,
+        "protectedBars": [
+          2,
+          3,
+          4
+        ],
+        "violations": []
+      },
+      "compared": true,
+      "violations": 0,
+      "bars": [
+        1
+      ]
+    }
+  ],
+  "violin": {
+    "cents": [
+      272.88,
+      125.89,
+      -0.12,
+      6.28,
+      -13.57
+    ],
+    "zeroVsSlide": 0.6392117,
+    "slideVsFixed": 0.7420852,
+    "pressureChange": 0.2994366,
+    "peak": 0.427322
+  },
+  "cello": {
+    "cents": [
+      276.43,
+      111.75,
+      -5.46,
+      -0.81,
+      4.42
+    ],
+    "zeroVsSlide": 0.5022912,
+    "slideVsFixed": 0.5703247,
+    "pressureChange": 0.2367318,
+    "peak": 0.397011
+  },
+  "strings": {
+    "cents": [
+      277.68,
+      127.4,
+      1.47,
+      1.25,
+      0.68
+    ],
+    "zeroVsSlide": 0.5060839,
+    "slideVsFixed": 0.5134252,
+    "pressureChange": 0.1962039,
+    "peak": 0.303545
+  },
+  "guitar": {
+    "cents": [
+      283.94,
+      119.92,
+      0,
+      0,
+      0
+    ],
+    "zeroVsSlide": 0.4248065,
+    "slideVsFixed": 0.2425067,
+    "pressureChange": 0.0206657,
+    "peak": 0.270229
+  },
+  "diziBank": {
+    "cents": [
+      279.84,
+      119.34,
+      1.88,
+      8.51,
+      10.68
+    ],
+    "zeroVsSlide": 0.2714469,
+    "slideVsFixed": 0.2826791,
+    "pressureChange": 0.1367479,
+    "peak": 0.164174
+  },
+  "dizi": {
+    "cents": [
+      279.9,
+      120.36,
+      0.11,
+      0.02,
+      -0.14
+    ],
+    "zeroVsSlide": 0.4024218,
+    "slideVsFixed": 0.400656,
+    "pressureChange": 0.1128449,
+    "peak": 0.218863
+  },
+  "layer": {
+    "roots": [
+      70,
+      71,
+      72,
+      74,
+      76,
+      77,
+      79,
+      81,
+      83,
+      84,
+      86,
+      88
+    ],
+    "layers": 2,
+    "alternates": 1,
+    "transitions": 0,
+    "release": 0,
+    "unassigned": 0,
+    "transposed": 0,
+    "maxShift": 0,
+    "tuned": 10,
+    "soft": 0,
+    "strong": 0,
+    "attack": 0.266951359808445,
+    "tongue": 0.22816168516874313,
+    "bend": 0.3405205309391022
+  },
+  "insert": {
+    "proof": {
+      "delta": 1.0039283442689154e-8,
+      "peak": 0,
+      "residual": -120,
+      "worstAt": 0.04002083333333333,
+      "latency": 0,
+      "rate": 48000,
+      "seconds": 2,
+      "pass": true
+    },
+    "list": [
+      [
+        "carve",
+        -21.01808923824756,
+        -21.01808923824756
+      ],
+      [
+        "valve",
+        -21.01808923824756,
+        -20.85619492905898
+      ],
+      [
+        "oxide",
+        -20.85619492905898,
+        -20.61961293394536
+      ],
+      [
+        "transformer",
+        -20.61961293394536,
+        -20.419144458197692
+      ]
+    ],
+    "gain": -0.12762970094729598,
+    "key": 0.1096546299210407,
+    "trim": -0.13
+  },
+  "chain0": {
+    "dB": 1.2239244205485698e-11,
+    "live": 0.03215120776197778,
+    "off": 0.03215120776193248,
+    "direct": true,
+    "start": 0.025
+  },
+  "chain1": {
+    "dB": -6.937371794387118e-12,
+    "live": 0.10773084026785273,
+    "off": 0.10773084026793878,
+    "direct": true,
+    "start": 0.025
+  },
+  "chain2": {
+    "dB": 1.2239244205485698e-11,
+    "live": 0.03215120776197778,
+    "off": 0.03215120776193248,
+    "direct": true,
+    "start": 0.025
+  },
+  "chain3": {
+    "dB": 1.2239244205485698e-11,
+    "live": 0.03215120776197778,
+    "off": 0.03215120776193248,
+    "direct": true,
+    "start": 0.025
+  },
+  "chain4": {
+    "dB": -6.937371794387118e-12,
+    "live": 0.10773084026785273,
+    "off": 0.10773084026793878,
+    "direct": true,
+    "start": 0.025
+  },
+  "fx0": {
+    "peaks": [
+      0,
+      0.349989,
+      0
+    ],
+    "live": 0.03744156086922257,
+    "offline": 0.03744156086922257,
+    "dB": 0
+  },
+  "fx1": {
+    "peaks": [
+      0,
+      0.35,
+      0
+    ],
+    "live": 0.24748737319050415,
+    "offline": 0.24748737319050415,
+    "dB": 0
+  },
+  "fx2": {
+    "peaks": [
+      0,
+      0.349989,
+      0
+    ],
+    "live": 0.03744156086922257,
+    "offline": 0.03744156086922257,
+    "dB": 0
+  },
+  "fx3": {
+    "peaks": [
+      0,
+      0.349989,
+      0
+    ],
+    "live": 0.03744156086922257,
+    "offline": 0.03744156086922257,
+    "dB": 0
+  },
+  "fx4": {
+    "peaks": [
+      0,
+      0.35,
+      0
+    ],
+    "live": 0.24748737319050415,
+    "offline": 0.24748737319050415,
+    "dB": 0
+  },
+  "zero": {
+    "level": 0,
+    "key": null,
+    "chord": [
+      null,
+      null,
+      null,
+      null
+    ],
+    "partial": false
+  },
+  "normal": {
+    "level": 0.05126384583612438,
+    "key": {
+      "name": "C major",
+      "coverage": 1,
+      "margin": 0.02,
+      "alternative": "E minor"
+    },
+    "part": {
+      "id": "test-lane",
+      "role": "melody",
+      "notes": 12,
+      "range": [
+        60,
+        67
+      ],
+      "velocityDeviation": 0,
+      "offBeatPct": 0,
+      "onGridPct": 100,
+      "mechanical": true
+    },
+    "chord": [
+      "C",
+      "C",
+      "C",
+      "C"
+    ],
+    "partial": false
+  },
+  "taste": [
+    {
+      "enabled": true,
+      "votes": {
+        "drums · denser": 1
+      }
+    },
+    [
+      1,
+      0,
+      0,
+      0
+    ],
+    {
+      "enabled": true,
+      "votes": {
+        "drums · denser": 1,
+        "drums · sparser": -1
+      }
+    },
+    [
+      1,
+      -1,
+      0,
+      0
+    ]
+  ],
+  "prime": {
+    "windows": 3,
+    "errors": 1,
+    "late": 0,
+    "cacheHits": 1,
+    "lastError": "test-lane @ 6.000 s · Error: Missing local sample · missing-. Import or reassign this sound."
+  },
+  "fail": {
+    "direct": true,
+    "streamed": true,
+    "vals": [
+      [
+        3.9986666666666664,
+        0.16044893860816956
+      ],
+      [
+        7.009333333333333,
+        0
+      ],
+      [
+        10.009333333333334,
+        0.1742287129163742
+      ]
+    ],
+    "stats": {
+      "windows": 4,
+      "errors": 1,
+      "late": 0,
+      "cacheHits": 2,
+      "lastError": "test-lane @ 6.000 s · Error: Missing local sample · missing-. Import or reassign this sound."
+    },
+    "expectedRms": 0.07969352988080683,
+    "diagnostics": {
+      "p95": 28.19999998807907,
+      "p99": 28.19999998807907,
+      "worst": 28.19999998807907,
+      "margin": 881.333333333333,
+      "late": 0,
+      "errors": 1,
+      "recovered": 1,
+      "prepare": 1,
+      "cached": 3,
+      "stepSeconds": 9
+    }
+  }
+}

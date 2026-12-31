@@ -7,6 +7,7 @@ export type StreamStats = {
   errors: number
   lastError?: string
   cacheHits: number
+  shared?: number
 }
 export class StemStream {
   private cache = new Map<number, Promise<AudioBuffer>>()
@@ -16,6 +17,30 @@ export class StemStream {
   private timer?: ReturnType<typeof setTimeout>
   private dead = false
   private cost = 0.35
+  private times: number[] = []
+  private anchorMargin = Infinity
+  private failures = 0
+  private missCount = 0
+  private worst = 0
+  private recovered = 0
+  private fault = false
+  private cursor = 0
+  private extra = false
+  metrics() {
+    const times = this.times.toSorted((a, b) => a - b)
+    return {
+      p95: times[Math.ceil(times.length * 0.95) - 1] ?? 0,
+      p99: times[Math.ceil(times.length * 0.99) - 1] ?? 0,
+      worst: this.worst,
+      margin: Number.isFinite(this.anchorMargin) ? this.anchorMargin : null,
+      late: this.missCount,
+      errors: this.failures,
+      recovered: this.recovered,
+      prepare: this.extra ? 2 : 1,
+      cached: this.cache.size,
+      stepSeconds: this.cursor,
+    }
+  }
   private count: number
   private frames: number
   private anchor = 0
@@ -26,6 +51,7 @@ export class StemStream {
     private duration: number,
     private stats: StreamStats,
     private patterns?: PatternCache,
+    private shared?: Map<number, Promise<AudioBuffer>>,
   ) {
     this.fader = ctx.createGain()
     this.frames = Math.round(rate * duration)
@@ -47,36 +73,60 @@ export class StemStream {
       end = this.edge(i + 1)
     const frames = Math.min(this.frames, end + 384) - start
     const begin = performance.now()
-    const work = renderSong(this.p, {
-      patternCache: this.patterns,
-      lane: this.lane,
-      rawLane: true,
-      window: { start, frames },
-    }).then((b) => {
-      this.cost = Math.max(this.cost * 0.75, (performance.now() - begin) / 1000)
-      this.stats.windows++
-      if (!i || i === this.count - 1)
-        for (let ch = 0; ch < 2; ch++) {
-          const x = b.getChannelData(ch)
-          for (let k = 0; k < Math.min(192, x.length); k++) {
-            if (!i) x[k] *= k / 192
-            if (i === this.count - 1) x[x.length - 1 - k] *= k / 192
+    const found = this.shared?.get(i)
+    if (found) this.stats.shared = (this.stats.shared ?? 0) + 1
+    const pcm =
+      found ??
+      renderSong(this.p, {
+        patternCache: this.patterns,
+        lane: this.lane,
+        rawLane: true,
+        window: { start, frames },
+      }).then((b) => {
+        // Window edge fades are applied exactly once, before publishing the PCM.
+        if (!i || i === this.count - 1)
+          for (let ch = 0; ch < 2; ch++) {
+            const x = b.getChannelData(ch)
+            for (let k = 0; k < Math.min(192, x.length); k++) {
+              if (!i) x[k] *= k / 192
+              if (i === this.count - 1) x[x.length - 1 - k] *= k / 192
+            }
           }
-        }
+        return b
+      })
+    if (!found && this.shared) {
+      const group = this.shared
+      group.set(i, pcm)
+      while (group.size > 3) group.delete(group.keys().next().value!)
+      void pcm.catch(() => {
+        if (group.get(i) === pcm) group.delete(i)
+      })
+    }
+    const work = pcm.then((b) => {
+      const ms = performance.now() - begin
+      this.times.push(ms)
+      if (this.times.length > 64) this.times.shift()
+      this.worst = Math.max(this.worst, ms)
+      this.cost = Math.max(this.cost * 0.75, ms / 1000)
+      if (this.cost > 0.75) this.extra = true
+      this.stats.windows++
       return b
     })
     this.cache.set(i, work)
-    while (this.cache.size > (this.cost > 1 ? 4 : 3)) this.cache.delete(this.cache.keys().next().value!)
+    while (this.cache.size > (this.extra ? 4 : 3)) this.cache.delete(this.cache.keys().next().value!)
     return work
   }
   async prime(pos: number) {
     const i = this.slot(pos)
     const next = (i + 1) % this.count
-    const [now, after] = await Promise.all([this.read(i), this.read(next)])
-    if (!this.dead) {
-      this.primed.set(i, now)
-      this.primed.set(next, after)
-    }
+    // Keep failed reads in the cache until the transport reaches that slot.
+    // The scheduler reports each one once and preserves the time of healthy audio.
+    const slots = i === next ? [i] : [i, next]
+    const attempts = await Promise.allSettled(slots.map((slot) => this.read(slot)))
+    if (this.dead) return
+    attempts.forEach((attempt, j) => {
+      if (attempt.status === 'fulfilled') this.primed.set(slots[j], attempt.value)
+    })
   }
   start(input: AudioNode, time: number, pos: number) {
     this.fader.connect(input)
@@ -90,14 +140,42 @@ export class StemStream {
       // Schedule the initial attack synchronously. A cached Promise would still
       // yield until every strip finished building its rack and automation.
       const ready = this.primed.get(i)
-      const b = ready ?? (await this.read(i))
+      let b = ready
+      if (!b) {
+        try {
+          b = await this.read(i)
+        } catch (err) {
+          if (this.dead) return
+          this.cache.delete(i)
+          this.stats.errors++
+          this.failures++
+          this.fault = true
+          this.stats.lastError = this.lane + ' @ ' + (this.edge(i) / rate).toFixed(3) + ' s · ' + String(err)
+          // A failed window is silent. Keep the original transport anchor and
+          // retry this slot only on the next lap, never in a tight retry loop.
+        }
+      }
       this.primed.clear()
       if (this.dead) return
       const begin = this.anchor + this.edge(i) / rate
       const end = this.anchor + this.edge(i + 1) / rate
       const t = Math.max(minTime, begin, this.ctx.currentTime)
-      if (t > Math.max(begin, minTime) + 0.001) this.stats.late++
-      if (t < end) {
+      const due = Math.max(begin, minTime)
+      this.cursor = this.edge(i) / rate
+      if (!ready) {
+        this.anchorMargin = (due - this.ctx.currentTime) * 1000
+        this.extra = this.cost > 0.75 || this.anchorMargin < 180 || (this.extra && this.anchorMargin < 720)
+      }
+      if (t > due + 0.001) {
+        this.stats.late++
+        this.missCount++
+        this.extra = true
+      }
+      if (b && this.fault && t < end) {
+        this.fault = false
+        this.recovered++
+      }
+      if (b && t < end) {
         const node = this.ctx.createBufferSource(),
           g = this.ctx.createGain()
         node.buffer = b
@@ -121,7 +199,7 @@ export class StemStream {
       const next = (i + 1) % this.count
       // Prepare the next block as soon as the current one is scheduled.
       if (!this.cache.has(next)) void this.read(next).catch(() => this.cache.delete(next))
-      if (this.cost > 1 && this.count > 2) {
+      if (this.extra && this.count > 2) {
         const more = (next + 1) % this.count
         if (!this.cache.has(more)) void this.read(more).catch(() => this.cache.delete(more))
       }
@@ -130,7 +208,10 @@ export class StemStream {
         () => void this.schedule(next, end),
         Math.max(
           0,
-          (end - this.ctx.currentTime - Math.min(2.75, Math.max(0.85, this.cost * 2 + 0.6))) * 1000,
+          (end -
+            this.ctx.currentTime -
+            Math.min(2.75, Math.max(this.extra ? 1.85 : 0.85, this.cost * 2 + 0.6))) *
+            1000,
         ),
       )
     } catch (err) {

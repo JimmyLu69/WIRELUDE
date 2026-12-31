@@ -1,3 +1,5 @@
+import { ReferenceTrial } from './ReferenceTrial.tsx'
+import { InsertDesk } from './InsertDesk.tsx'
 import { useState, useEffect, useRef } from 'react'
 import { Play, Check, Download, AudioLines } from 'lucide-react'
 import { type Engine, encodeTake, encodeWav, exportWav } from './audio.ts'
@@ -37,6 +39,7 @@ const audio = async (file: Blob) =>
   new OfflineAudioContext(2, 1, 48000).decodeAudioData(await file.arrayBuffer())
 const labels = { clear: '清晰', warm: '温暖', punch: '冲击力' }
 export function StudioMix({ p, master, run, stage, listen }: Props) {
+  const [reference, source] = useState<AudioBuffer>()
   const [ref, refSet] = useState<ReturnType<typeof referenceProfile>>()
   const [pref, rate] = useState<Rating>(preferences)
   const [result, show] = useState<LabResult>()
@@ -59,6 +62,8 @@ export function StudioMix({ p, master, run, stage, listen }: Props) {
     <div className="wl-page">
       <section>
         <h3>{w('Mix lab', '自动混音')}</h3>
+        <InsertDesk {...{ p, run, stage, listen }} />
+        {reference && <ReferenceTrial {...{ p, listen, run, source: reference }} />}
         <div className="wl-row">
           <Numeric
             name="LUFS"
@@ -93,6 +98,7 @@ export function StudioMix({ p, master, run, stage, listen }: Props) {
                     const a = await audio(file)
                     if (a.duration > 300) throw Error('Use a reference up to five minutes')
                     const r = referenceProfile(a)
+                    source(a)
                     refSet(r)
                     goal(Math.min(-10, Math.max(-30, +r.lufs.toFixed(1))))
                     show(undefined)
@@ -141,6 +147,7 @@ export function StudioMix({ p, master, run, stage, listen }: Props) {
             </button>
             <button
               onClick={() => {
+                source(undefined)
                 refSet(undefined)
                 show(undefined)
               }}

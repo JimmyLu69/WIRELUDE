@@ -24,6 +24,25 @@ const files = [
     '77a39d4ee15ee336624d078962045775005e9a488c8453e9f5fa4656a3467e2d',
   ],
 ]
+import { york } from './york.ts'
+export async function yorkImpulse(index: number, file?: Blob) {
+  const room = york[index]
+  const bytes = file
+    ? await file.arrayBuffer()
+    : await (
+        await fetch('/room-ir/' + index, { redirect: 'error', signal: AbortSignal.timeout(25000) })
+      ).arrayBuffer()
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (n) =>
+    n.toString(16).padStart(2, '0'),
+  ).join('')
+  if (digest !== room.hash) throw Error('Please import the original OpenAIR WAV · ' + room.name)
+  const title = 'OpenAIR · University of York · ' + room.name
+  if (room.format === 'stereo') return storeSample(title, new Blob([bytes], { type: 'audio/wav' }))
+  const buffer = await new OfflineAudioContext(4, 1, 48000).decodeAudioData(bytes)
+  const stereo = new AudioBuffer({ numberOfChannels: 2, length: buffer.length, sampleRate: 48000 })
+  for (let c = 0; c < 2; c++) stereo.copyToChannel(buffer.getChannelData(0), c)
+  return storeSample(title + ' · W 48k', wave(stereo, 0, 0, buffer.length, 'pcm24').file)
+}
 export async function installRoom(index: number) {
   const [url, expected] = files[index]
   const res = await fetch(url, { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(30000) })

@@ -13,7 +13,24 @@ export type Passage = {
   exclude?: string[]
   drumKeys?: number[]
   protectedKeys?: number[]
-  direction?: 'denser' | 'sparser' | 'trim' | 'groove' | 'punch' | 'air' | 'rest' | 'enter'
+  protectedBars?: number[]
+  guards?: { first: number; last: number; voices: string[]; keys: number[] }[]
+  direction?:
+    | 'denser'
+    | 'sparser'
+    | 'trim'
+    | 'groove'
+    | 'punch'
+    | 'air'
+    | 'rest'
+    | 'enter'
+    | 'build'
+    | 'tension'
+    | 'release'
+    | 'resolve'
+    | 'space'
+    | 'drive'
+    | 'counterline'
   gainDb?: number
   followPitch?: number
   from?: number

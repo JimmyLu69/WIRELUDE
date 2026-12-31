@@ -93,6 +93,6 @@ test('Isolated doctor counts real tools, flags a stale list, confines each duet 
     promisify(execFile)(process.execPath, ['--import', 'tsx', 'scripts/doctor.mjs', '--tools=' + n], {
       env: { ...process.env, WIRELUDE_PORT: String(addr.port), WIRELUDE_DATA_DIR: dir },
     })
-  assert.equal(JSON.parse((await doctor(40)).stdout).ok, true)
+  assert.equal(JSON.parse((await doctor(41)).stdout).ok, true)
   await assert.rejects(doctor(12), /Reconnect/)
 })

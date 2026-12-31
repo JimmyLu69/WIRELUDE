@@ -1,3 +1,4 @@
+import { reviewDirections } from './direction-review.ts'
 import { playability } from './feasibility.ts'
 import { affinity } from './taste.ts'
 import { fingerprint, conflicts, type Fingerprint } from './mix-analysis.ts'
@@ -10,7 +11,7 @@ import { scoped } from './committee.ts'
 import { initialSong, audibleLanes, type Processor } from './production.ts'
 import type { Project, Edit } from './types.ts'
 import { changes, noteView } from './cherry.ts'
-import { branchSet, previewPlan } from './arrange.ts'
+import { auditPlan, branchSet, previewPlan } from './arrange.ts'
 import { wave } from './stemExport.ts'
 import { audibleDifference } from './audible.ts'
 const round = (v: number) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : -120)
@@ -59,13 +60,27 @@ export function spatial(b: AudioBuffer, markers: number[]) {
     rms: round(10 * Math.log10(total / (2 * b.length))),
   }
 }
-export async function listenScore(p: Project, deep = true) {
+export async function listenScore(p: Project, deep = true, priority: string[] = []) {
   const clock = grid(p)
   if (clock.duration > 240) throw Error('Choose a score up to 240 seconds')
   const stems = new Map<string, Fingerprint>(),
     names = new Map<string, string>()
   const lead = new Set<string>()
-  const visible = new Set(audibleLanes(p.production?.timeline?.lanes ?? []).map((l) => l.id))
+  const sources = audibleLanes(p.production?.timeline?.lanes ?? [])
+  const weight = (l: (typeof sources)[number]) =>
+    priority.includes(l.id) || priority.includes(l.from ?? l.source)
+      ? 3
+      : l.from === 'lead' || l.source === 'lead'
+        ? 2
+        : l.source === 'bass' || l.from === 'bass'
+          ? 1
+          : 0
+  const visible = new Set(
+    sources
+      .toSorted((a, b) => weight(b) - weight(a))
+      .slice(0, 12)
+      .map((l) => l.id),
+  )
   const audio = await renderSong(p, {
     onLane: (l, b) => {
       if (!deep || !visible.has(l.id) || stems.size >= 12) return
@@ -120,7 +135,18 @@ export async function listenScore(p: Project, deep = true) {
   }))
   const hook = sections.find((s) => s.name === 'chorus'),
     verse = sections.find((s) => s.name === 'verse')
+  const silent = [...stems]
+    .filter(([, s]) => !s.frames.some((f) => f.power.some((x) => x > 1e-12)))
+    .map(([k]) => names.get(k) ?? k)
   const report = {
+    coverage: {
+      eligible: sources.length,
+      omitted: sources.filter((l) => !visible.has(l.id)).map((l) => l.name),
+      silent,
+      measured: [...stems.keys()].map((k) => names.get(k) ?? k),
+      splitMix: !!sources.some((l) => l.source === 'mix') && stems.has('lead'),
+      silentBars: shape.bars.flatMap((db, i) => (db <= -96 ? [i + 1] : [])),
+    },
     ...shape,
     sections,
     chorusLift: hook && verse ? round(hook.db - verse.db) : null,
@@ -280,7 +306,8 @@ export function shapeScore(p: Project, flavour: number) {
 }
 export async function auditionPlan(p: Project, brief: string, shape = false) {
   const { tree, plan } = branchSet([], p, 0, 'Director', 'Director', brief)
-  const origin = await listenScore(p)
+  const priority = [...new Set(plan.flatMap((o) => o.parts ?? []))]
+  const origin = await listenScore(p, true, priority)
   const trials = []
   for (const [i, t] of tree.slice(1).entries()) {
     const whole =
@@ -296,36 +323,31 @@ export async function auditionPlan(p: Project, brief: string, shape = false) {
           o.gainDb != null,
       )
     let v = whole ? shapeScore(t.project, i) : t.project
-    let r = await listenScore(v)
+    let r = await listenScore(v, true, priority)
     const repair = whole ? await checkRepair(v, r, 2) : undefined
     const raw = r.report
     if (repair?.approved) {
       v = applyEdits(v, repair.edits)
-      r = await listenScore(v)
+      r = await listenScore(v, true, priority)
     }
     const rows = changes(p, v, true)
     const audit = noteView(p, changes(p, v))
-    if (
-      plan.some((o) =>
-        audit.some(
-          (r) =>
-            o.exclude?.some((id) => id === r.track) ||
-            (r.track === 'drums' && r.pitch != null && o.protectedKeys?.includes(r.pitch)),
-        ),
-      )
-    )
-      throw Error('Protected voice changed')
-
+    const verified = auditPlan(p, plan, audit)
+    if (verified.protectedChanges) throw Error('Protected scope changed · ' + verified.protectedChanges)
     const change = audibleDifference(origin.audio, r.audio)
     const difference = round(r.report.lufs - origin.report.lufs)
     if (r.report.rms <= -96 || (!change.changed && Math.abs(difference) < 0.01)) continue
+    const preference = affinity(p, v)
+    const evidence = reviewDirections(p, v, plan, audit, origin.audio, r.audio, penalty(r.report), preference)
+    if (evidence.compliance < 100) continue
     trials.push({
       name: t.label,
-      preference: affinity(p, v),
+      preference,
+      evidence,
       raw,
       rounds: repair?.rounds ?? [],
       repaired: !!repair?.approved,
-      verified: { clauses: plan.length, edits: audit.length, protectedChanges: 0 },
+      verified,
       report: r.report,
       comparedTo: origin.report,
       scoreChange: round(penalty(r.report) - penalty(origin.report)),
@@ -335,8 +357,13 @@ export async function auditionPlan(p: Project, brief: string, shape = false) {
       edits: rows.map((r) => r.edit),
     })
   }
-  if (!trials.length) throw Error('No audible candidates')
-  return trials.sort((a, b) => penalty(a.report) - penalty(b.report) || b.preference - a.preference)
+  if (!trials.length) throw Error('No audible candidates passed all instructions. Original retained.')
+  return trials.sort(
+    (a, b) =>
+      Number(b.report.peak <= -1) - Number(a.report.peak <= -1) ||
+      b.evidence.rank - a.evidence.rank ||
+      penalty(a.report) - penalty(b.report),
+  )
 }
 export async function directMusic(p: Project, brief: string, shape = false) {
   const trials = await auditionPlan(p, brief, shape)

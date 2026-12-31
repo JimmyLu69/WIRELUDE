@@ -1,7 +1,6 @@
-// Freestanding stereo insert. All storage belongs to one WASM instance.
+// One fixed memory per 16 strips. Slot zero also supports single-strip hosts.
 // The first four planes contain L/R input/output and optional L/R detector.
-alignas(16) static float io[4][128];
-static float param[24][16];
+constexpr unsigned slots = 16;
 struct Channel {
   float z1, z2, prev, lp, dc, pre, det1, det2;
 };
@@ -10,7 +9,12 @@ struct State {
   float lp[4][5], fast[6], tail[6], prev[6];
   float envelope, slow, reduction, memory, last, mean;
 };
-static State state[24];
+struct alignas(16) Strip {
+  float audio[4][128];
+  float controls[24][16];
+  State effects[24];
+};
+static Strip racks[slots];
 static inline float absf(float v) { return __builtin_fabsf(v); }
 static inline float maxf(float x, float y) { return x > y ? x : y; }
 static inline float minf(float x, float y) { return x < y ? x : y; }
@@ -36,13 +40,18 @@ static inline float power(float x, float exponent) {
          (1 + r * (1 + r * (.5f + r * (.16666667f + .04166667f * r))));
 }
 extern "C" {
-__attribute__((export_name("reset"))) void reset() {
-  for (auto &row : state) row.last = 0;
+__attribute__((export_name("reset"))) void reset(unsigned slot) {
+  if (slot >= slots) return;
+  for (auto &row : racks[slot].effects) row.last = 0;
 }
-__attribute__((export_name("samples"))) float *samples() { return io[0]; }
-__attribute__((export_name("params"))) float *params() { return param[0]; }
+__attribute__((export_name("samples"))) float *samples(unsigned slot) { return slot < slots ? racks[slot].audio[0] : nullptr; }
+__attribute__((export_name("params"))) float *params(unsigned slot) { return slot < slots ? racks[slot].controls[0] : nullptr; }
 __attribute__((export_name("process"))) void process(int frames, int count,
-                                                     int eco, int start) {
+                                                     int eco, int start, unsigned slot) {
+  if (slot >= slots) return;
+  auto &io = racks[slot].audio;
+  auto &param = racks[slot].controls;
+  auto &state = racks[slot].effects;
   if (frames < 1 || frames > 128 || count > 24 || start < 0)
     return;
   for (int j = start; j < count; j++) {

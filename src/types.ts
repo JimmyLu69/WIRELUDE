@@ -4,6 +4,7 @@ export type TrackId = (typeof IDS)[number]
 export const WAVES = ['sine', 'triangle', 'sawtooth', 'square'] as const
 export type Wave = (typeof WAVES)[number]
 export const liveSource = Symbol('MIDI origin')
+export const gestureCurve = Symbol('Timeline expression')
 export const motionPath = Symbol('Expression transforms')
 export const pedalPath = Symbol('Sustain pedals')
 export const flushPath = Symbol('Flush points')
@@ -18,6 +19,8 @@ export type Note = {
   pressure?: number
   wheel?: number
   bend?: number
+  // In seconds relative to this voice. Populated only by the timeline player.
+  [gestureCurve]?: { at: number; bend: number; pressure: number; tone: number }[]
   bendStart?: number
   bendTime?: number
   vibrato?: number

@@ -2,12 +2,13 @@ import type { Project, Edit } from './types.ts'
 import { changes, noteView } from './cherry.ts'
 import { applyEdits } from './core.ts'
 import { scoreMap } from './score-map.ts'
+import { conductor } from './conductor.ts'
 import { scoped, type Scope } from './committee.ts'
 import { type Passage, passage } from './passage.ts'
 import { develop } from './develop.ts'
 import { addVersion, type Version } from './versions.ts'
 const labels = [
-  ['intro', /intro|前奏/i],
+  ['intro', /\bintro\b|前奏/i],
   ['verse', /verse|主歌/i],
   ['chorus', /chorus|副歌/i],
   ['bridge', /bridge|桥段|橋段/i],
@@ -47,7 +48,7 @@ function drumKeys(word: string) {
 }
 type Form = ReturnType<typeof scoreMap>['music']['form']
 export function readBrief(text: string, bars: number, form?: Form): Passage {
-  const body = text
+  const body = normalizeRanges(text)
     .trim()
     .toLowerCase()
     .replace(/[，。；]/g, ',')
@@ -148,13 +149,13 @@ export function readBrief(text: string, bars: number, form?: Form): Passage {
     throw Error('Separate each gain and part with a comma')
   const db = body.match(/([+\-−]?\s*\d+(?:\.\d+)?)\s*(?:db|分贝|分貝)/)
   const down =
-    /减小|减少|调低|降低|下降|减弱|下调|太抢|太响|压低|quieter|lower|turn down|reduce|decrease|cut\b/.test(
+    /小声|小聲|轻一点|减小|减少|调低|降低|下降|减弱|下调|太抢|太响|压低|quieter|lower|turn down|reduce|decrease|cut\b/.test(
       body,
     )
   const up = /增大|增加|提高|调高|上调|大一点|louder|raise|boost|increase|turn up/.test(body)
   let gainDb: number | undefined
   let direction: Passage['direction']
-  if (db || /太抢|太响|quieter|louder|音量/.test(body)) {
+  if (db || /小声|小聲|轻一点|太抢|太响|quieter|louder|音量/.test(body)) {
     const raw = db?.[1].replace(/\s/g, '').replace('−', '-') ?? '2'
     if (
       (down && up) ||
@@ -166,7 +167,21 @@ export function readBrief(text: string, bars: number, form?: Form): Passage {
     gainDb = Number(raw) * (down && !raw.startsWith('-') ? -1 : 1)
     if (!gainDb || Math.abs(gainDb) > 18) throw Error('Choose a gain change within ±18 dB')
     direction = 'trim'
-  } else if (/密一点|更密|密集|打密|密度增|加密|denser|busier|more hits/.test(body)) direction = 'denser'
+  } else if (/对位|對位|副旋律|counter(?:point|[ -]?melody|line)/.test(body)) {
+    if (!parts.size) parts.add('pad')
+    direction = 'counterline'
+  } else if (
+    /渐密|渐加密|渐密集|漸密|逐渐.*密|渐强|递进|层层|crescendo|gradually.*(?:dense|busy|hits)|build(?: up)?\b/.test(
+      body,
+    )
+  )
+    direction = 'build'
+  else if (/收束|收尾|落稳|自然结束|收拢|resolve\b|wind down|settle/.test(body)) direction = 'resolve'
+  else if (/松弛|松驰|舒展|放松|relax|laid.back|ease off/.test(body)) direction = 'release'
+  else if (/紧张|緊張|tension|tense|suspense/.test(body)) direction = 'tension'
+  else if (/推进|推進|驱动|propulsi|momentum|driving/.test(body)) direction = 'drive'
+  else if (/留白|呼吸感|more space|breathing room/.test(body)) direction = 'space'
+  else if (/密一点|更密|密集|打密|密度增|加密|denser|busier|more hits/.test(body)) direction = 'denser'
   else if (/稀|疏|精简|简化|少一点|sparser|fewer hits|less busy|simplif/.test(body)) direction = 'sparser'
   else if (/groov|律动|律動|swing/.test(body)) direction = 'groove'
   else if (/冲击|有力|punch/.test(body)) direction = 'punch'
@@ -196,9 +211,104 @@ export function readBrief(text: string, bars: number, form?: Form): Passage {
     gainDb,
   }
 }
+// Parse explicit closed intervals before open-ended entrances, including a
+// standalone time prefix followed by a comma and its associated action.
+function normalizeRanges(text: string) {
+  return text
+    .replace(
+      /(?:第\s*([\d一二三四五六七八九十两兩]+)\s*小[节節](?:之|以)前|before\s+bar\s+(\d+))/gi,
+      (_, a, b) => '前' + (barCount(a ?? b) - 1) + '小节 ',
+    )
+    .replace(
+      /\b(?:from\s+|starting\s+(?:at|from)\s+)?bars?\s+(\d+|[a-z]+)\s*(?:to\b|through\b|[-–—])\s*(?:bars?\s+)?(?!the end\b)(\d+|[a-z]+)\b/gi,
+      (m, a, b) => (barCount(b) > 0 ? 'bars ' + a + '-' + b : m),
+    )
+    .replace(
+      /(?:从|從|自)?第\s*([\d一二三四五六七八九十两兩]+)\s*(?:小[节節])?\s*(?:开始|開始|起)?\s*(?:至|到|[-–—])\s*第?\s*([\d一二三四五六七八九十两兩]+)\s*小[节節]/g,
+      '第$1到第$2小节',
+    )
+    .replace(
+      /(^|[,，;；])\s*((?:第[\d一二三四五六七八九十两兩]+到第[\d一二三四五六七八九十两兩]+小节|bars?\s+[\da-z]+-[\da-z]+))\s*[,，]\s*/gi,
+      '$1$2 ',
+    )
+}
+const openStart = (s: string) =>
+  s.match(
+    /(?:从|從|自)?第\s*(\d+|[一二三四五六七八九十两兩]+)\s*小[节節]\s*(?:开始|開始|起|以[后後]|及以[后後])\s*(加入|进入|進入|引入|加上)?/,
+  ) ??
+  s.match(
+    /\b(?:starting (?:at|from)|from|starting in|beginning (?:at|in))\s+bar\s+(\d+)(?:\s+(?:onwards?|to the end))?/i,
+  ) ??
+  s.match(/\bbar\s+(\d+)\s+(?:onwards?|to the end)\b/i)
+
+export function auditPlan(p: Project, plan: Passage[], rows: ReturnType<typeof noteView>) {
+  const clock = conductor(p.production?.timeline ?? { bars: p.patch?.bars ?? 8 }, p.bpm)
+  const guarded = new Set(plan.flatMap((o) => o.protectedBars ?? []))
+  const offending = rows.filter((r) => {
+    const lane = p.production?.timeline?.lanes.find((l) => l.id === r.lane)
+    const role =
+      r.track !== 'project'
+        ? r.track
+        : (lane?.from ??
+          (lane
+            ? ['drums', 'rustykit', 'membrane', 'drumRoom'].includes(lane.source)
+              ? 'drums'
+              : ['bass', 'doubleBass', 'electricBass', 'pickedbass'].includes(lane.source)
+                ? 'bass'
+                : ['strings', 'pad', 'choir'].includes(lane.source)
+                  ? 'pad'
+                  : 'lead'
+            : r.track))
+    const bar = r.step == null ? undefined : clock.barAt(r.step) + 1
+    if (
+      plan[0]?.guards?.some(
+        (g) =>
+          (bar == null || (bar >= g.first && bar <= g.last)) &&
+          (g.voices.includes(role) || (role === 'drums' && g.keys.includes(r.pitch!))),
+      )
+    )
+      return true
+    if (
+      plan.some(
+        (o) =>
+          (r.step == null || (r.step >= (o.from ?? 0) && r.step < (o.to ?? Infinity))) &&
+          (o.exclude?.includes(role) ||
+            (role === 'drums' && r.pitch != null && o.protectedKeys?.includes(r.pitch))),
+      )
+    )
+      return true
+    if (r.step == null) return guarded.size > 0 || plan.every((o) => o.firstBar != null || o.section != null)
+    if (guarded.has(clock.barAt(r.step) + 1)) return true
+    return !plan.some(
+      (o) =>
+        r.step! >= (o.from ?? 0) - 1e-6 &&
+        r.step! < (o.to ?? Infinity) &&
+        (!o.parts?.length || o.parts.some((part) => part === role)) &&
+        (role !== 'drums' || !o.drumKeys?.length || o.drumKeys.includes(r.pitch!)),
+    )
+  })
+  return {
+    clauses: plan.length,
+    edits: rows.length,
+    protectedChanges: offending.length,
+    protectedBars: [...guarded],
+    violations: offending.slice(0, 8).map((x) => x.id),
+  }
+}
 // Plan against the original bar map so earlier edits cannot move the scope of later clauses.
 export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
-  const raw = text
+  const repeat = text.match(/前\s*([\d一二三四五六七八九十两兩]+)\s*小[节節]|first\s+([\da-z]+)\s+bars?/i)
+  const raw = normalizeRanges(text)
+    .replace(/\bkeep\s+((?:the\s+)?(?:first|last)\s+[\da-z]+\s+bars?)\s+(restrained|quiet)\b/gi, '$1 $2')
+    .replace(/第二遍(?:出现时|时)?|second (?:pass|time)/gi, () => {
+      const size = repeat ? barCount(repeat[1] ?? repeat[2]) : 0
+      if (size < 1 || size * 2 > score.sections.length)
+        throw Error('Specify the bar range of the second pass')
+      return '第' + (size + 1) + '到第' + 2 * size + '小节 '
+    })
+    .replace(/主题旋律/g, '主旋律')
+    .replace(/副旋律/g, '对位')
+    .replace(/(?:但)?不要抢(?:主)?旋律/g, '保留主旋律')
     .trim()
     .replace(/\bbass drum\b/gi, 'kick')
     .replace(/低音鼓/g, '底鼓')
@@ -231,8 +341,6 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
       phrase,
     )
     if (timed) {
-      if (voices.some(([, re]) => new RegExp('(?<![a-z])(?:' + re + ')(?![a-z])', 'i').test(phrase)))
-        throw Error('Separate protected bars and protected parts')
       blocks.push(phrase)
     } else {
       const targets = voices.flatMap(([, expr]) =>
@@ -257,24 +365,49 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
       : [s]
   }
   const guarded = new Set<number>()
+  const guards: NonNullable<Passage['guards']> = []
   for (const word of blocks.flatMap(barItems)) {
-    const b = readBrief(word, score.sections.length, score.music.form)
+    const open = openStart(word)
+    const clean = voices.reduce(
+      (s, [, expr]) => s.replace(new RegExp('(?<![a-z])(?:' + expr + ')(?![a-z])', 'gi'), ''),
+      word,
+    )
+    const b = readBrief(
+      open ? '第' + barCount(open[1]) + '到' + score.sections.length + '小节' : clean,
+      score.sections.length,
+      score.music.form,
+    )
     const span =
       b.section && score.music.form.find((f) => f.label === b.section && f.occurrence === b.occurrence)
     if (b.section && !span) throw Error('Unknown protected section')
     const first = b.firstBar ?? (span ? span.from : undefined),
       last = b.lastBar ?? (span ? span.to : first)
     if (!first || !last) throw Error('Choose protected bars')
-    for (let i = first; i <= last; i++) guarded.add(i)
+    const targets = voices.flatMap(([part, expr]) =>
+      [...word.matchAll(new RegExp('(?<![a-z])(?:' + expr + ')(?![a-z])', 'gi'))].map((m) => ({
+        part,
+        keys: drumKeys(m[0]),
+      })),
+    )
+    if (targets.length)
+      guards.push({
+        first,
+        last,
+        voices: targets.filter((t) => !t.keys.length).map((t) => t.part),
+        keys: targets.flatMap((t) => t.keys),
+      })
+    else for (let i = first; i <= last; i++) guarded.add(i)
   }
   for (let s of steps) {
-    const entry =
-      s.match(
-        /(?:从|從|自)?第\s*(\d+|[一二三四五六七八九十两兩]+)\s*小[节節]\s*(?:开始|開始|起)\s*(加入|进入|進入|引入|加上)?/,
-      ) ??
-      s.match(
-        /\b(?:starting (?:at|from)|from|starting in|beginning (?:at|in))\s+bar\s+(\d+)(?:\s+(?:onwards?|to the end))?/i,
+    if (
+      /混响|混響|混音效果|延迟|延遲|回声|压缩器|均衡器|失真|混音插件|\b(?:reverb|delay|echo|compression|compressor|eq|distortion|phaser|flanger|sidechain)\b/i.test(
+        s,
       )
+    )
+      throw Error(
+        'Use a dedicated effects lane for this request. Isolate the target first. No notes were changed.',
+      )
+    const entry = openStart(s)
     if (entry) {
       const start = barCount(entry[1])
       if (start < 1 || start > score.sections.length) throw Error('Choose bars inside the song')
@@ -310,7 +443,7 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
   if (!plan.length || plan.length > 12) throw Error('Use 1–12 instructions')
   const result = plan.flatMap((o) => {
     const scope = passage(p, score, { ...o, from: 0 })
-    if (!guarded.size) return [scope]
+    if (!guarded.size && !guards.length) return [scope]
     const span = score.music.form.find((f) => f.label === o.section && f.occurrence === o.occurrence)
     const lo = Math.max(o.firstBar ?? 1, span?.from ?? 1),
       hi = Math.min(o.lastBar ?? score.sections.length, span?.to ?? score.sections.length)
@@ -321,14 +454,32 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
         continue
       }
       const firstBar = i
-      while (i <= hi && !guarded.has(i)) i++
-      parts.push(passage(p, score, { ...o, from: 0, firstBar, lastBar: i - 1 }))
+      const active = guards.filter((g) => g.first <= i && i <= g.last)
+      const limit = Math.min(
+        hi + 1,
+        ...guards.flatMap((g) => [g.first, g.last + 1]).filter((n) => n > firstBar),
+      )
+      while (i < limit && !guarded.has(i)) i++
+      const exclude = [...new Set([...(o.exclude ?? []), ...active.flatMap((g) => g.voices)])]
+      const protectedKeys = [...new Set([...(o.protectedKeys ?? []), ...active.flatMap((g) => g.keys)])]
+      if (
+        o.parts?.length &&
+        o.parts.every(
+          (v) =>
+            exclude.includes(v) ||
+            (v === 'drums' && o.drumKeys?.length && o.drumKeys.every((k) => protectedKeys.includes(k))),
+        )
+      )
+        continue
+      parts.push(
+        passage(p, score, { ...o, exclude, protectedKeys, guards, from: 0, firstBar, lastBar: i - 1 }),
+      )
     }
     if (!parts.length) throw Error('Requested range is protected')
     return parts
   })
   if (result.length > 48) throw Error('Too many split passages')
-  return result
+  return guarded.size ? result.map((p) => ({ ...p, protectedBars: [...guarded] })) : result
 }
 export function previewPlan(p: Project, text: string) {
   const score = scoreMap(p)
@@ -440,6 +591,7 @@ export function branchSet(
     if (!rows.length) {
       continue
     }
+    if (auditPlan(project, plan, rows).protectedChanges) throw Error('Candidate violates the requested scope')
     if (JSON.stringify(version) === JSON.stringify(project)) continue
     const key = JSON.stringify(version)
     if (seen.has(key)) continue

@@ -1,3 +1,4 @@
+import { coverage, expressive, palettes } from './sample-layers.ts'
 import { useRef, useState, useEffect } from 'react'
 import { word as w, Numeric } from './StudioTools.tsx'
 import type { Project } from './types.ts'
@@ -61,6 +62,7 @@ export function PerformanceGrid({
   const mod = (f: (n: PerformanceNote) => PerformanceNote) =>
     save(notes.map((n, i) => (!selection.length || selection.includes(i) ? f(n) : n)))
   const n = selected[0]
+  const range = l.bank ? coverage(l.bank, selected) : undefined
   const piano = ['piano', 'feltkeys'].includes(l.source),
     guitar = ['electricBass', 'pickedbass', 'guitar', 'archtop'].includes(l.source),
     bow = ['violin', 'strings', 'cello', 'erhu'].includes(l.source)
@@ -196,6 +198,45 @@ export function PerformanceGrid({
               </rect>
             ))}
           </svg>
+          {range && (
+            <small>
+              {range.roots.join(' · ')} / {range.layers} {w('Layers', '力度层')} · RR × {range.alternates} ·{' '}
+              {w('Legato', '连奏')} {range.transitions} · {w('Transposed', '移调')} {range.transposed} (≤{' '}
+              {range.maxShift} st) · {w('Missing', '无映射')} {range.unassigned}
+            </small>
+          )}
+          <div className="wl-row">
+            {palettes(l).map((k) => (
+              <button
+                key={k}
+                onClick={() => {
+                  let i = 0
+                  mod((x) => expressive(x, k, i++))
+                }}
+              >
+                {w(
+                  {
+                    bow: 'Bow change',
+                    breath: 'Breath arc',
+                    roll: 'Tremolo',
+                    bend: 'Press & return',
+                    vibrato: 'Vibrato',
+                    slur: 'Legato',
+                    release: 'Release',
+                  }[k],
+                  {
+                    bow: '换弓',
+                    breath: '气息曲线',
+                    roll: '轮指 / 震弓',
+                    bend: '按滑回音',
+                    vibrato: '揉弦 / 颤音',
+                    slur: '连奏',
+                    release: '收音',
+                  }[k],
+                )}
+              </button>
+            ))}
+          </div>
           <div className="wl-fields">
             <select
               aria-label="Articulation"

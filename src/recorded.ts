@@ -103,6 +103,16 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
           when + Math.min(gate * 0.8, (lane.glideMs ?? (style === 'slide' ? 94 : 18)) * 0.001),
         )
       }
+      if (!kit && !off && style === 'vibrato') {
+        const osc = ctx.createOscillator(),
+          depth = ctx.createGain()
+        osc.frequency.value = 5.4
+        depth.gain.setValueAtTime(0, when)
+        depth.gain.linearRampToValueAtTime(19, when + Math.min(gate / 2, 0.14))
+        osc.connect(depth).connect(src.detune)
+        osc.start(when)
+        osc.stop(when + gate + 0.08)
+      }
       const level = 10 ** ((h.trimDb ?? 0) / 20) * gain * 0.54 * v ** 0.84
       amp.gain.value = kit && mic === 'overhead' && lane.phaseFlip ? -level : level
       if (!kit && !off && previous && h.connected && style === 'legato') {
@@ -144,7 +154,8 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
         for (const e of h.expression) {
           color.frequency.setTargetAtTime(950 + e.tone * 17400, t + e.at, 0.004)
           pressure.gain.setTargetAtTime(1 + 0.25 * e.pressure, t + e.at, 0.006)
-          src.detune.setTargetAtTime(e.bend * 100, t + e.at, 0.004)
+          if (!e.at) src.detune.setValueAtTime(e.bend * 100, t)
+          else src.detune.linearRampToValueAtTime(e.bend * 100, t + e.at)
         }
         amp.connect(color).connect(pressure).connect(destination)
       } else amp.connect(destination)

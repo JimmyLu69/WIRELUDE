@@ -7,6 +7,8 @@ import { createHandler } from './api.ts'
 import { baseURL, port } from './port.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
+import { york } from '../src/york.ts'
+import { createHash } from 'node:crypto'
 const directory = process.env.WIRELUDE_DATA_DIR || join(root, '.wirelude')
 const server = createServer()
 let web: RequestListener
@@ -53,6 +55,21 @@ if (process.argv.includes('--prod')) {
 
 // Return the static standalone player untouched by Vite's development client.
 const staticOrDev: RequestListener = (req, res) => {
+  const room = req.url?.match(/^\/room-ir\/([0-3])$/)
+  if (req.method === 'GET' && room) {
+    const source = york[Number(room[1])]
+    void fetch(source.url, { redirect: 'error', signal: AbortSignal.timeout(20000) })
+      .then(async (r) => {
+        if (!r.ok) throw Error('Unavailable')
+        const bytes = new Uint8Array(await r.arrayBuffer())
+        if (createHash('sha256').update(bytes).digest('hex') !== source.hash) throw Error('Bad recording')
+        res
+          .writeHead(200, { 'Content-Type': 'audio/wav', 'Cache-Control': 'private, max-age=86400' })
+          .end(bytes)
+      })
+      .catch(() => res.writeHead(502).end('Room unavailable'))
+    return
+  }
   if (req.url?.startsWith('/runtime/')) {
     const name = req.url.slice(9).split('?')[0]
     const files: Record<string, string> = {

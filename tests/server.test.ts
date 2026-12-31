@@ -139,7 +139,7 @@ test('stdio MCP, CLI and SSE share one live session', { timeout: 20_000 }, async
   )
   t.after(() => client.close())
   const { tools } = await client.listTools()
-  assert.equal(tools.length, 40)
+  assert.equal(tools.length, 41)
   for (const name of [
     'develop_motif',
     'reharmonize',
@@ -168,6 +168,7 @@ test('stdio MCP, CLI and SSE share one live session', { timeout: 20_000 }, async
     'timeline',
     'versions',
     'branch',
+    'plan',
   ])
     assert.ok(tools.some((t) => t.name === 'wirelude_' + name))
   assert.ok(tools.some((tool) => tool.name === 'wirelude_render'))
@@ -177,6 +178,9 @@ test('stdio MCP, CLI and SSE share one live session', { timeout: 20_000 }, async
   assert.ok(tools.some((tool) => tool.name === 'wirelude_keep'))
   const call = (name: string, args: Record<string, unknown>) =>
     client.callTool({ name: 'wirelude_' + name, arguments: args })
+  const plan = await call('plan', { revision: 1, brief: 'Lower bass by 3 dB from bar 5 to bar 8' })
+  assert.equal(plan.isError, undefined)
+  assert.match(JSON.stringify(plan.content), /lastBar/)
   const info = await call('modules', { kind: 'oscillator' })
   assert.match(JSON.stringify(info.content), /@cutoff/)
   assert.match(JSON.stringify(info.content), /Seven skies/)

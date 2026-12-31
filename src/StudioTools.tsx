@@ -5,7 +5,8 @@ import { processorNames, type Processor, type Lane } from './production.ts'
 import { rooms, dynamics } from './studio-dsp.ts'
 import { readRack } from './extensions.ts'
 import { download } from './util.ts'
-import { rooms as measured, installRoom } from './openair.ts'
+import { york } from './york.ts'
+import { rooms as measured, installRoom, yorkImpulse } from './openair.ts'
 import { storeSample } from './samples.ts'
 import { Equalizer } from './Equalizer.tsx'
 import { Minus, ArrowUp, Plus } from 'lucide-react'
@@ -30,6 +31,10 @@ const names: Record<string, string> = {
   fdn: 'Feedback delay network',
   deRoom: 'De-reverb',
   bandTransient: 'Multiband transient shaper',
+  carve: 'Spectral carve',
+  valve: 'Tube stage',
+  oxide: 'Tape saturation',
+  transformer: 'Console transformer',
   tapeDeck: 'Tape transport',
   cabStack: 'Amp & cabinet IR',
   spectralMatch: 'Dynamic spectral match',
@@ -158,6 +163,10 @@ export function RackTools({
     '反馈延迟网络',
     '去混响',
     '多频段瞬态塑形',
+    '动态频谱避让',
+    '电子管放大',
+    '磁带饱和',
+    '调音台变压器',
     '磁带传动',
     '音箱与箱体卷积',
     '动态频谱匹配',
@@ -601,7 +610,46 @@ export function RackTools({
                   ))}
                 </select>
               )}
-              {['tapeDeck', 'cabStack', 'nyBus'].includes(fx.kind) && (
+              {fx.kind === 'carve' && (
+                <>
+                  <Numeric
+                    name={word('Threshold')}
+                    value={fx.threshold ?? -36}
+                    min={-70}
+                    max={0}
+                    save={(threshold) => change({ threshold })}
+                  />
+                  <Numeric
+                    name={word('Attack')}
+                    value={fx.attack ?? 6}
+                    min={0.1}
+                    max={250}
+                    save={(attack) => change({ attack })}
+                  />
+                  <Numeric
+                    name={word('Release')}
+                    value={fx.release ?? 130}
+                    min={1}
+                    max={2000}
+                    save={(release) => change({ release })}
+                  />
+                </>
+              )}
+              {['oxide', 'valve', 'transformer', 'carve'].includes(fx.kind) && (
+                <Numeric
+                  name={word('Depth')}
+                  value={fx.depth ?? (fx.kind === 'carve' ? 0.68 : 0.5)}
+                  save={(depth) => change({ depth })}
+                />
+              )}
+              {['valve', 'oxide'].includes(fx.kind) && (
+                <Numeric
+                  name={word('Bias', '偏磁')}
+                  value={fx.shape ?? 0.64}
+                  save={(shape) => change({ shape })}
+                />
+              )}
+              {['oxide', 'valve', 'transformer', 'tapeDeck', 'cabStack', 'nyBus'].includes(fx.kind) && (
                 <Numeric
                   name={word('Gain') + ' dB'}
                   value={fx.gain ?? 6}
@@ -610,7 +658,7 @@ export function RackTools({
                   save={(gain) => change({ gain })}
                 />
               )}
-              {fx.kind === 'tapeDeck' && (
+              {['tapeDeck', 'oxide', 'valve', 'transformer'].includes(fx.kind) && (
                 <Numeric
                   name={word('Crosstalk', '串音')}
                   value={fx.crosstalk ?? 0}
@@ -903,6 +951,31 @@ export function RackTools({
                       ))}
                     </select>
                   )}
+                  {!fx.ir && (
+                    <details>
+                      <summary>OpenAIR · York</summary>
+                      {york.map((r, i) => (
+                        <div key={r.name} className="wl-row">
+                          <a href={r.url} target="_blank" rel="noreferrer">
+                            {r.name} ↗
+                          </a>
+                          {location.protocol !== 'file:' && (
+                            <button
+                              onClick={async () => {
+                                try {
+                                  change({ ir: await yorkImpulse(i), space: undefined })
+                                } catch (e) {
+                                  window.alert(String(e))
+                                }
+                              }}
+                            >
+                              {word('Load', '载入')}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </details>
+                  )}
                   {fx.ir ? (
                     <button onClick={() => change({ ir: undefined })}>{word('Remove')}</button>
                   ) : (
@@ -913,7 +986,11 @@ export function RackTools({
                         const f = e.currentTarget.files?.[0]
                         if (f)
                           try {
-                            change({ ir: await storeSample(f.name, f), space: undefined })
+                            const ix = york.findIndex((r) => r.url.endsWith('/' + f.name))
+                            change({
+                              ir: ix < 0 ? await storeSample(f.name, f) : await yorkImpulse(ix, f),
+                              space: undefined,
+                            })
                           } catch (error) {
                             window.alert(String(error))
                           }
@@ -1080,6 +1157,7 @@ export function RackTools({
                 'sidechain',
                 'phase',
                 'autoPhase',
+                'carve',
                 'spectralDuck',
                 'spectralMatch',
                 'compressor',

@@ -22,9 +22,15 @@ try {
   })
     .then((r) => (r.ok ? r.json() : null))
     .catch(() => null)
-  const missing = ['read', 'analyze_structure', 'create_variations', 'music', 'branch', 'keep'].filter(
-    (name) => !tools.some((t) => t.name === 'wirelude_' + name),
-  )
+  const missing = [
+    'read',
+    'plan',
+    'analyze_structure',
+    'create_variations',
+    'music',
+    'branch',
+    'keep',
+  ].filter((name) => !tools.some((t) => t.name === 'wirelude_' + name))
   const ok =
     host?.version === version &&
     server?.version === version &&

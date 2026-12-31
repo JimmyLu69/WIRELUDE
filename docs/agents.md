@@ -1,5 +1,14 @@
 # WIRELUDE 本机 Agent 接入指南
 
+## 2.6.2 先核对范围，再听修改
+
+1. 在本地工作站启动后运行 `npm run doctor -- --tools=41`。客户端重连后，用 `wirelude_read` 取得当前 `revision`、时间线和锁。
+2. 调用只读工具 `wirelude_plan`，传入 `{"revision":12,"brief":"从第9小节开始不要改动，鼓密一点"}`。把 12 换成当前版本。对于 16 小节工程，检查返回的可改范围为第 1 至 8 小节。乐句、调性和旋律轮廓来自乐谱。无法展开的素材会降低分析覆盖率。
+3. 调用 `wirelude_music`，使用相同的 `revision`，把原文放入 `director`。每轮至多渲染三份。检查 `verified.protectedChanges`、`evidence.clauses`、`evidence.comparisons` 和 `report.coverage`。每个子指令的 `focus.seconds` 标记波形变化最大的小节起点。指令、乐句、混音和偏好分独立列出，评分是启发式结果。
+4. 选定候选后将其 `edits`、当前 `revision` 和简短的 `label` 交给 `wirelude_propose`。通过 `wirelude_review` 和 `wirelude_keep` 保留选中的改动，或按用户决定接受或放弃整轮。工程版本变化时重新读取和测量。
+
+独立渲染无法读取浏览器私有采样或本地偏好。仅对军鼓加混响这类操作需要独立路由。合并轨无法隔离时，工具会解释原因并停止。演奏层、试听与压力测试的边界见 [2.6.2 指南](2.6.2.md)。
+
 ## 2.6.1 指令范围、听评与个人偏好
 
 先检查 `wirelude_read` 中的 revision 和锁。向 `wirelude_music` 传入当前 revision 和 `director`。例如“不要动第 2 小节，鼓密一点”会把受保护区从可编辑区间扣除。“从第 9 小节开始把贝斯降低 3 dB”只改变第 9 小节到结尾的贝斯增益。保护与编辑指令请用逗号分开。纯禁止、矛盾或无法判断的保护范围可能被拒绝。
@@ -44,7 +53,7 @@
 
 ## 2.3 结构、创作与试听
 
-新版提供 40 个 MCP 工具。启动新版工作站，重连 stdio 客户端，先调用 `wirelude_read` 取得最新 `revision`。下表中的工具都只读。Node 客户端使用相同方法的驼峰拼写，例如 `createVariations(revision, options)`。
+新版提供 41 个 MCP 工具。启动新版工作站，重连 stdio 客户端，先调用 `wirelude_read` 取得最新 `revision`。下表中的工具都只读。Node 客户端使用相同方法的驼峰拼写，例如 `createVariations(revision, options)`。
 
 | 工具 | 用途 |
 | --- | --- |

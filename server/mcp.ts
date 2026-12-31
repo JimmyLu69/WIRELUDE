@@ -2,6 +2,8 @@ import type { musicReview } from '../src/music-critic.ts'
 import { listenSchema, listen, analyzeStudio } from './render.ts'
 import { request } from './client.ts'
 import { designSound } from '../src/design.ts'
+import { previewPlan } from '../src/arrange.ts'
+import { musicalReading } from '../src/direction-review.ts'
 import { scoreMap } from '../src/score-map.ts'
 import { sectionNames, voiceParts } from '../src/passage.ts'
 import { advise, ordered } from '../src/committee.ts'
@@ -65,7 +67,7 @@ server.registerTool(
     if (from >= to) throw new Error('The range must satisfy from < to.')
     const [{ revision, project, draft, activity, canUndo, canRedo }, host] = await Promise.all([
       readSession(),
-      request<{ version: string; tools: number }>('capabilities', { version, tools: 40 }).catch(() => null),
+      request<{ version: string; tools: number }>('capabilities', { version, tools: 41 }).catch(() => null),
     ])
     if (preview && !draft) throw new Error('No draft to preview.')
     const source = preview && draft ? draft.project : project
@@ -80,9 +82,9 @@ server.registerTool(
       revision,
       connection: {
         version,
-        tools: 40,
+        tools: 41,
         host: host?.version ?? null,
-        compatible: host?.version === version && host?.tools === 40,
+        compatible: host?.version === version && host?.tools === 41,
       },
       canUndo,
       canRedo,
@@ -419,6 +421,25 @@ const musicSchema = {
     .optional()
     .describe('Use an explicitly shared local role preference. No vote history is exposed.'),
 }
+server.registerTool(
+  'wirelude_plan',
+  {
+    description:
+      'Inspect a bounded English or Chinese direction before rendering. Lists allowed steps, protected time and voices, phrases and hearing limitations. Follow with wirelude_music using director and revision. No edits.',
+    annotations: inspect,
+    inputSchema: { revision: z.number().int().nonnegative(), brief: z.string().trim().min(1).max(400) },
+  },
+  async ({ revision, brief }) => {
+    const s = await readSession()
+    if (s.revision !== revision) throw Error('Stale revision')
+    return reply({
+      revision,
+      plan: previewPlan(s.project, brief),
+      reading: musicalReading(scoreMap(s.project)),
+      next: 'wirelude_music',
+    })
+  },
+)
 for (const name of [...strategies, 'check_playability', 'analyze_structure'] as const) {
   server.registerTool(
     'wirelude_' + name,
@@ -447,7 +468,7 @@ for (const name of [...strategies, 'check_playability', 'analyze_structure'] as 
       const p = session.project
       if (name === 'check_playability') return reply({ revision, ...playability(p) })
       const score = scoreMap(p)
-      if (name === 'analyze_structure') return reply({ revision, ...score })
+      if (name === 'analyze_structure') return reply({ revision, ...score, reading: musicalReading(score) })
       const options = { ...opts, strategy: name, goal: opts.goal ?? ('natural' as const), development: true }
       if (opts.budget) return reply(await analyzeStudio(revision, 'music', options))
       const plans = ordered(await advise(p, score, options))

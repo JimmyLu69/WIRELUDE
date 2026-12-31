@@ -58,13 +58,29 @@ async function lookup(id: string): Promise<Sample> {
   if (!local) throw Error('Missing local sample · ' + id.slice(0, 8) + '. Import or reassign this sound.')
   return local
 }
+const inflight = new Map<string, Promise<AudioBuffer>>()
+export function sampleCacheStats() {
+  return { pcmBytes, buffers: buffers.size, decoding: inflight.size }
+}
 export async function decodeSample(ctx: BaseAudioContext, id: string) {
-  let buf = buffers.get(id)
-  if (!buf) {
-    buf = await ctx.decodeAudioData(await (await lookup(id)).blob.arrayBuffer())
+  const cached = buffers.get(id)
+  if (cached && cached.sampleRate === ctx.sampleRate) {
+    remember(id, cached)
+    return cached
   }
-  remember(id, buf)
-  return buf
+  const tag = id + '@' + ctx.sampleRate
+  let job = inflight.get(tag)
+  if (!job) {
+    job = lookup(id)
+      .then(async (s) => ctx.decodeAudioData(await s.blob.arrayBuffer()))
+      .then((b) => {
+        remember(id, b)
+        return b
+      })
+      .finally(() => inflight.delete(tag))
+    inflight.set(tag, job)
+  }
+  return job
 }
 export async function listSamples(): Promise<Sample[]> {
   const entries = await bank<Sample[]>((s) => s.getAll()).catch(() => [])

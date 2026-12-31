@@ -1,4 +1,4 @@
-import { liveSource, motionPath, flushPath } from './types.ts'
+import { liveSource, gestureCurve, motionPath, flushPath } from './types.ts'
 import type { ParamSpec, Unit } from './patchTypes'
 import type { Note } from './types'
 import { expressionAt, midiOrigin, matchesOrigin, onFlush, type MotionMemory } from './performanceRuntime.ts'
@@ -137,7 +137,21 @@ export function bank(ctx: BaseAudioContext, level: number, param = 'level') {
     const cents = ctx.createConstantSource()
     const base = 100 * (note?.bend ?? liveBend)
     const glide = (note?.bendTime ?? 0) / 1000
-    if (!note?.[motionPath] && glide > 0 && note?.bendStart) {
+    if (note?.[gestureCurve]?.length && !note[motionPath]) {
+      const first = note[gestureCurve][0]
+      const origin = base - 100 * first.bend
+      for (const [index, x] of note[gestureCurve].entries()) {
+        const at = t + (index ? x.at : 0)
+        const schedule = (param: AudioParam, value: number) => {
+          if (!index) param.setValueAtTime(value, at)
+          else param.linearRampToValueAtTime(value, at)
+        }
+        schedule(cents.offset, origin + 100 * x.bend)
+        schedule(input.gain, 1 + 0.24 * x.pressure)
+        schedule(shaper.gain, x.pressure * 5 + (x.tone - 0.6) * 12)
+        if (pressureCV) schedule(pressureCV.offset, x.pressure)
+      }
+    } else if (!note?.[motionPath] && glide > 0 && note?.bendStart) {
       cents.offset.setValueAtTime(base + 100 * note.bendStart, t)
       cents.offset.linearRampToValueAtTime(base, t + glide)
     } else cents.offset.value = base

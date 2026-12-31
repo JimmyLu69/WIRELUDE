@@ -114,18 +114,50 @@ export function kernelModule() {
   }
   return mod
 }
-export function kernel() {
-  const w = new WebAssembly.Instance(kernelModule()).exports as unknown as {
+// Embedded verbatim in the AudioWorklet. Never lease or release in process().
+export function createKernelPool() {
+  type Exports = {
     memory: WebAssembly.Memory
-    samples: () => number
-    params: () => number
-    process: (n: number, c: number, eco: number, start?: number) => void
+    samples: (id: number) => number
+    params: (id: number) => number
+    reset: (id: number) => void
+    process: (n: number, c: number, eco: number, start: number, id: number) => void
   }
-  return {
-    io: new Float32Array(w.memory.buffer, w.samples(), 512),
-    args: new Float32Array(w.memory.buffer, w.params(), 384),
-    run: w.process,
+  const pages: { w: Exports; free: number[] }[] = []
+  return (mod: WebAssembly.Module) => {
+    let page = pages.find((p) => p.free.length)
+    if (!page) {
+      page = {
+        w: new WebAssembly.Instance(mod).exports as unknown as Exports,
+        free: Array.from({ length: 16 }, (_, i) => 15 - i),
+      }
+      pages.push(page)
+    }
+    const { w, free } = page,
+      id = free.pop()!
+    const io = new Float32Array(w.memory.buffer, w.samples(id), 512)
+    const args = new Float32Array(w.memory.buffer, w.params(id), 384)
+    io.fill(0)
+    args.fill(0)
+    w.reset(id)
+    let returned = false
+    return {
+      io,
+      args,
+      run: (n: number, c: number, eco: number, start = 0) => w.process(n, c, eco, start, id),
+      reset: () => w.reset(id),
+      release: () => {
+        if (!returned) {
+          returned = true
+          free.push(id)
+        }
+      },
+    }
   }
+}
+const borrow = createKernelPool()
+export function kernel() {
+  return borrow(kernelModule())
 }
 export function renderInsert(buf: AudioBuffer, p: Processor, key?: AudioBuffer) {
   const w = kernel(),
@@ -133,22 +165,26 @@ export function renderInsert(buf: AudioBuffer, p: Processor, key?: AudioBuffer) 
     r = buf.getChannelData(1)
   const kl = key?.getChannelData(0),
     kr = key?.getChannelData(1)
-  w.args.set(coefficients([p], buf.sampleRate))
-  if (!key) w.args[7] = 0
-  for (let i = 0; i < l.length; i += 128) {
-    const n = Math.min(128, l.length - i)
-    for (let j = 0; j < n; j++) {
-      w.io[j] = l[i + j]
-      w.io[128 + j] = r[i + j]
-      if (kl && kr) {
-        w.io[256 + j] = kl[i + j] ?? 0
-        w.io[384 + j] = kr[i + j] ?? 0
+  try {
+    w.args.set(coefficients([p], buf.sampleRate))
+    if (!key) w.args[7] = 0
+    for (let i = 0; i < l.length; i += 128) {
+      const n = Math.min(128, l.length - i)
+      for (let j = 0; j < n; j++) {
+        w.io[j] = l[i + j]
+        w.io[128 + j] = r[i + j]
+        if (kl && kr) {
+          w.io[256 + j] = kl[i + j] ?? 0
+          w.io[384 + j] = kr[i + j] ?? 0
+        }
+      }
+      w.run(n, 1, 0)
+      for (let j = 0; j < n; j++) {
+        l[i + j] = w.io[j]
+        r[i + j] = w.io[j + 128]
       }
     }
-    w.run(n, 1, 0)
-    for (let j = 0; j < n; j++) {
-      l[i + j] = w.io[j]
-      r[i + j] = w.io[j + 128]
-    }
+  } finally {
+    w.release()
   }
 }

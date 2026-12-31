@@ -159,8 +159,8 @@ export function OutputStatus({ engine }: { engine: Engine }) {
               .incidents.slice(-5)
               .map((item, i) => (
                 <small key={i}>
-                  {item.at.toFixed(2)} s · {tr('Callback gaps')} {item.gaps} · {tr('Buffer underruns')}{' '}
-                  {item.underruns ?? '—'}
+                  {item.at.toFixed(2)} s · {item.lane} {item.stage} · {tr('Callback gaps')} {item.gaps} ·{' '}
+                  {tr('Buffer underruns')} {item.underruns ?? '—'}
                   <br />
                 </small>
               ))}
@@ -173,8 +173,24 @@ export function OutputStatus({ engine }: { engine: Engine }) {
               <div key={row.id}>
                 <small>
                   {row.id} · {row.budgetPct}% · {row.frozen ? '❄ ' : ''}
+                  {row.id !== 'Master' && !row.frozen && (
+                    <button
+                      aria-pressed={row.pinned}
+                      onClick={() => void engine.performanceAction('pin', row.id)}
+                    >
+                      {row.pinned ? '●' : '○'} Live
+                    </button>
+                  )}
+                  {row.window && (
+                    <span>
+                      {' '}
+                      · PCM p95 {row.window.p95.toFixed(1)} / p99 {row.window.p99.toFixed(1)} ms · Δ{' '}
+                      {row.window.margin?.toFixed(0) ?? '—'} ms · +{row.window.prepare} · ⚠{' '}
+                      {row.window.errors} ↻ {row.window.recovered}{' '}
+                    </span>
+                  )}
                   {row.errorDb != null ? ' Δ ' + row.errorDb.toFixed(1) + ' dB ' : ''}
-                  {row.id !== 'Master' && (
+                  {row.id !== 'Master' && !row.pinned && (
                     <button
                       onClick={() =>
                         void engine
@@ -186,7 +202,8 @@ export function OutputStatus({ engine }: { engine: Engine }) {
                       {row.frozen ? tr('Restore') : tr('Freeze')}
                     </button>
                   )}
-                  {row.stage || '—'} · μ {row.mean.toFixed(3)} · max {row.peak.toFixed(2)} ·{' '}
+                  {row.stage || '—'} · μ {row.mean.toFixed(3)} · p95 {row.p95.toFixed(3)} / p99{' '}
+                  {row.p99.toFixed(3)} · max {row.peak.toFixed(2)} ·{' '}
                   {row.invalid ? '⚠ ' + row.invalid : row.blocks}
                 </small>
               </div>

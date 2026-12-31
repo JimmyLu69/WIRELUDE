@@ -112,13 +112,37 @@ export function scoreMap(p: Project) {
           ? 'accompaniment'
           : 'melody'
   }
+  const silentAutomation = new Set<string>()
+  // A lane is inaudible over an interval only if the entire control curve is zero.
+  // A zero-valued point by itself can be the beginning of a fade.
+  function closed(points: Lane['automation'] | undefined, from: number, to: number) {
+    if (!points?.length) return false
+    if (points[0].step > from && points[0].value > 0) return false
+    let low = 0,
+      high = points.length
+    while (low < high) {
+      const mid = (high + low) >> 1
+      if (points[mid].step <= from) low = mid + 1
+      else high = mid
+    }
+    for (let i = Math.max(0, low - 1); i < points.length; i++) {
+      const a = points[i],
+        b = points[i + 1]
+      if (a.step >= to) break
+      if ((!b || b.step > from) && (a.value > 0 || b?.value)) return false
+    }
+    return true
+  }
   const live = audibleTracks(p)
   if (song) {
     const byId = new Map(song.lanes.map((l) => [l.id, l]))
     for (const l of song.lanes) {
+      const controls: Lane['automation'][] = []
       let audible = !song.lanes.some((x) => x.solo)
       for (let a: Lane | undefined = l; a; a = a.parent ? byId.get(a.parent) : undefined) {
         const control = a.vca ? byId.get(a.vca) : undefined
+        if (a.automation?.length) controls.push(a.automation)
+        if (control?.automation?.length) controls.push(control.automation)
         if (a.mute || a.volume === 0 || control?.mute || control?.volume === 0) {
           audible = false
           break
@@ -140,7 +164,13 @@ export function scoreMap(p: Project) {
           for (const n of notes) {
             const lo = Math.max(0, (n.step - c.offset) * c.stretch),
               hi = Math.min(c.length, (n.step + n.length - c.offset) * c.stretch)
-            if (hi > lo) add(id, scope, n, c.at + (c.reverse ? c.length - hi : lo), hi - lo)
+            if (hi <= lo) continue
+            const start = c.at + (c.reverse ? c.length - hi : lo)
+            if (controls.some((curve) => closed(curve, start, start + hi - lo))) {
+              silentAutomation.add(id)
+              continue
+            }
+            add(id, scope, n, start, hi - lo)
           }
         }
         const t = p.tracks.find((t) => t.id === l.source)
@@ -153,6 +183,14 @@ export function scoreMap(p: Project) {
     }
   } else for (const t of live) for (const n of t.notes) add(t.id, role(t.id), n)
   const seen = new Map<string, number>()
+  // Upper melodic line, one pitch per onset. The same bar boundaries let
+  // a candidate be compared with the source even if its phrase breaks move.
+  const melodyByBar = summary.map(() => new Map<number, number>())
+  for (const event of events) {
+    if (event.role !== 'melody') continue
+    const line = melodyByBar[event.bar]
+    line.set(event.at, Math.max(line.get(event.at) ?? -1, event.pitch))
+  }
   const sections = summary.map((b, i) => {
     const k = b.pattern.sort().join(';'),
       repeatOf = k ? seen.get(k) : undefined
@@ -162,6 +200,10 @@ export function scoreMap(p: Project) {
       seconds: round(clock.at(clock.markers[i].start)),
       chord: harmony(b.chroma, true),
       notes: b.notes,
+      melody: [...melodyByBar[i]]
+        .sort(([a], [b]) => a - b)
+        .slice(0, 16)
+        .map(([, pitch]) => pitch),
       repeatOf,
     }
   })
@@ -182,6 +224,7 @@ export function scoreMap(p: Project) {
     tempo: p.bpm,
     parts,
     sections,
+    silentAutomation: [...silentAutomation],
     audioOnlyClips: audioOnly,
     partial: partial || !!audioOnly,
   }

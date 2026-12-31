@@ -11,6 +11,10 @@ export const stageKinds = [
   'irMorph',
   'fdn',
   'tapDelay',
+  'carve',
+  'valve',
+  'oxide',
+  'transformer',
   'tapeDeck',
   'cabStack',
   'spectralMatch',
@@ -22,6 +26,103 @@ export const stageKinds = [
 export function makeStage(sr: number, p: Clocked) {
   const k = p.kind,
     mix = p.amount
+  // Stereo-linked spectral dynamics. Recombining the one-pole differences
+  // at unity gives the dry input; only bins carrying energy on both sides duck.
+  if (k === 'carve') {
+    const cuts = [65, 130, 260, 550, 1150, 2800, 7200].map((hz) => 1 - Math.exp((-6.283185 * hz) / sr))
+    const history = new Float64Array(32),
+      control = new Float64Array(8),
+      programme = new Float64Array(8),
+      gain = new Float64Array(8).fill(1)
+    const attack = 1 - Math.exp(-1000 / (sr * (p.attack ?? 6))),
+      release = 1 - Math.exp(-1000 / (sr * (p.release ?? 130)))
+    const floor = 10 ** ((p.threshold ?? -36) / 20),
+      depth = p.depth ?? 0.68
+    const weights = p.bands?.map((v) => Math.min(1, Math.max(0, Math.abs(v) / 12))) ?? [
+      1, 1, 1, 1, 1, 1, 1, 1,
+    ]
+    function component(c: number, j: number, v: number) {
+      const at = c * 8 + j
+      history[at] = j === 7 ? v : history[at] + cuts[j] * (v - history[at])
+      return history[at] - (j ? history[at - 1] : 0)
+    }
+    return (L: Float32Array, R: Float32Array, n: number, KL?: Float32Array, KR?: Float32Array) => {
+      for (let i = 0; i < n; i++) {
+        let a = 0,
+          b = 0
+        for (let j = 0; j < 8; j++) {
+          const l = component(0, j, L[i]),
+            r = component(1, j, R[i])
+          const dry = Math.max(Math.abs(l), Math.abs(r))
+          const side = KL
+            ? Math.max(Math.abs(component(2, j, KL[i])), Math.abs(component(3, j, KR?.[i] ?? KL[i])))
+            : dry
+          control[j] += (side - control[j]) * (side > control[j] ? attack : release)
+          programme[j] += (dry - programme[j]) * (dry > programme[j] ? attack : release)
+          const over = Math.max(0, control[j] - floor)
+          const coverage = programme[j] / (programme[j] + floor * 0.5)
+          const target = 1 - (depth * weights[j] * coverage * over) / (over + floor + 0.35 * programme[j])
+          gain[j] += (target - gain[j]) * (target < gain[j] ? attack : release)
+          a += l * gain[j]
+          b += r * gain[j]
+        }
+        L[i] += mix * (a - L[i])
+        R[i] += mix * (b - R[i])
+      }
+    }
+  }
+  if (k === 'valve' || k === 'oxide' || k === 'transformer') {
+    // Two substeps for each nonlinear transfer, linear interpolation and a
+    // three-point decimator. Bias, transformer memory and tape recovery differ.
+    const drive = 10 ** ((p.gain ?? 6) / 20),
+      colour = p.depth ?? 0.5,
+      bias = ((p.shape ?? 0.64) - 0.5) * 1.12
+    const v = k === 'valve',
+      tape = k === 'oxide'
+    const bass = 1 - Math.exp((-Math.PI * 110) / sr),
+      lp = 1 - Math.exp((-Math.PI * (19000 - 11000 * colour)) / sr),
+      dc = 1 - Math.exp((-Math.PI * 12) / sr)
+    const slow = 1 - Math.exp((-Math.PI * 24) / sr),
+      bleed = (p.crosstalk ?? 0.1) * 0.07
+    const lo = [0, 0],
+      hi = [0, 0],
+      h = [0, 0],
+      last = [0, 0],
+      prior = [0, 0],
+      offset = [0, 0],
+      power = [0, 0]
+    const sub = (c: number, s: number) => {
+      lo[c] += bass * (s - lo[c])
+      power[c] += slow * (Math.abs(s) - power[c])
+      const x =
+        (drive * (s + lo[c] * colour * (tape ? 0.28 : 0.14))) / (1 + power[c] * colour * (v ? 0.8 : 0.36))
+      h[c] += lp * (x - h[c])
+      let y = v
+        ? Math.tanh(x + bias) - Math.tanh(bias)
+        : tape
+          ? Math.tanh(h[c] + 0.18 * colour * (x - h[c]) + bias * 0.08) - Math.tanh(bias * 0.08)
+          : 0.74 * Math.tanh(x) + 0.26 * Math.tanh(x + colour * (h[c] - x) * 0.9)
+      hi[c] += lp * (y - hi[c])
+      y += colour * (hi[c] - y)
+      offset[c] += dc * (y - offset[c])
+      return (y - offset[c]) / Math.max(0.2, drive ** 0.76)
+    }
+    return (L: Float32Array, R: Float32Array, n: number) => {
+      for (let i = 0; i < n; i++) {
+        const a = L[i],
+          b = R[i]
+        for (let c = 0; c < 2; c++) {
+          const d = c ? b : a,
+            x = d + bleed * (c ? a : b)
+          const mid = sub(c, 0.5 * (prior[c] + x)),
+            end = sub(c, x)
+          ;(c ? R : L)[i] = d + mix * ((last[c] + mid * 2 + end) * 0.25 - d)
+          last[c] = end
+          prior[c] = x
+        }
+      }
+    }
+  }
   if (k === 'tapeDeck' || k === 'cabStack' || k === 'vocalShift') {
     const size = 1 << 15,
       mask = size - 1,

@@ -114,6 +114,8 @@ export function develop(
     const music = line ?? phrase
     const rhythm = role === 'rhythm' || track === 'drums'
     let eligible = 0
+    let counterAt = -Infinity,
+      counterPitch = 55 + ((scope.seed ?? 0) % 3)
     const matches = (n: PerformanceNote) =>
       !rhythm ||
       ((!scope.drumKeys?.length || scope.drumKeys.includes(n.pitch)) &&
@@ -165,6 +167,88 @@ export function develop(
               n.velocity * Math.min(1, 0.65 + Math.max(0, pos - lo) / 32) * (0.96 + 0.02 * (seed % 3)),
             ),
           }
+        } else if (direction === 'counterline') {
+          if (!rhythm && n.step !== counterAt) {
+            counterAt = n.step
+            const delay = pattern ? 2 : (beat * 0.5) / stretch
+            const step = n.step + delay
+            const chord =
+              score.music.changes.find((c) => c.start <= pos && pos < c.end)?.chord ??
+              score.sections[m.bar].chord?.name
+            const bass = toneNames.indexOf(chord?.match(/^[A-G][♯♭]?/)?.[0] ?? '')
+            const allowed =
+              bass >= 0
+                ? [0, /^[A-G][♯♭]?m(?!aj)/.test(chord!) ? 3 : 4, 7].map((x) => (x + bass) % 12)
+                : root >= 0
+                  ? scale.map((x) => (root + x) % 12)
+                  : [n.pitch % 12]
+            const motive = score.music.melody[0]?.contour ?? []
+            const direction = Math.sign(motive[(i + seed) % Math.max(1, motive.length)] ?? (i % 2 ? -1 : 1))
+            const target = counterPitch - direction * (2 + (seed % 3))
+            const choices = Array.from({ length: 17 }, (_, k) => 48 + k).filter(
+              (p) => allowed.includes(p % 12) && !used.has(step + '/' + p),
+            )
+            const pitch = choices.sort((a, b) => Math.abs(a - target) - Math.abs(b - target))[0]
+            const length = pattern
+              ? Math.min(2, Math.floor(to - step))
+              : Math.min((beat * 0.65) / stretch, to - step)
+            if (pitch != null && length >= (pattern ? 1 : 0.05)) {
+              out.push({ pitch, step, length, velocity: Math.max(0.02, Math.min(0.64, n.velocity * 0.72)) })
+              counterPitch = pitch
+              used.add(step + '/' + pitch)
+            }
+          }
+        } else if (
+          direction === 'build' ||
+          direction === 'tension' ||
+          direction === 'drive' ||
+          direction === 'space' ||
+          direction === 'release' ||
+          direction === 'resolve'
+        ) {
+          const off = phase % 1 !== 0
+          const density =
+            direction === 'build'
+              ? progress
+              : direction === 'drive'
+                ? 0.55
+                : direction === 'tension'
+                  ? 0.32
+                  : 0
+          if (direction === 'space' && (i + seed) % 3 === 0 && (phase !== 0 || !rhythm)) continue
+          if (direction === 'resolve' && rhythm && progress > 0.67 && off) continue
+          const gain =
+            direction === 'resolve'
+              ? 1 - 0.58 * progress
+              : direction === 'space'
+                ? 0.9
+                : direction === 'release'
+                  ? 0.84
+                  : direction === 'build'
+                    ? 0.77 + 0.4 * progress
+                    : direction === 'drive'
+                      ? off
+                        ? 1.11
+                        : 0.96
+                      : 0.92 + 0.21 * progress
+          note = { ...n, velocity: Math.max(0.01, Math.min(1, n.velocity * gain)) }
+          if (rhythm && density > 0 && ((i * 47 + seed * 13) % 101) / 101 < density) {
+            const step = n.step + (pattern ? 1 : (beat * 0.25) / stretch)
+            const length = pattern ? 1 : Math.min(0.5, (0.25 * beat) / stretch)
+            if (step + length <= to && !used.has(step + '/' + n.pitch)) {
+              out.push({ pitch: n.pitch, step, length, velocity: Math.max(0.02, n.velocity * 0.49) })
+              used.add(step + '/' + n.pitch)
+            }
+          }
+          if (!rhythm && direction === 'tension' && role === 'accompaniment' && phase === 0 && n.pitch < 90) {
+            const pitch = n.pitch + (seed % 2 ? 2 : 1)
+            if (!used.has(n.step + '/' + pitch)) {
+              out.push({ ...n, pitch, velocity: Math.max(0.02, n.velocity * 0.29) })
+              used.add(n.step + '/' + pitch)
+            }
+          }
+          if (!pattern && direction === 'release' && off && n.step + n.length + 0.055 <= to)
+            note.step += 0.055
         } else if (direction === 'sparser') {
           if ((i + seed) % 3 === 0 && (phase !== 0 || phrase.length < 4)) continue
         } else if (direction === 'denser') {

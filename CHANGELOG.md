@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## [2.6.2] - 2026-12-31
+
+**Hear what changed, down to the bar.** [Walkthrough and verification](docs/2.6.2.md) · [Agent guide](docs/agents.md)
+
+- Fix seven regressions affecting protected passages, bilingual bar ranges, sidechain isolation, unsupported snare effects, string slides, sampled dizi bends and interrupted streams.
+- Preview the edit plan with `wirelude_plan`. Compare phrase contours, harmony and density, then listen at the point of greatest change. Review instruction checks, mix quality and local preferences separately.
+- Play continuous expression on recorded instruments. Switch between dizi vibrato and flutter tongue with velocity. Combine your own velocity layers, round robins and recorded transitions.
+- Give drums and lead room with keyed multiband processing. Try tube, tape and transformer color, four optional measured rooms and loudness-matched insert comparisons. Check playback against export on short timelines.
+- Recover after a missing sample, inspect window timing and keep selected tracks live. Share identical audio windows and isolate the processing state of each strip.
+- Rate a local reference against a lane or full mix in a randomized listening test. Run the expanded English and Chinese benchmarks and short wide-session tests independently.
+
+在「制作 → 版本」试试“保留主旋律，第 5 到第 8 小节把贝斯降低 3 dB”。检查范围后，等响试听变化最大的片段。新版也加入实录乐器表情、逐插槽对比、流式故障恢复和参考音频盲听。自动评测与真人投票分别统计。
+
 ## [2.6.1] - 2026-12-31
 
 **Protect a passage, hear the alternatives, and take the score into a game.** [Walkthrough and limits](docs/2.6.1.md) · [MCP examples](docs/agents.md)
@@ -271,6 +284,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.6.2]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.2
 [2.6.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.1
 [2.6.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.0
 [2.5.0]: docs/2.5.md

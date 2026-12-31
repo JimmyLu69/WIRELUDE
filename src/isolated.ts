@@ -22,6 +22,12 @@ export async function isolated(id: SetId) {
     })
   })
   const pkg = await (await inspectBank(files)).load(0)
-  pkg.map.name = id + ' · ' + row.license
+  // Correct each take with its measured fundamental before transposing.
+  // Retain the recorded vibrato around that centre.
+  for (const zone of pkg.map.zones) {
+    const take = row.zones.find((t) => t.root === zone.root && t.rr === zone.order)
+    if (take) zone.cents += Math.round((take.root - take.tuning) * 1000) / 10
+  }
+  pkg.map.name = id + ' · A440 · ' + row.license
   return installBank(pkg)
 }

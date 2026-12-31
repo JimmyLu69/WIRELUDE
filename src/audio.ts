@@ -452,9 +452,10 @@ export class Engine {
       next ? (buffer, end) => next(buffer, this.run ? position(this.run, end) : 0) : undefined,
     )
   }
-  async performanceAction(action: 'freeze' | 'restore', lane: string) {
+  async performanceAction(action: 'freeze' | 'restore' | 'pin', lane: string) {
     const r = this.run
     if (!r?.live || r.pending) return false
+    if (action === 'pin') return r.live.pin(lane)
     const p = r.project,
       valid = () => r === this.run && r.project === p && !r.pending
     const cursor = (t: number) => position(r, t)
@@ -464,12 +465,20 @@ export class Engine {
   }
   private lastFaults = 0
   private reliefUntil = 0
-  private incidents: { at: number; gaps: number; underruns?: number; clock?: number }[] = []
+  private incidents: {
+    lane?: string
+    stage?: string
+    step?: number
+    at: number
+    gaps: number
+    underruns?: number
+    clock?: number
+  }[] = []
   private preferLive = false
   performanceLog() {
     return {
       racks: this.run?.live?.diagnostics() ?? [],
-      economy: this.preferLive || performance.now() < this.reliefUntil,
+      economy: this.run?.live?.reduced || this.preferLive || performance.now() < this.reliefUntil,
       incidents: this.incidents.slice(),
     }
   }
@@ -482,7 +491,11 @@ export class Engine {
         faults > this.lastFaults ||
         (reading.clock !== undefined && reading.clock < 0.94 && now >= this.reliefUntil)
       ) {
+        const top = this.run.live.diagnostics()[0]
         this.incidents.push({
+          lane: top?.id,
+          stage: top?.stage,
+          step: this.getStep(),
           at: this.ctx!.currentTime,
           gaps: reading.gaps,
           underruns: reading.underruns,

@@ -1,7 +1,7 @@
 import { clockStage } from './stage-clock.ts'
 import { makeStage, stageKinds } from './stage-dsp.ts'
 import { makeSpace, rooms } from './studio-dsp.ts'
-import { coefficients, kernelModule, kernelKinds } from './kernel.ts'
+import { coefficients, kernelModule, kernelKinds, createKernelPool } from './kernel.ts'
 import { curveValue, type Conductor } from './conductor.ts'
 import type { Lane, Processor } from './production.ts'
 
@@ -50,24 +50,27 @@ function controls(l: Lane, vca: Lane | undefined, clock: Conductor) {
 // Two fixed banks let us change a live insert without a discontinuity or
 // allocating backing stores in process(). Timing is in render frames.
 const source = `
+const borrow=(${createKernelPool.toString()})()
 const stageFactory=${makeStage.toString()}
 const roomFactory=${makeSpace.toString()}
+let stripe=0
 class WLStrip extends AudioWorkletProcessor{
  constructor({processorOptions:{mod}}){
  super()
  this.banks=[]
  for(let i=0;i<2;i++){
- const w=new WebAssembly.Instance(mod).exports
- this.banks.push({w,rooms:[],l:new Float32Array(w.memory.buffer,w.samples(),128),r:new Float32Array(w.memory.buffer,w.samples()+512,128),io:new Float32Array(w.memory.buffer,w.samples(),512),params:new Float32Array(w.memory.buffer,w.params(),384),n:0})
+ const w=borrow(mod)
+ this.banks.push({w,rooms:[],l:w.io.subarray(0,128),r:w.io.subarray(128,256),io:w.io,params:w.args,n:0})
  }
  this.bank=0;this.active=false;this.left=this.right=this.send=0;this.fade=0;this.ms=Math.ceil(sampleRate*.008)
  this.peak=0;this.elapsed=0;this.count=0;this.bad=0;this.hot='';this.hotTime=0
  this.time=typeof performance!=='undefined'&&performance.now?()=>performance.now():()=>Date.now()
- this.eco=false;this.at=0;this.pending=null;this.f=null
- this.port.onmessage=({data})=>{if(data.stop)this.dead=true;else if(data.eco!==undefined)this.eco=data.eco;else{
+ this.stripe=(stripe++*53)&255
+ this.hist=new Uint16Array(257);this.eco=false;this.at=0;this.pending=null;this.f=null
+ this.port.onmessage=({data})=>{if(data.stop){this.dead=true;for(const b of this.banks)b.w.release()}else if(data.eco!==undefined)this.eco=data.eco;else{
  if(data.fx!==this.prepared){
   this.prepared=data.fx
-  this.rooms=data.rooms.map(item=>({at:item.at,render:(item.stage?stageFactory:roomFactory)(sampleRate,item.fx),kind:item.fx.kind}))
+  this.rooms=data.rooms.map(item=>({at:item.at,external:!!item.fx.key,render:(item.stage?stageFactory:roomFactory)(sampleRate,item.fx),kind:item.fx.kind}))
  }
  data.rooms=this.rooms
  this.pending=data
@@ -98,13 +101,13 @@ class WLStrip extends AudioWorkletProcessor{
  let start=0
  for(let idx=0;idx<b.rooms.length;idx++){
  const room=b.rooms[idx]
- if(room.at>start)b.w.process(n,room.at,+this.eco,start)
+ if(room.at>start)b.w.run(n,room.at,+this.eco,start)
  const stamp=this.count%16===0?this.time():-1
- room.render(b.l,b.r,n,keyL,keyR,(currentFrame-this.at)/sampleRate)
+ room.render(b.l,b.r,n,room.external?keyL:undefined,room.external?keyR:undefined,(currentFrame-this.at)/sampleRate)
  if(stamp>=0){const duration=this.time()-stamp;if(duration>this.hotTime){this.hotTime=duration;this.hot=room.kind}}
  start=room.at+1
  }
- if(b.n>start)b.w.process(n,b.n,+this.eco,start)
+ if(b.n>start)b.w.run(n,b.n,+this.eco,start)
  }
  process(inputs,outputs){
  const l=outputs[0][0],r=outputs[0][1],n=l.length
@@ -117,25 +120,34 @@ class WLStrip extends AudioWorkletProcessor{
  this.fill(b,input[0],input[1]||input[0],key[0],key[1]||key[0],n)
  if(this.fade)this.fill(next,input[0],input[1]||input[0],key[0],key[1]||key[0],n)
  const f=this.f,changing=this.fade>0
+ let tick=f?((currentFrame-this.at)%this.frames+this.frames)%this.frames:0
+ const step=f?(f.length/3-1)/this.frames:0
  for(let i=0;i<n;i++){
  if(f){
- const x=(((currentFrame+i-this.at)%this.frames+this.frames)%this.frames)/this.frames*(f.length/3-1)
- const j=Math.floor(x)*3,q=x-Math.floor(x)
+ const x=tick*step, k=x|0,j=k*3,q=x-k
+ if(++tick>=this.frames)tick=0
  this.left+=.01*(f[j]+(f[j+3]-f[j])*q-this.left)
  this.right+=.01*(f[j+1]+(f[j+4]-f[j+1])*q-this.right)
  this.send+=.01*(f[j+2]+(f[j+5]-f[j+2])*q-this.send)
  }
  const a=changing?this.fade/this.ms:1
- l[i]=(b.io[i]*a+next.io[i]*(1-a))*this.left
- r[i]=(b.io[i+128]*a+next.io[128+i]*(1-a))*this.right
+ l[i]=(changing?b.l[i]*a+next.l[i]*(1-a):b.l[i])*this.left
+ r[i]=(changing?b.r[i]*a+next.r[i]*(1-a):b.r[i])*this.right
  if(!Number.isFinite(l[i])||!Number.isFinite(r[i])){l[i]=r[i]=0;this.bad++}
  if(outputs.length>1){outputs[1][0][i]=l[i]*this.send;outputs[1][1][i]=r[i]*this.send}
  if(this.fade>0&&!--this.fade)this.bank=1-this.bank
  }
  const ms=Math.max(0,this.time()-begin)
  this.peak=Math.max(this.peak,ms);this.elapsed+=ms
- if(++this.count===256){
- this.port.postMessage({mean:this.elapsed/256,peak:this.peak,invalid:this.bad,stage:this.hot,stageMs:this.hotTime})
+ this.hist[Math.min(256,Math.ceil(ms*64))]++
+ if(++this.count>=32 && ((currentFrame/128)&255)===this.stripe){
+ let sum=0,p95=0,p99=0
+ for(let i=0;i<257;i++){
+   const prev=sum;sum+=this.hist[i];this.hist[i]=0
+   if(prev<this.count*.95&&sum>=this.count*.95)p95=i/64
+   if(prev<this.count*.99&&sum>=this.count*.99)p99=i/64
+ }
+ this.port.postMessage({blocks:this.count,mean:this.elapsed/this.count,p95,p99,peak:this.peak,invalid:this.bad,stage:this.hot,stageMs:this.hotTime})
  this.count=this.peak=this.elapsed=this.bad=this.hotTime=0;this.hot=''
  }
  return true
@@ -179,7 +191,7 @@ export class LiveRack {
       this.waiters.add(ready)
     })
   }
-  timing = { mean: 0, peak: 0, invalid: 0, stage: '', stageMs: 0, blocks: 0 }
+  timing = { mean: 0, p95: 0, p99: 0, peak: 0, invalid: 0, stage: '', stageMs: 0, blocks: 0 }
   private last = ''
   private lastFx = ''
   private outstanding: Float32Array | undefined
@@ -204,7 +216,7 @@ export class LiveRack {
       this.timing = {
         ...data,
         invalid: this.timing.invalid + data.invalid,
-        blocks: this.timing.blocks + 256,
+        blocks: this.timing.blocks + data.blocks,
         stage: data.stage || this.lastFxKinds,
       }
     }

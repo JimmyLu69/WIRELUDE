@@ -1,6 +1,8 @@
 import { chromium } from 'playwright'
 import { build } from 'esbuild'
 import assert from 'node:assert/strict'
+const tracks = Number(process.argv.find((x) => x.startsWith('--tracks='))?.split('=')[1] ?? 32)
+assert.ok([32, 64, 128].includes(tracks))
 const seconds = Number(process.argv[2] || 3600)
 assert.ok(Number.isFinite(seconds) && seconds >= 2)
 const bundle = await build({
@@ -43,12 +45,12 @@ try {
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
   page.on('console', (msg) => console.log(msg.text()))
   const result = await page.evaluate(
-    async ({ seconds, stream }) => {
+    async ({ seconds, stream, tracks }) => {
       const { Engine, demoProject, makeLane, makeClip, kernel, coefficients } = window.rig
       const p = demoProject()
-      const lanes = Array.from({ length: 32 }, (_, i) => ({
+      const lanes = Array.from({ length: tracks }, (_, i) => ({
         ...makeLane('guitar'),
-        volume: 0.014,
+        volume: (0.014 * 32) / tracks,
         automation: [
           { step: 0, value: 0.45 },
           { step: 12, value: 1 },
@@ -88,6 +90,7 @@ try {
         if (j >= 300) costs.push(performance.now() - t)
       }
       costs.sort((a, b) => a - b)
+      for (const k of blocks) k.release()
       const e = new Engine()
       await e.play(structuredClone(p))
       const ctx = e.audioContext()
@@ -100,7 +103,8 @@ try {
         JSON.stringify({
           seconds,
           baseline,
-          kernel32P99ms: costs[989],
+          tracks,
+          kernelP99ms: costs[989],
           render: e.getRenderStatus(),
           baseLatency: ctx.baseLatency,
         }),
@@ -137,7 +141,7 @@ try {
         if (status.truePeak > 0) positive++
         if (status.warning) warnings++
         if (updates % 3 === 0) {
-          const lane = lanes[updates % 32]
+          const lane = lanes[updates % tracks]
           lane.pan = Math.sin(updates * 0.63) * 0.52
           lane.chain[0].threshold = -12 - 6 * (updates % 2)
           lane.automation[0].value = 0.65 + 0.2 * Math.cos(updates)
@@ -170,17 +174,17 @@ try {
       await ctx.close()
       return report
     },
-    { seconds, stream: process.argv.includes('--stream') },
+    { seconds, tracks, stream: process.argv.includes('--stream') },
   )
   if (process.argv.includes('--stream')) {
-    assert.ok(result.render.stream.windows >= 96)
+    assert.ok(result.render.stream.windows >= tracks * 3)
     assert.equal(result.render.stream.late, 0)
     assert.equal(result.render.stream.errors, 0)
   }
   console.log(JSON.stringify(result))
   assert.ok(result.positive >= 0.97 * result.updates && result.peak < 1)
   assert.equal(result.warnings, 0)
-  assert.equal(result.render.renders, 32)
+  assert.equal(result.render.renders, tracks)
   assert.equal(result.render.mode, 'stems')
   assert.equal(result.status.rate, 48000)
   assert.equal(result.gaps, 0)

@@ -59,7 +59,7 @@ export function createHandler(directory: string, web?: RequestListener, harness?
   let asking = false
   let lastMcp: { version: string; tools: number; at: number } | undefined
   function capabilities() {
-    return { version: appVersion, tools: 40, lastMcp }
+    return { version: appVersion, tools: 41, lastMcp }
   }
   let game: { state: number; hp: number; phase: number; intensity: number; at: number } | undefined
   function broadcast(data: unknown, event?: string) {

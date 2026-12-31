@@ -164,6 +164,7 @@ export type RenderOptions = {
   rate?: number
   onLane?: (lane: Lane, b: AudioBuffer) => void
   inspect?: Diagnostic[]
+  onInsert?: (id: string, index: number, b: AudioBuffer, key?: AudioBuffer, done?: boolean) => void
   lane?: string
   rawLane?: boolean
   window?: { start: number; frames: number; mix?: boolean }
@@ -244,6 +245,7 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
       if (fx.bypass) continue
       await deadline()
       const t = performance.now()
+      opts.onInsert?.(id, i, b, fx.key ? keys.get(fx.key) : undefined, false)
       const pad = latencyFrames(fx)
       const work = pad ? stereo(b.length + pad, b.sampleRate) : b
       if (pad) for (let ch = 0; ch < 2; ch++) work.copyToChannel(b.getChannelData(ch), ch)
@@ -256,6 +258,7 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
       if (pad) for (let ch = 0; ch < 2; ch++) b.getChannelData(ch).set(work.getChannelData(ch).subarray(pad))
       if (fx.space && fx.amount) await convolve(b, roomIR(decode, fx.space), fx)
       if (fx.ir && fx.amount) await convolve(b, await decodeSample(decode, fx.ir), fx)
+      opts.onInsert?.(id, i, b, fx.key ? keys.get(fx.key) : undefined, true)
       opts.inspect?.push(inspectSignal(id + '/' + (i + 1) + ' ' + fx.kind, b, performance.now() - t))
     }
     return b

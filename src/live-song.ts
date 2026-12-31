@@ -178,17 +178,35 @@ export class LiveSong {
   private comparisons = new Map<string, number>()
   private preparing = false
   private nextAttempt = 0
+  private pinned = new Set<string>()
+  pin(id: string) {
+    if (!this.strips.has(id) || this.cached.has(id)) return false
+    if (this.pinned.has(id)) this.pinned.delete(id)
+    else this.pinned.add(id)
+    this.strips.get(id)!.rack.quality(this.eco && !this.pinned.has(id))
+    return true
+  }
   diagnostics() {
     const list = Array.from(this.strips, ([id, s]) => ({
       id,
       ...s.rack.timing,
+      pinned: this.pinned.has(id),
+      window: s.stream?.metrics(),
       frozen: this.cached.has(id),
       errorDb: this.comparisons.get(id),
     }))
-    if (this.master) list.push({ id: 'Master', ...this.master.timing, frozen: false, errorDb: undefined })
+    if (this.master)
+      list.push({
+        id: 'Master',
+        pinned: false,
+        window: undefined,
+        ...this.master.timing,
+        frozen: false,
+        errorDb: undefined,
+      })
     return list
       .map((x) => ({ ...x, budgetPct: blockBudget(x.mean, this.ctx.sampleRate) }))
-      .sort((a, b) => b.mean - a.mean)
+      .sort((a, b) => b.mean + b.p99 * 0.15 - (a.mean + a.p99 * 0.15))
   }
   async restore(p: Project, id: string, position: (t: number) => number, valid: () => boolean) {
     const cached = this.cached.get(id)
@@ -230,6 +248,7 @@ export class LiveSong {
         d.blocks &&
         l &&
         !d.frozen &&
+        !d.pinned &&
         l.source !== 'group' &&
         !l.locked &&
         !l.frozen &&
@@ -261,11 +280,20 @@ export class LiveSong {
       this.preparing = false
     }
   }
+  get reduced() {
+    return this.eco
+  }
+  private budgetHold = 0
   quality(eco: boolean) {
+    // Reserve capacity for the output guard, scheduler and upstream nodes.
+    let total = 0
+    for (const s of this.strips.values()) total += s.rack.timing.mean
+    if (total > (128000 / this.ctx.sampleRate) * 0.56) this.budgetHold = this.ctx.currentTime + 6
+    eco = eco || this.ctx.currentTime < this.budgetHold
     if (this.eco === eco) return
     this.eco = eco
     this.master?.quality(eco)
-    for (const s of this.strips.values()) s.rack.quality(eco)
+    for (const [id, s] of this.strips) s.rack.quality(eco && !this.pinned.has(id))
   }
   private dead = false
   stats = { windows: 0, late: 0, errors: 0, cacheHits: 0 }
@@ -374,6 +402,11 @@ export class LiveSong {
       lanes.map((l) => [l.id, l.parent, l.send, keyOf(splitInserts(l).live)]),
     ])
     const streamed = streamSong(p)
+    if (streamed && lanes.length >= 96 && !this.changes) {
+      this.budgetHold = this.ctx.currentTime + 12
+      this.quality(true)
+    }
+    const siblings = new Map<string, Map<number, Promise<AudioBuffer>>>()
     const pending = new Map<string, { buffer?: AudioBuffer; stream?: StemStream; key: string }>()
     const prime = clock.at(((position(this.ctx.currentTime) % span) + span) % span)
     for (const l of lanes) {
@@ -396,7 +429,21 @@ export class LiveSong {
         },
       }
       if (streamed && !printing.has(l.id)) {
-        const stream = new StemStream(this.ctx, one, l.id, duration, this.stats, this.patterns)
+        // Only dry, immutable sibling recordings in this sync may share PCM.
+        // Pan, gain, sends, dynamics and all worklet state remain per-lane.
+        let shared: Map<number, Promise<AudioBuffer>> | undefined
+        if (
+          inputs.length === 1 &&
+          !l.bank &&
+          !l.pack &&
+          !l.frozen &&
+          !l.clips.some((c) => c.samples.length)
+        ) {
+          const dry = signature(p, { ...l, id: '', clips: l.clips.map((c) => ({ ...c, id: '' })) })
+          shared = siblings.get(dry) ?? new Map()
+          siblings.set(dry, shared)
+        }
+        const stream = new StemStream(this.ctx, one, l.id, duration, this.stats, this.patterns, shared)
         await stream.prime(prime)
         if (this.dead || !valid()) return
         pending.set(l.id, { stream, key })
@@ -415,7 +462,7 @@ export class LiveSong {
     // its last strip is connected. Reserve this lead only during graph startup.
     const cold = streamed && !this.changes && pending.size >= 16
     const lead = cold
-      ? Math.min(0.24, 0.075 + 0.0015 * pending.size + (this.ctx.baseLatency || 0))
+      ? Math.min(0.5, 0.085 + 0.0025 * pending.size + (this.ctx.baseLatency || 0))
       : streamed
         ? 0.075
         : 0.025
@@ -426,6 +473,7 @@ export class LiveSong {
       if (!byId.has(id)) {
         this.drop(s, t)
         this.strips.delete(id)
+        this.pinned.delete(id)
       }
     if (routing !== this.route) {
       for (const d of this.links.values()) d.disconnect()
@@ -500,7 +548,7 @@ export class LiveSong {
     this.master.set(master, clock, t, clock.at(step), lookup(), ir)
     const first = !this.changes
     this.route = routing
-    if (first && this.ctx.state === 'running') {
+    if (first && (this.ctx.state === 'running' || 'startRendering' in this.ctx)) {
       await Promise.all([
         this.master.configured(),
         ...[...this.strips.values()].map((s) => s.rack.configured()),

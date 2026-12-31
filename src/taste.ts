@@ -1,7 +1,7 @@
 import type { Project, Edit } from './types.ts'
 import { initialSong, makeClip, makeLane, sourceNotes } from './production.ts'
 import { applyEdits } from './core.ts'
-import { changes } from './cherry.ts'
+import { changes, noteView } from './cherry.ts'
 const prefKey = 'wirelude.choices.1'
 type Taste = { enabled: boolean; votes: Record<string, number> }
 export function taste(): Taste {
@@ -14,27 +14,53 @@ export function taste(): Taste {
 export function storeTaste(x: Taste) {
   localStorage.setItem(prefKey, JSON.stringify(x))
 }
-function features(a: Project, b: Project) {
+export function features(a: Project, b: Project) {
   const active = new Set<string>()
   for (const t of b.tracks) {
     const base = a.tracks.find((v) => v.id === t.id)!
     if (base.wave !== t.wave) active.add(t.id + ' · ' + t.wave)
     if (t.volume !== base.volume) active.add(t.id + (base.volume > t.volume ? ' −dB' : ' +dB'))
   }
-  const touched = new Set<string>()
-  for (const x of changes(a, b)) {
-    if (x.pitch == null) continue
-    const k = x.lane ?? x.track
-    const name = b.production?.timeline?.lanes.find((v) => v.id === k)?.source ?? x.track
-    touched.add(name)
+  const touched = new Map<string, { count: number; trim: number; velocity: number; length: number }>()
+  for (const x of noteView(a, changes(a, b))) {
+    if (!x.movement) continue
+    const lane = b.production?.timeline?.lanes.find((l) => l.id === x.lane)
+    const name = x.track === 'project' ? (lane?.from ?? lane?.source ?? 'voice') : x.track
+    const v = touched.get(name) ?? { count: 0, trim: 0, velocity: 0, length: 0 }
+    for (const k of ['count', 'trim', 'velocity', 'length'] as const) v[k] += x.movement[k]
+    touched.set(name, v)
   }
-  for (const key of touched) active.add(key + ' · MIDI')
+  for (const [key, v] of touched) {
+    let named = false
+    for (const [field, up, down] of [
+      ['count', 'denser', 'sparser'],
+      ['trim', '+dB', '−dB'],
+      ['velocity', 'accent', 'soften'],
+      ['length', 'sustain', 'shorter'],
+    ] as const) {
+      if (Math.abs(v[field]) < 1e-6) continue
+      active.add(key + ' · ' + (v[field] > 0 ? up : down))
+      named = true
+    }
+    if (!named) active.add(key + ' · phrasing')
+  }
   for (const lane of b.production?.timeline?.lanes ?? []) {
     const before = a.production?.timeline?.lanes.find((v) => v.id === lane.id)
     if (!before || before.source !== lane.source || before.style !== lane.style)
       active.add((lane.pack ?? lane.source) + ' · ' + lane.style)
     if (!before || lane.volume !== before.volume)
       active.add(lane.source + ((before?.volume ?? 1) > lane.volume ? ' −dB' : ' +dB'))
+    if (before && before.pan !== lane.pan)
+      active.add(lane.source + (Math.abs(lane.pan) > Math.abs(before.pan) ? ' · wider' : ' · centre'))
+    if (before && before.room !== lane.room)
+      active.add(lane.source + (lane.room > before.room ? ' · room +' : ' · room −'))
+    if (before && before.bank?.name !== lane.bank?.name && lane.bank)
+      active.add(lane.source + ' · ' + lane.bank.name)
+    for (const [i, f] of lane.chain.entries()) {
+      const prev = before?.chain[i]
+      if (!f.bypass && f.kind === prev?.kind && prev.amount !== f.amount)
+        active.add(f.kind + (f.amount > prev.amount ? ' · wet' : ' · dry'))
+    }
     for (const f of lane.chain)
       if (!f.bypass && !before?.chain.some((v) => v.kind === f.kind && !v.bypass))
         active.add('FX · ' + f.kind)

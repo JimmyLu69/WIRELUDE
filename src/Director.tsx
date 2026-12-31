@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { audioOpinion, auditionPlan, checkRepair, type Listening } from './ear.ts'
 import { word as w } from './StudioTools.tsx'
 import { renderSong } from './song-render.ts'
@@ -36,6 +36,19 @@ function Readout({ r }: { r: Listening }) {
             {w('Breath', '换气')} {v.breath} · {w('Articulation', '演奏法')} {v.technique}
           </small>
         ))}
+      <small>
+        {w('Measured stems', '已分析分轨')} · {r.coverage.measured.join(' / ') || '—'}
+      </small>
+      {!!r.coverage.omitted.length && (
+        <small>
+          {w('Not measured', '未测量')} · {r.coverage.omitted.join(' / ')}
+        </small>
+      )}
+      {!!r.coverage.silent.length && (
+        <small>
+          {w('Silent', '静音')} · {r.coverage.silent.join(' / ')}
+        </small>
+      )}
       {r.mask && (
         <small>
           {w('Masking risk', '遮蔽风险')} · {r.mask.a} × {r.mask.b} · {r.mask.hz} Hz · {r.mask.seconds}s ·{' '}
@@ -62,8 +75,11 @@ export function Director({ p, idea, stage, run, listen }: DeskProps & { idea: st
     [url, endpoint] = useState(''),
     [key, password] = useState(''),
     [advice, comment] = useState('')
+  const generation = useRef(0)
   useEffect(() => {
+    generation.current++
     put([])
+    pair(undefined)
     set(undefined)
   }, [idea, style, p])
   function describe() {
@@ -82,12 +98,12 @@ export function Director({ p, idea, stage, run, listen }: DeskProps & { idea: st
             .join(' · '),
         )
         .join(' → ')
-    } catch {
-      return ''
+    } catch (e) {
+      return (e as Error).message
     }
   }
   const [matched, pair] = useState<{ project: Project; buffers: AudioBuffer[] }>()
-  async function compare(q: Project, index: number) {
+  async function compare(q: Project, index: number, focus?: number) {
     let buffers = matched?.project === q ? matched.buffers : undefined
     if (!buffers) {
       buffers = [await renderSong(p), await renderSong(q)]
@@ -100,7 +116,22 @@ export function Director({ p, idea, stage, run, listen }: DeskProps & { idea: st
       })
       pair({ project: q, buffers })
     }
-    listen(buffers[index])
+    const b = buffers[index]
+    if (focus != null) {
+      const start = Math.max(0, Math.floor((focus - 0.35) * b.sampleRate))
+      const n = Math.min(b.length - start, Math.floor(b.sampleRate * 5))
+      const excerpt = new AudioBuffer({ numberOfChannels: 2, length: n, sampleRate: b.sampleRate })
+      for (let c = 0; c < 2; c++) {
+        const x = excerpt.getChannelData(c)
+        x.set(b.getChannelData(c).subarray(start, start + n))
+        for (let i = 0; i < Math.min(240, n); i++) {
+          x[i] *= i / 240
+          x[n - 1 - i] *= i / 240
+        }
+      }
+      return listen(excerpt)
+    }
+    listen(b)
   }
   return (
     <details className="wl-duet wl-deck">
@@ -121,7 +152,9 @@ export function Director({ p, idea, stage, run, listen }: DeskProps & { idea: st
           onClick={() =>
             run(async () => {
               put([])
-              put(await auditionPlan(p, idea, style))
+              const request = generation.current
+              const next = await auditionPlan(p, idea, style)
+              if (request === generation.current) put(next)
             })
           }
         >
@@ -135,7 +168,9 @@ export function Director({ p, idea, stage, run, listen }: DeskProps & { idea: st
           onClick={() =>
             run(async () => {
               set(undefined)
-              set(await checkRepair(p))
+              const request = generation.current
+              const next = await checkRepair(p)
+              if (request === generation.current) set(next)
             })
           }
         >
@@ -174,6 +209,49 @@ export function Director({ p, idea, stage, run, listen }: DeskProps & { idea: st
               {step.improved ? '✓' : '×'}
             </small>
           ))}
+          <div className="wl-reading">
+            <b>
+              {w('Intent', '指令')} {t.evidence.compliance}% · {w('Phrasing', '乐句')} {t.evidence.craft} ·{' '}
+              {w('Mix', '混音')} {t.evidence.mix} · ♡ {t.preference}
+            </b>
+            <small>
+              {w('Heuristic scores · compare by ear', '启发式评分 · 请试听确认')} ·{' '}
+              {t.evidence.features.join(' / ')}
+            </small>
+            {t.evidence.clauses.map((c, j) => (
+              <div className="wl-row" key={j}>
+                <small>
+                  {c.from}–{c.to} · {c.action} · Δ {c.notesDelta} MIDI · {c.focus.chord} {c.focus.cadence} ·{' '}
+                  {c.focus.seconds}s
+                </small>
+                {[0, 1].map((k) => (
+                  <button key={k} onClick={() => run(() => compare(t.project, k, c.focus.seconds))}>
+                    {k ? 'B' : 'A'} · {w('Focus', '片段')}
+                  </button>
+                ))}
+              </div>
+            ))}
+            <details>
+              <summary>{w('Phrase map', '乐句地图')}</summary>
+              {t.evidence.reading.phrases.map((f, j) => (
+                <div key={j}>
+                  {f.from}–{f.to} · {f.cue} · {f.localKey} · {f.functions.join(' ')} {f.cadence} · {f.density}{' '}
+                  MIDI
+                  {(['before', 'after'] as const).map((phase, k) => {
+                    const line = t.evidence.comparisons[j][phase]
+                    return (
+                      <small key={phase}>
+                        {k ? 'B' : 'A'} · {line.chords.join(' ')} · {line.density} MIDI ·{' '}
+                        {line.contour
+                          .map((x) => (x > 0 ? '↗' + x : x < 0 ? '↘' + Math.abs(x) : '→'))
+                          .join(' ') || '—'}
+                      </small>
+                    )
+                  })}
+                </div>
+              ))}
+            </details>
+          </div>
           <Readout r={t.report} />
         </article>
       ))}

@@ -1,3 +1,4 @@
+import { gestureCurve } from './types.ts'
 import { renderPack } from './packs.ts'
 import { recordedPlayer } from './recorded.ts'
 import { createAcoustic, prepareAcoustic } from './voices-acoustic.ts'
@@ -220,9 +221,9 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
     }
     if (wind) {
       v = Math.min(1, v * (0.6 + 0.8 * (n.expression?.[0]?.pressure ?? lane.breathPressure ?? 0.5)))
-      if (lane.doubleTongue) {
-        length *= 0.69
-        v *= i % 2 ? 0.82 : 1
+      if (lane.doubleTongue && length < 0.12) {
+        length *= 0.72
+        v *= i % 2 ? 0.83 : 1
       }
     }
     if (bowing) {
@@ -268,7 +269,7 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
       length,
       v,
       pitch: n.pitch,
-      expression: n.expression?.map((e) => ({ ...e, at: e.at * dt })),
+      expression: n.expression?.map((e) => ({ ...e, at: e.at * dt })).sort((a, b) => a.at - b.at),
     }
   })
   for (let i = 1; i < hits.length; i++) {
@@ -279,7 +280,31 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
     if (n.connected) prev.length = Math.min(prev.length + 0.14, span + 0.012)
     if (n.inhale) prev.length = Math.max(0.015, Math.min(prev.length, span - 0.075))
   }
+  // Expand articulations in source time, before allocating voices and slicing
+  // rendering windows. The take number and the bow direction remain deterministic.
+  let events = 0
   return hits
+    .flatMap((h) => {
+      const tongue = wind && lane.doubleTongue && h.length >= 0.12
+      const roll = h.style === 'tremolo' && (lane.bank || !bowing || lane.source === 'erhu')
+      if (!tongue && !roll) return [h]
+      const count = roll
+        ? Math.max(1, Math.min(96, Math.round(h.length * (lane.source === 'pipa' ? 14 : 10))))
+        : 2
+      if ((events += count) > 16384) throw Error('Split the repeated strokes into shorter clips')
+      const interval = h.length / count
+      return Array.from({ length: count }, (_, i) => ({
+        ...h,
+        style: roll ? ('natural' as const) : h.style,
+        t: h.t + i * interval,
+        length: interval * (tongue ? (i === 0 ? 0.75 : 0.89) : 0.82),
+        v: h.v * (tongue ? (i === 0 ? 1 : 0.81) : [0.91, 0.68, 0.8, 0.73][i % 4]),
+        inhale: !i && h.inhale,
+        connected: !i && h.connected,
+        bowDown: i % 2 ? !h.bowDown : h.bowDown,
+      }))
+    })
+    .sort((a, b) => a.t - b.t)
 }
 
 // Fractional delay string with a damped travelling wave, or a bank of
@@ -353,15 +378,14 @@ function model(
     while (hit.expression?.[expr + 1] && hit.expression[expr + 1].at <= i / rate) expr++
     const expression = hit.expression?.[expr],
       follow = hit.expression?.[expr + 1]
-    const bend =
+    const u =
       expression && follow
-        ? expression.bend +
-          (follow.bend - expression.bend) *
-            Math.max(
-              0,
-              Math.min(1, (i / rate - expression.at) / Math.max(0.00001, follow.at - expression.at)),
-            )
-        : (expression?.bend ?? 0)
+        ? Math.max(0, Math.min(1, (i / rate - expression.at) / Math.max(0.00001, follow.at - expression.at)))
+        : 0
+    const bend =
+      (expression?.bend ?? 0) +
+      u * ((follow?.bend ?? 0) - (expression?.bend ?? 0)) +
+      (style === 'vibrato' ? 0.19 * Math.min(1, (i / rate) * 6) * Math.sin((tau * 5.6 * i) / rate) : 0)
     const t = i / rate,
       n = random(),
       freq =
@@ -494,7 +518,11 @@ function model(
           n * 0.16 * Math.exp(-120 * t)) *
         Math.exp(-t * (lute ? 5.4 : silk ? 2.5 : 1.55))
     }
-    if (expression) s = (s * (0.7 + 0.6 * expression.tone) + 0.1 * low) * (1 + 0.18 * expression.pressure)
+    if (expression) {
+      const tone = expression.tone + u * ((follow?.tone ?? 0) - expression.tone)
+      const pressure = expression.pressure + u * ((follow?.pressure ?? 0) - expression.pressure)
+      s = (s * (0.7 + 0.6 * tone) + 0.1 * low) * (1 + 0.18 * pressure)
+    }
     out[i] = 0.34 * v * s * Math.min(1, t * 600) * Math.exp(-Math.max(0, t - length) * 32)
   }
   return b
@@ -661,12 +689,35 @@ export async function renderPlayer(
         style === 'pizzicato' && ['strings', 'violin', 'cello'].includes(lane.source)
           ? 7
           : recorded[lane.source]
+      const curveAt = (offset: number) => {
+        const points = h.expression
+        if (!points?.length || offset <= 0) return points
+        const next = points.findIndex((p) => p.at > offset)
+        if (next < 0) return [{ ...points.at(-1)!, at: 0 }]
+        const a = points[Math.max(0, next - 1)],
+          b = points[next]
+        const u = Math.max(0, (offset - a.at) / Math.max(0.000001, b.at - a.at))
+        return [
+          {
+            at: 0,
+            bend: a.bend + (b.bend - a.bend) * u,
+            pressure: a.pressure + (b.pressure - a.pressure) * u,
+            tone: a.tone + (b.tone - a.tone) * u,
+          },
+          ...points.slice(next).map((p) => ({ ...p, at: p.at - offset })),
+        ]
+      }
       if (bank) {
         bank.trigger!(t, duration, pitch, v, {
           pitch,
           step: t / dt,
           length: duration / dt,
           velocity: v,
+          [gestureCurve]: h.expression,
+          vibrato: style === 'vibrato' ? 0.17 : 0,
+          vibratoRate: lane.source === 'dizi' ? 5.9 : 5.1,
+          bend: h.expression?.[0]?.bend,
+          pressure: h.expression?.[0]?.pressure,
           trimDb: h.trimDb,
         })
       } else if (live) {
@@ -675,17 +726,21 @@ export async function renderPlayer(
         const bowed = ['strings', 'violin', 'cello'].includes(lane.source) && style !== 'pizzicato'
         const down = bowed && h.bowDown
         const pressure = bowed ? Math.round(h.pressure * 8) / 8 : 0
-        const key = index + style + (down ? 'down' : 'up') + pressure + String(h.connected)
+        const key =
+          style === 'legato'
+            ? 'legato-' + index
+            : index + style + (down ? 'down' : 'up') + pressure + String(h.connected)
         if (!patches.has(key)) {
           await prepareAcoustic(ctx, index)
           const p = makeNode('acoustic', 'player', 0, 0, {
             instrument: index,
-            legato: +h.connected,
-            glide: style === 'legato' ? 0.04 : 0,
+            legato: +(style === 'legato' || h.connected),
+            glide: style === 'legato' && !h.expression?.length ? 0.04 : 0,
             bow: style === 'bow' ? 1 : style === 'spiccato' || style === 'staccato' ? 2 : 0,
             friction: Math.min(1, lane.position * 0.6 + pressure * 0.4 + (down ? 0.07 : 0)),
             releaseSound: release ? 0 : lane.noise,
             release: 0.25 + 0.55 * lane.pedal,
+            tone: bowed ? ((lane.bowSpeed ?? 0.5) - 0.5) * 5 : 0,
           }).params
           const player = createAcoustic(ctx, p)
           player.output!.connect(air)
@@ -703,13 +758,15 @@ export async function renderPlayer(
           for (let player = 0; player < count; player++) {
             const spread = count <= 1 ? 0 : player / (count - 1) - 0.5
             const start = at + player * 0.0025
+            const curve = curveAt(at - t)
             patches.get(key)!.trigger!(start, gate, pitch, amp / count ** 0.75, {
               pitch,
               step: start / dt,
               velocity: amp,
-              bend: spread * 0.19 + (h.expression?.[0]?.bend ?? 0),
-              pressure: h.expression?.[0]?.pressure,
-              ...(bowed && h.connected && previous
+              [gestureCurve]: curve,
+              bend: spread * 0.19 + (curve?.[0]?.bend ?? 0),
+              pressure: curve?.[0]?.pressure,
+              ...(bowed && h.connected && previous && style !== 'legato'
                 ? {
                     bendStart: Math.max(-2, Math.min(2, previous - pitch)),
                     bendTime: Math.min(120, gate * 300),
@@ -764,7 +821,10 @@ export async function renderPlayer(
       (lane.source === 'piano' || lane.source === 'feltkeys') &&
       (lane.pedal || lane.pedalCurve?.length)
     ) {
-      const keys = [...new Set(notesWithTime.map((h) => h.pitch))].slice(0, 24)
+      const played = [...new Set(notesWithTime.map((h) => h.pitch))]
+      const keys = [
+        ...new Set([...played, ...played.flatMap((p) => [p + 12, p + 19, p + 24]).filter((p) => p < 109)]),
+      ].slice(0, 24)
       for (const key of keys) {
         const f = hz(key)
         const mode = ctx.createBiquadFilter(),
