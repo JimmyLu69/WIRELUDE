@@ -81,7 +81,9 @@ export async function listenScore(p: Project, deep = true, priority: string[] = 
       .slice(0, 12)
       .map((l) => l.id),
   )
+  const moves: import('./mix-moves.ts').MoveReading[] = []
   const audio = await renderSong(p, {
+    onMove: (e) => moves.push(e),
     onLane: (l, b) => {
       if (!deep || !visible.has(l.id) || stems.size >= 12) return
       names.set(l.id, l.name)
@@ -104,7 +106,7 @@ export async function listenScore(p: Project, deep = true, priority: string[] = 
       stems.clear()
       for (const t of p.tracks) {
         if (t.muted || (!t.solo && p.tracks.some((x) => x.solo))) continue
-        const copy = { ...lane, source: t.id }
+        const copy = { ...lane, source: t.id, moves: lane.moves?.filter((m) => m.part === t.id) }
         const stem = await renderSong(
           { ...p, production: { timeline: { ...timeline, lanes: [copy] }, master: [] } },
           { lane: copy.id },
@@ -139,6 +141,7 @@ export async function listenScore(p: Project, deep = true, priority: string[] = 
     .filter(([, s]) => !s.frames.some((f) => f.power.some((x) => x > 1e-12)))
     .map(([k]) => names.get(k) ?? k)
   const report = {
+    moves,
     coverage: {
       eligible: sources.length,
       omitted: sources.filter((l) => !visible.has(l.id)).map((l) => l.name),
@@ -338,7 +341,17 @@ export async function auditionPlan(p: Project, brief: string, shape = false) {
     const difference = round(r.report.lufs - origin.report.lufs)
     if (r.report.rms <= -96 || (!change.changed && Math.abs(difference) < 0.01)) continue
     const preference = affinity(p, v)
-    const evidence = reviewDirections(p, v, plan, audit, origin.audio, r.audio, penalty(r.report), preference)
+    const evidence = reviewDirections(
+      p,
+      v,
+      plan,
+      audit,
+      origin.audio,
+      r.audio,
+      penalty(r.report),
+      preference,
+      r.report.moves,
+    )
     if (evidence.compliance < 100) continue
     trials.push({
       name: t.label,

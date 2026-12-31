@@ -2466,5 +2466,12 @@
 ["· PCM p95","· PCM p95","· PCM p95","· PCM p95","· PCM p95","· PCM p95","· PCM p95","· PCM p95","· PCM p95","· PCM p95","· PCM p95","· PCM p95","· PCM p95","· PCM p95","· PCM p95","· PCM p95","· PCM p95","· PCM p95","· PCM p95"],
 ["· RMS","· RMS","· RMS","· RMS","· RMS","· RMS","· RMS","· RMS","· RMS","· RMS","· RMS","· RMS","· RMS","· RMS","· RMS","· RMS","· RMS","· RMS","· RMS"],
 ["· RR ×","· RR ×","· RR ×","· RR ×","· RR ×","· RR ×","· RR ×","· RR ×","· RR ×","· RR ×","· RR ×","· RR ×","· RR ×","· RR ×","· RR ×","· RR ×","· RR ×","· RR ×","· RR ×"],
-["Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS"]
+["Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS","Δ RMS"],
+["Band energy change, dB","各频段能量变化，dB","各頻段能量變化，dB","帯域別エネルギー変化（dB）","대역별 에너지 변화(dB)","Variation par bande en dB","Energieänderung je Band in dB","Cambio de energía por banda en dB","Variação de energia por banda em dB","Energieverschil per band in dB","Zmiana energii pasma w dB","تغير الطاقة حسب النطاق بالديسيبل","שינוי אנרגיה לפי תחום בדציבלים","Perubahan energi per pita dalam dB","各頻段能量變化，dB","Thay đổi năng lượng theo dải, dB","ব্যান্ডের শক্তির পরিবর্তন, dB","การเปลี่ยนแปลงพลังงานแต่ละย่าน dB","प्रति बैंड ऊर्जा परिवर्तन, dB"],
+["Hz · Δ","Hz · Δ","Hz · Δ","Hz · Δ","Hz · Δ","Hz · Δ","Hz · Δ","Hz · Δ","Hz · Δ","Hz · Δ","Hz · Δ","Hz · Δ","Hz · Δ","Hz · Δ","Hz · Δ","Hz · Δ","Hz · Δ","Hz · Δ","Hz · Δ"],
+["MiB","MiB","MiB","MiB","MiB","MiB","MiB","MiB","MiB","MiB","MiB","MiB","MiB","MiB","MiB","MiB","MiB","MiB","MiB"],
+["dBFS · R/L Δ","dBFS · R/L Δ","dBFS · R/L Δ","dBFS · R/L Δ","dBFS · R/L Δ","dBFS · R/L Δ","dBFS · R/L Δ","dBFS · R/L Δ","dBFS · R/L Δ","dBFS · R/L Δ","dBFS · R/L Δ","dBFS · R/L Δ","dBFS · R/L Δ","dBFS · R/L Δ","dBFS · R/L Δ","dBFS · R/L Δ","dBFS · R/L Δ","dBFS · R/L Δ","dBFS · R/L Δ"],
+["ms ·","ms ·","ms ·","ms ·","ms ·","ms ·","ms ·","ms ·","ms ·","ms ·","ms ·","ms ·","ms ·","ms ·","ms ·","ms ·","ms ·","ms ·","ms ·"],
+["s · MIDI","s · MIDI","s · MIDI","s · MIDI","s · MIDI","s · MIDI","s · MIDI","s · MIDI","s · MIDI","s · MIDI","s · MIDI","s · MIDI","s · MIDI","s · MIDI","s · MIDI","s · MIDI","s · MIDI","s · MIDI","s · MIDI"],
+["± PCM","± PCM","± PCM","± PCM","± PCM","± PCM","± PCM","± PCM","± PCM","± PCM","± PCM","± PCM","± PCM","± PCM","± PCM","± PCM","± PCM","± PCM","± PCM"]
 ]

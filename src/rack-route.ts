@@ -1,4 +1,4 @@
-import { roomIR } from './spaces.ts'
+import { roomIR, positionIR } from './spaces.ts'
 import { latencyFrames } from './latency.ts'
 import { LiveRack } from './live-rack.ts'
 import type { Lane, Processor } from './production.ts'
@@ -69,9 +69,13 @@ export class RackRoute {
     await Promise.all([this.tail, ...this.prefix.map((p) => p.processor)].map((p) => p.configured()))
   }
   get timing() {
-    return [this.tail, ...this.prefix.map((p) => p.processor)]
-      .map((p) => p.timing)
-      .sort((a, b) => b.mean - a.mean)[0]
+    const rows = [this.tail, ...this.prefix.map((p) => p.processor)].map((p) => p.timing)
+    const hottest = rows.reduce((a, b) => (a.mean >= b.mean ? a : b))
+    return {
+      ...hottest,
+      mean: rows.reduce((n, r) => n + r.mean, 0),
+      invalid: rows.reduce((n, r) => n + r.invalid, 0),
+    }
   }
   quality(eco: boolean) {
     for (const r of [this.tail, ...this.prefix.map((p) => p.processor)]) r.node.port.postMessage({ eco })
@@ -87,7 +91,9 @@ export class RackRoute {
     vca?: Lane,
   ) {
     const blocks = segments(chain)
-    const signature = JSON.stringify(blocks.map((b) => [b.ir, b.key]))
+    const signature = JSON.stringify(
+      blocks.map((b) => [b.ir, b.key, b.ir && b.fx.at(-1)?.micDistance, b.ir && b.fx.at(-1)?.micAngle]),
+    )
     if (signature !== this.signature) {
       this.retire?.(time)
       this.signature = signature
@@ -103,7 +109,7 @@ export class RackRoute {
         prev = processor.node
         if (block.ir) {
           const convolver = ctx.createConvolver()
-          convolver.buffer = buffers.get(block.ir)!
+          convolver.buffer = positionIR(buffers.get(block.ir)!, block.fx.at(-1)!)
           const dry = ctx.createGain(),
             wet = ctx.createGain(),
             sum = ctx.createGain()

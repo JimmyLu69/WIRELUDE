@@ -1,3 +1,30 @@
+import type { Processor } from './production.ts'
+// Apply the pickup geometry to a copy, never to the shared room or user IR.
+export function positionIR(ir: AudioBuffer, p: Processor) {
+  const distance = p.micDistance ?? 0,
+    axis = p.micAngle ?? 0
+  if ((!distance && !axis) || p.kind === 'cabStack') return ir
+  const rate = ir.sampleRate,
+    delay = Math.round(rate * 0.018 * distance)
+  const out = new AudioBuffer({
+    length: ir.length + delay,
+    numberOfChannels: ir.numberOfChannels,
+    sampleRate: rate,
+  })
+  const top = Math.min(rate * 0.45, 18000 * 2 ** (-2.8 * axis - distance))
+  const k = 1 - Math.exp((-2 * Math.PI * top) / rate)
+  for (let c = 0; c < ir.numberOfChannels; c++) {
+    const x = ir.getChannelData(c),
+      y = out.getChannelData(c)
+    let v = 0
+    for (let i = 0; i < x.length; i++) {
+      v += k * (x[i] - v)
+      const direct = Math.max(0, 1 - i / (rate * 0.04))
+      y[i + delay] = v * (1 - 0.7 * distance * direct)
+    }
+  }
+  return out
+}
 // Synthesized stereo image-source responses. Dimensions in metres, RT60 in seconds.
 export const spaces = {
   booth: [3, 2.8, 2.6, 0.25, 0.32],

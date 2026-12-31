@@ -1,3 +1,5 @@
+import extra from './articulations.json'
+import { takeOrdinal } from './types.ts'
 import { catalog } from './acoustic-catalog.ts'
 import {
   bank,
@@ -53,6 +55,43 @@ export const acousticSpec: ModuleSpec = {
   modulatable: ['level', 'detune', 'cutoff', 'tone'],
 }
 
+const entries = [...catalog, ...extra]
+const sources = entries.map(({ id, zones }, index) => {
+  const byKey = new Map<number, { root: number; layer: number; take: number; tune: number; slot: number }[]>()
+  for (const [slot, [root, layer, take]] of zones.entries()) {
+    const all = byKey.get(root) ?? []
+    all.push({ root, layer, take, tune: extra[index - catalog.length]?.tuning[slot] ?? 0, slot })
+    byKey.set(root, all)
+  }
+  return { id, byKey, roots: [...byKey.keys()] }
+})
+export function acousticRoot(index: number, pitch: number) {
+  return sources[index].roots.reduce((a, b) => (Math.abs(b - pitch) < Math.abs(a - pitch) ? b : a))
+}
+export function acousticTakes(index: number, pitch: number, velocity: number, turn: number) {
+  const { id, byKey } = sources[index]
+  const root = acousticRoot(index, pitch)
+  const group = byKey.get(root)!
+  const layers = [...new Set(group.map((z) => z.layer))].sort((a, b) => a - b)
+  const at = clip((velocity - 0.2) / 0.73, 0, 1) * (layers.length - 1)
+  return layers.flatMap((layer, i) => {
+    const distance = Math.abs(i - at)
+    if (distance >= 1) return []
+    const picks = group.filter((z) => z.layer === layer)
+    const pick = picks[turn % picks.length]
+    return [
+      {
+        ...pick,
+        id,
+        local: group.indexOf(pick),
+        cycle: picks.length,
+        order: 1 + (turn % picks.length),
+        weight: Math.cos((distance * Math.PI) / 2),
+        cents: (pitch - root) * 100 + pick.tune,
+      },
+    ]
+  })
+}
 type Zone = {
   root: number
   layer: number
@@ -66,7 +105,7 @@ const prepared = new WeakMap<BaseAudioContext, Map<number, SetOfNotes>>()
 const cache = new Map<number, SetOfNotes>()
 const pending = new Map<number, Promise<SetOfNotes>>()
 async function load(index: number) {
-  const entry = catalog[index]
+  const entry = entries[index]
   if (!entry) throw Error('Invalid instrument')
   const data = document.getElementById('instrument-' + entry.id)?.textContent
   let bytes: ArrayBuffer
@@ -136,7 +175,7 @@ export function preloadAcoustic(index: number) {
   return prepareAcoustic(new OfflineAudioContext(2, 1, 44100), index)
 }
 export function acousticInfo(index: number) {
-  const zones = catalog[index].zones
+  const zones = entries[index].zones
   const keys = [...new Set(zones.map((z) => z[0]))]
   const layers = Math.max(
     ...keys.map((key) => new Set(zones.filter((z) => z[0] === key).map((z) => z[1])).size),
@@ -166,7 +205,6 @@ export function createAcoustic(ctx: BaseAudioContext, p: Record<string, number>)
   params.cutoff = filter.frequency
   params.tone = shelf.gain
   const counts = new Map<number, number>()
-  const roots = [...notes.keys()]
   const transition = phrase(ctx, p)
   const bow = supportsBow(p.instrument) ? p.bow || 0 : 0
   const noise = random(317)
@@ -176,13 +214,11 @@ export function createAcoustic(ctx: BaseAudioContext, p: Record<string, number>)
     else if (bow === 1) length = Math.min(length * 0.8, Math.max(0.12, length - 0.055))
     const link = transition(t, length, pitch)
     const release = bow === 2 ? Math.min(p.release, 0.085) : bow === 1 ? Math.min(0.15, p.release) : p.release
-    const root = roots.reduce((a, b) => (Math.abs(b - pitch) < Math.abs(a - pitch) ? b : a))
+    const root = acousticRoot(p.instrument, pitch)
     const zones = notes.get(root)!
     const velocity = strength ** p.curve
-    const layers = [...new Set(zones.map((z) => z.layer))]
-    const take = counts.get(root) ?? 0
+    const take = note?.[takeOrdinal] ?? counts.get(root) ?? 0
     if (p.alternate) counts.set(root, take + 1)
-    const coordinate = clip((velocity - 0.2) / 0.73, 0, 1) * (layers.length - 1)
     const voice = gesture(t, length + release, shelf, note)
     const amp = gate(ctx, t, length, velocity ** p.dynamics, link.join ? 0.003 : p.attack, release)
     const amplitude = gain(ctx, 10 ** ((note?.trimDb ?? 0) / 20) * (bow === 3 ? 0.67 : 1))
@@ -236,14 +272,11 @@ export function createAcoustic(ctx: BaseAudioContext, p: Record<string, number>)
       return release
     })
     if (!live) keyOff(t + length)
-    for (let i = 0; i < layers.length; i++) {
-      const distance = Math.abs(i - coordinate)
-      if (distance >= 1) continue
-      const choices = zones.filter((z) => z.layer === layers[i])
-      const z = choices[take % choices.length]
+    for (const selected of acousticTakes(p.instrument, pitch, velocity, take)) {
+      const z = zones[selected.local]
       const src = ctx.createBufferSource()
       src.buffer = z.buffer
-      src.playbackRate.value = 2 ** ((pitch - root) / 12)
+      src.playbackRate.value = 2 ** (selected.cents / 1200)
       link.tune(src)
       if (p.loop && z.loopEnd > 0) {
         src.loop = true
@@ -252,7 +285,7 @@ export function createAcoustic(ctx: BaseAudioContext, p: Record<string, number>)
       }
       fine.connect(src.detune)
       voice.cents.connect(src.detune)
-      src.connect(gain(ctx, Math.cos((distance * Math.PI) / 2))).connect(amp)
+      src.connect(gain(ctx, selected.weight)).connect(amp)
       const offset = link.join ? Math.min(0.07, z.buffer.duration * 0.12) : bow === 2 ? 0.01 : 0
       play(src, t, t + length + release, offset || undefined, () => fine.disconnect(src.detune))
     }

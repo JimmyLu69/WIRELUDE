@@ -168,6 +168,29 @@ type Strip = {
 }
 export class LiveSong {
   private patterns = new PatternCache()
+  private slices = new PatternCache(36 * 1024 * 1024)
+  private context?: { byID: Map<string, Lane>; duration: number; bytes: number }
+  private freezeReason(id: string) {
+    const env = this.context,
+      lane = env?.byID.get(id)
+    if (!lane || !env) return 'Master'
+    if (this.cached.has(id)) return ''
+    if (this.pinned.has(id)) return 'Pinned'
+    if (lane.source === 'group') return 'Bus'
+    if (lane.locked || lane.mute || lane.frozen) return 'Locked / muted / frozen'
+    if (lane.moves?.some((m) => m.kind === 'insert')) return 'Printed insert'
+    if (!lane.chain.some((f) => !f.bypass && f.amount)) return 'No active FX'
+    if (lane.chain.some((f) => !f.bypass && (f.key || f.ir || f.space || !realtime(f) || latencyFrames(f))))
+      return 'Sidechain / IR / latency'
+    if (
+      this.cached.size >= 4 ||
+      env.bytes + env.duration * 48000 * 8 * (this.cached.size + 1) > 160 * 1024 * 1024
+    )
+      return 'PCM > 160 MiB / 4'
+    if ((this.comparisons.get(id) ?? -120) > -54) return 'Δ > −54 dB'
+    if (!this.strips.get(id)?.rack.timing.blocks) return 'Measuring'
+    return ''
+  }
   private strips = new Map<string, Strip>()
   private bus: GainNode
   private route = ''
@@ -191,6 +214,8 @@ export class LiveSong {
       id,
       ...s.rack.timing,
       pinned: this.pinned.has(id),
+      name: this.context?.byID.get(id)?.name ?? id,
+      reason: this.freezeReason(id),
       window: s.stream?.metrics(),
       frozen: this.cached.has(id),
       errorDb: this.comparisons.get(id),
@@ -198,6 +223,8 @@ export class LiveSong {
     if (this.master)
       list.push({
         id: 'Master',
+        name: 'Master',
+        reason: 'Master',
         pinned: false,
         window: undefined,
         ...this.master.timing,
@@ -235,28 +262,11 @@ export class LiveSong {
       !timeline ||
       this.dead ||
       this.preparing ||
-      this.cached.size >= 2 ||
+      this.cached.size >= 4 ||
       (!selected && this.ctx.currentTime < this.nextAttempt)
     )
       return
-    const clock = conductor(timeline, p.bpm)
-    if (clock.duration > 90) return
-    const row = this.diagnostics().find((d) => {
-      const l = timeline.lanes.find((x) => x.id === d.id)
-      return (
-        (!selected || d.id === selected) &&
-        d.blocks &&
-        l &&
-        !d.frozen &&
-        !d.pinned &&
-        l.source !== 'group' &&
-        !l.locked &&
-        !l.frozen &&
-        !l.mute &&
-        l.chain.some((f) => !f.bypass && f.amount) &&
-        l.chain.every((f) => !f.key && !f.ir && !f.space && realtime(f) && !latencyFrames(f))
-      )
-    })
+    const row = this.diagnostics().find((d) => (!selected || d.id === selected) && !d.frozen && !d.reason)
     if (!row) return
     this.preparing = true
     this.nextAttempt = this.ctx.currentTime + 8
@@ -343,7 +353,7 @@ export class LiveSong {
     this.adjust(s.main, 0, time)
     this.adjust(s.send, 0, time)
   }
-  async sync(p: Project, position: (time: number) => number, valid: () => boolean) {
+  async sync(p: Project, position: (time: number) => number, valid: () => boolean, offlineUntil = 0) {
     await prepareRack(this.ctx)
     if (!valid() || this.dead) return
     if (!this.master) {
@@ -372,7 +382,13 @@ export class LiveSong {
     const master = p.production!.master.filter((f) => !f.bypass)
     const ir = await loadImpulses(this.ctx, [...master, ...lanes.flatMap((l) => splitInserts(l).live)])
     if (!valid() || this.dead) return
-    const printing = new Set(localPrints(p).map((f) => f.lane))
+    const printed = localPrints(p)
+    this.context = {
+      byID: new Map(lanes.map((l) => [l.id, l])),
+      duration,
+      bytes: printed.reduce((n, x) => n + (this.cached.has(x.lane) ? 0 : x.bytes), 0),
+    }
+    const printing = new Set(printed.map((f) => f.lane))
     const plan = alignment(
       lanes.map((l) => ({ ...l, chain: splitInserts(l).live })),
       master,
@@ -401,7 +417,7 @@ export class LiveSong {
       [...printing],
       lanes.map((l) => [l.id, l.parent, l.send, keyOf(splitInserts(l).live)]),
     ])
-    const streamed = streamSong(p)
+    const streamed = !!offlineUntil || streamSong(p)
     if (streamed && lanes.length >= 96 && !this.changes) {
       this.budgetHold = this.ctx.currentTime + 12
       this.quality(true)
@@ -443,7 +459,34 @@ export class LiveSong {
           shared = siblings.get(dry) ?? new Map()
           siblings.set(dry, shared)
         }
-        const stream = new StemStream(this.ctx, one, l.id, duration, this.stats, this.patterns, shared)
+        // A later clip edit can reuse previously rendered, immutable windows.
+        // Keep the entire overlapping clip to preserve phrasing and alternation.
+        const slices =
+          shared && !l.releaseSample && !p.patch
+            ? {
+                pool: this.slices,
+                key: (a: number, b: number) => {
+                  const clips = l.clips.filter(
+                    (c) => clock.at(c.at) * 48000 < b && clock.at(c.at + c.length) * 48000 > a,
+                  )
+                  return [
+                    a,
+                    b,
+                    signature(p, { ...l, id: '', clips: clips.map((c) => ({ ...c, id: '' })) }),
+                  ].join('/')
+                },
+              }
+            : undefined
+        const stream = new StemStream(
+          this.ctx,
+          one,
+          l.id,
+          duration,
+          this.stats,
+          this.patterns,
+          shared,
+          slices,
+        )
         await stream.prime(prime)
         if (this.dead || !valid()) return
         pending.set(l.id, { stream, key })
@@ -521,7 +564,8 @@ export class LiveSong {
         }
         if (change?.stream) {
           s.stream = change.stream
-          s.stream.start(s.source, t, clock.at(step))
+          const scheduled = s.stream.start(s.source, t, clock.at(step), offlineUntil)
+          if (offlineUntil) await scheduled
           s.key = change.key
         } else if (change?.buffer) {
           const player = this.ctx.createBufferSource(),

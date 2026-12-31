@@ -1,4 +1,4 @@
-import { zoneSelector } from './zone-select.ts'
+import { performanceSelector } from './zone-select.ts'
 import { z } from 'zod'
 import type { PatchNode, ModuleSpec, Unit } from './patchTypes.ts'
 import type { Note } from './types.ts'
@@ -161,24 +161,19 @@ export function createInstrumentBank(
   node: PatchNode,
   byId?: Map<string, AudioBuffer>,
   single?: AudioBuffer,
+  history?: { t: number; length: number; pitch: number; v: number; damper?: number }[],
 ): Unit {
   const p = node.params
   const voices = bank(ctx, p.level),
     fine = voices.dc(p.detune, 'detune')
   const zones = node.bank?.zones ?? (single ? [region('single')] : [])
-  const select = zoneSelector(zones)
-  let prior: { key: number; time: number; end: number } | undefined
+  const select = performanceSelector(zones, p.curve)
+  if (history) for (const h of history) if (h.t < 0) select(h.t, h.length + (h.damper ?? 0), h.pitch, h.v)
   const sampled = zones.some((z) => z.legato)
   const transition = phrase(ctx, sampled ? { ...p, legato: 1 } : p)
   const unit = voices.unit((time, length, pitch, velocity, note) => {
-    const key = Math.round(pitch)
-    const strength = velocity ** p.curve
-    const v = Math.max(1, Math.round(127 * strength))
-    const priorKey = prior && time > prior.time + 0.001 && time <= prior.end + 0.00001 ? prior.key : undefined
-    const { sustain, released, levels, recorded } = select(key, v, priorKey)
+    const { sustain, released, levels, recorded, current, strength } = select(time, length, pitch, velocity)
     if (!sustain.length && !released.length) return
-    const current = { key, time, end: time + length }
-    prior = current
     const tail = Math.max(0.01, ...sustain.map((z) => z.release))
     const link = transition(time, length, pitch)
     const control = voices.gesture(time, length + tail, voices.output, note)

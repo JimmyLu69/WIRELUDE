@@ -166,7 +166,25 @@ export function scoreMap(p: Project) {
               hi = Math.min(c.length, (n.step + n.length - c.offset) * c.stretch)
             if (hi <= lo) continue
             const start = c.at + (c.reverse ? c.length - hi : lo)
-            if (controls.some((curve) => closed(curve, start, start + hi - lo))) {
+            const role =
+              scope === 'rhythm'
+                ? 'drums'
+                : scope === 'melody'
+                  ? 'lead'
+                  : scope === 'accompaniment'
+                    ? 'pad'
+                    : 'bass'
+            if (
+              l.moves?.some(
+                (m) =>
+                  m.kind === 'mute' &&
+                  m.part === role &&
+                  m.from <= start &&
+                  m.to >= start + hi - lo &&
+                  (!m.keys?.length || m.keys.includes(n.pitch)),
+              ) ||
+              controls.some((curve) => closed(curve, start, start + hi - lo))
+            ) {
               silentAutomation.add(id)
               continue
             }
@@ -478,7 +496,35 @@ function readMusic(
     while (k + 1 < kicks.length && Math.abs(kicks[k + 1] - step) <= Math.abs(kicks[k] - step)) k++
     if (kicks.length && Math.abs(step - kicks[k]) <= 1) offsets.push(step - kicks[k])
   }
+  // Compare each melodic onset with the local harmony, not a global key.
+  const chordsInBar = sections.map(() => [] as typeof changes)
+  for (const c of changes) chordsInBar[c.bar - 1].push(c)
+  const tones = (e: ScoredEvent) => {
+    const chord =
+      chordsInBar[e.bar].find((c) => c.start <= e.at && e.at < c.end)?.chord ??
+      functions[e.bar]?.chord?.split(' → ')[0]
+    if (!chord) return null
+    const root = rootOf(chord)
+    const shape = chord.endsWith('dim')
+      ? [0, 3, 6]
+      : chord.endsWith('sus4')
+        ? [0, 5, 7]
+        : [0, /m(?!aj)/.test(chord) ? 3 : 4, 7]
+    if (chord.endsWith('7')) shape.push(chord.endsWith('maj7') ? 11 : 10)
+    return shape.includes((e.pitch + 12 - root) % 12)
+  }
   const melody = Array.from(leads, ([id, line]) => {
+    const membership = line.map(tones)
+    const nonChord = line.flatMap((e, i) => {
+      if (membership[i] !== false) return []
+      const next = line[i + 1]
+      const resolved =
+        !!next &&
+        membership[i + 1] === true &&
+        next.at - e.at <= Math.max(e.length + 2, 4) &&
+        Math.abs(next.pitch - e.pitch) <= 2
+      return [{ bar: e.bar + 1, at: e.at, pitch: e.pitch, resolved }]
+    })
     const intervals = line.slice(1).map((n, i) => n.pitch - line[i].pitch)
     const motifs = new Map<string, number[]>()
     let phrases = +!!line.length,
@@ -504,6 +550,13 @@ function readMusic(
     return {
       id,
       phrases,
+      memory: line.slice(0, 128).map(({ at, length, pitch, v }) => ({ at, length, pitch, v })),
+      resolution: {
+        assessed: membership.filter((x) => x != null).length,
+        outside: nonChord.length,
+        resolved: nonChord.filter((e) => e.resolved).length,
+        examples: nonChord.slice(0, 8),
+      },
       phraseStarts: line
         .filter((e, i) => !i || e.at > line[i - 1].at + line[i - 1].length + 2)
         .map((e) => e.at)

@@ -347,11 +347,34 @@ export function replaceRegion(p: Project, edit: RegionEdit) {
   c.notes = notes
   c.localNotes = true
 }
+const moveSchema = z
+  .object({
+    kind: z.enum(['mute', 'pan', 'room', 'saturation', 'gain', 'delay', 'filter', 'width', 'insert']),
+    slot: z.number().int().min(0).max(23).optional(),
+    processor: z.enum(processorNames).optional(),
+    from: number(0, 65536),
+    to: number(0, 65536),
+    amount: number(-48, 18),
+    part: z.enum(IDS),
+    keys: z.array(z.number().int().min(0).max(127)).max(32).optional(),
+  })
+  .strict()
+  .refine(
+    (m) =>
+      m.to > m.from &&
+      (m.kind === 'insert'
+        ? m.slot != null && m.processor != null && !m.keys
+        : m.slot == null && m.processor == null) &&
+      (m.kind === 'gain' || (m.amount >= (m.kind === 'pan' ? -1 : 0) && m.amount <= 1)) &&
+      (!m.keys?.length || m.part === 'drums'),
+  )
+export type MixMove = z.infer<typeof moveSchema>
 const laneSchema = z
   .object({
     id,
     name,
     source: z.enum(laneSources),
+    moves: z.array(moveSchema).max(64).optional(),
     pack: z.enum(packs).optional(),
     from: z.enum(IDS).optional(),
     parent: id.optional(),
@@ -456,6 +479,12 @@ export const productionSchema = z
     const fail = (message: string) => ctx.addIssue({ code: 'custom', message })
     if (map.size !== lanes.length) fail('Duplicate track ID')
     const limit = timeline ? conductor(timeline, 120).span : 0
+    for (const l of lanes)
+      for (const m of l.moves ?? []) {
+        if (m.to > limit) fail('Automation beyond the song')
+        if (m.kind === 'insert' && (l.source === 'mix' || l.chain[m.slot!]?.kind !== m.processor))
+          fail('Remove the insert automation before changing the slot')
+      }
     if (limit > 16384) fail('The score exceeds 16384 steps')
     if (timeline?.changes?.some((x, i, a) => x.bar >= timeline.bars || (i > 0 && x.bar <= a[i - 1].bar)))
       fail('Sort tempo events by bar and keep one per bar')
@@ -627,6 +656,17 @@ export function checkProductionEdit(p: Project, value: Production | undefined, s
   }
   for (const l of before?.lanes ?? []) {
     const next = after?.lanes.find((n) => n.id === l.id)
+    if (
+      !studio &&
+      next &&
+      p.tracks.some(
+        (t) =>
+          t.locked &&
+          JSON.stringify(l.moves?.filter((a) => a.part === t.id) ?? []) !==
+            JSON.stringify(next.moves?.filter((a) => a.part === t.id) ?? []),
+      )
+    )
+      throw Error('Protected track automation')
     if (!studio && l.locked !== !!next?.locked) throw Error('Only the studio can change track locks')
     if (l.locked && (!next || JSON.stringify({ ...l, locked: next.locked }) !== JSON.stringify(next)))
       throw Error(l.name + ' is locked')

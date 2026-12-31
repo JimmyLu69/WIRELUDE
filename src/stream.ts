@@ -1,6 +1,7 @@
 import type { Project } from './types.ts'
 import { renderSong, type PatternCache } from './song-render.ts'
 const rate = 48000
+let stripe = 0
 export type StreamStats = {
   windows: number
   late: number
@@ -8,6 +9,7 @@ export type StreamStats = {
   lastError?: string
   cacheHits: number
   shared?: number
+  reused?: number
 }
 export class StemStream {
   private cache = new Map<number, Promise<AudioBuffer>>()
@@ -25,6 +27,9 @@ export class StemStream {
   private recovered = 0
   private fault = false
   private cursor = 0
+  // Spread deadline work across the prefetch interval for independent lanes.
+  private stagger = ((stripe++ * 53) % 128) * 0.003
+  private scheduledUntil = 0
   private extra = false
   metrics() {
     const times = this.times.toSorted((a, b) => a - b)
@@ -38,6 +43,8 @@ export class StemStream {
       recovered: this.recovered,
       prepare: this.extra ? 2 : 1,
       cached: this.cache.size,
+      aheadMs: Math.max(0, Math.round(1000 * (this.scheduledUntil - this.ctx.currentTime))),
+      bytes: Math.min(this.frames, Math.ceil(this.frames / this.count) + 384) * 8 * this.cache.size,
       stepSeconds: this.cursor,
     }
   }
@@ -52,6 +59,7 @@ export class StemStream {
     private stats: StreamStats,
     private patterns?: PatternCache,
     private shared?: Map<number, Promise<AudioBuffer>>,
+    private slices?: { pool: PatternCache; key: (a: number, b: number) => string },
   ) {
     this.fader = ctx.createGain()
     this.frames = Math.round(rate * duration)
@@ -75,8 +83,7 @@ export class StemStream {
     const begin = performance.now()
     const found = this.shared?.get(i)
     if (found) this.stats.shared = (this.stats.shared ?? 0) + 1
-    const pcm =
-      found ??
+    const render = () =>
       renderSong(this.p, {
         patternCache: this.patterns,
         lane: this.lane,
@@ -94,6 +101,10 @@ export class StemStream {
           }
         return b
       })
+    const hits = this.slices?.pool.hits
+    const pcm =
+      found ?? (this.slices ? this.slices.pool.get(this.slices.key(start, start + frames), render) : render())
+    if (this.slices?.pool.hits !== hits) this.stats.reused = (this.stats.reused ?? 0) + 1
     if (!found && this.shared) {
       const group = this.shared
       group.set(i, pcm)
@@ -128,14 +139,14 @@ export class StemStream {
       if (attempt.status === 'fulfilled') this.primed.set(slots[j], attempt.value)
     })
   }
-  start(input: AudioNode, time: number, pos: number) {
+  start(input: AudioNode, time: number, pos: number, offlineUntil = 0) {
     this.fader.connect(input)
     this.fader.gain.setValueAtTime(0, time)
     this.fader.gain.linearRampToValueAtTime(1, time + 0.008)
     this.anchor = time - pos
-    void this.schedule(this.slot(pos), time)
+    return this.schedule(this.slot(pos), time, offlineUntil)
   }
-  private async schedule(i: number, minTime: number) {
+  private async schedule(i: number, minTime: number, offlineUntil = 0): Promise<void> {
     try {
       // Schedule the initial attack synchronously. A cached Promise would still
       // yield until every strip finished building its rack and automation.
@@ -182,6 +193,9 @@ export class StemStream {
         this.active.add(node)
         node.connect(g).connect(this.fader)
         if (i && t === begin) {
+          // A fractional frame may start the source one sample before the
+          // automation event. Default unity here doubles that seam sample.
+          g.gain.value = 0
           g.gain.setValueAtTime(0, t)
           g.gain.linearRampToValueAtTime(1, t + 0.008)
         }
@@ -195,6 +209,7 @@ export class StemStream {
           this.active.delete(node)
         }
         node.start(t, t - begin)
+        this.scheduledUntil = end
       }
       const next = (i + 1) % this.count
       // Prepare the next block as soon as the current one is scheduled.
@@ -204,13 +219,19 @@ export class StemStream {
         if (!this.cache.has(more)) void this.read(more).catch(() => this.cache.delete(more))
       }
       if (!next) this.anchor += this.duration
+      // OfflineAudioContext renders faster than wall time. Schedule all the
+      // relevant windows before starting the clock in a bounded diagnostic.
+      if (offlineUntil) {
+        if (end < offlineUntil) return this.schedule(next, end, offlineUntil)
+        return
+      }
       this.timer = setTimeout(
         () => void this.schedule(next, end),
         Math.max(
           0,
           (end -
             this.ctx.currentTime -
-            Math.min(2.75, Math.max(this.extra ? 1.85 : 0.85, this.cost * 2 + 0.6))) *
+            Math.min(2.75, this.stagger + Math.max(this.extra ? 1.85 : 0.85, this.cost * 2 + 0.6))) *
             1000,
         ),
       )

@@ -1,7 +1,7 @@
-import { gestureCurve } from './types.ts'
+import { gestureCurve, takeOrdinal } from './types.ts'
 import { renderPack } from './packs.ts'
 import { recordedPlayer } from './recorded.ts'
-import { createAcoustic, prepareAcoustic } from './voices-acoustic.ts'
+import { createAcoustic, prepareAcoustic, acousticRoot, acousticTakes } from './voices-acoustic.ts'
 import { createInstrumentBank } from './voices-regions.ts'
 import { makeNode } from './patch.ts'
 import { decodeSample } from './samples.ts'
@@ -134,6 +134,91 @@ export function allocate<T extends { t: number; length: number; v: number; pitch
   }
   return all.filter((h) => h.length > 0)
 }
+function curveFrom(points: PerformanceNote['expression'], offset: number) {
+  if (!points?.length || offset <= 0) return points
+  const next = points.findIndex((p) => p.at > offset)
+  if (next < 0) return [{ ...points.at(-1)!, at: 0 }]
+  const a = points[Math.max(0, next - 1)],
+    b = points[next]
+  const u = Math.max(0, (offset - a.at) / Math.max(1e-6, b.at - a.at))
+  return [
+    {
+      at: 0,
+      bend: a.bend + (b.bend - a.bend) * u,
+      pressure: a.pressure + (b.pressure - a.pressure) * u,
+      tone: a.tone + (b.tone - a.tone) * u,
+    },
+    ...points.slice(next).map((p) => ({ ...p, at: p.at - offset })),
+  ]
+}
+export function recordingIndex(source: Lane['source'], style: string) {
+  if (style === 'pizzicato') {
+    if (source === 'violin') return 11
+    if (source === 'strings') return 12
+    if (source === 'cello') return 7
+  }
+  if (style === 'staccato' || style === 'spiccato') {
+    if (source === 'violin') return 10
+    if (source === 'strings') return 13
+    if (source === 'cello') return 14
+    if (source === 'winds') return 16
+  }
+  if (style === 'tremolo' && source === 'cello') return 15
+  return recorded[source]
+}
+// Count strokes before cropping to the playback window. Ensemble voices use consecutive takes.
+function planTake(lane: Lane, h: ReturnType<typeof phrased>[number], turns: Map<number, number>) {
+  const { pitch, style, pressure: bowPressure, bowDown, v } = h
+  const index = lane.bank || lane.pack ? undefined : recordingIndex(lane.source, style)
+  const bowed = ['strings', 'violin', 'cello'].includes(lane.source) && style !== 'pizzicato'
+  const pressure = bowed ? Math.round(bowPressure * 8) / 8 : 0
+  const count = bowed ? (lane.ensemble ?? 1) : 1
+  const n =
+    style === 'tremolo'
+      ? index === 15
+        ? Math.ceil(h.length / 2.75)
+        : Math.max(1, Math.min(128, Math.round(h.length * 10)))
+      : 1
+  const key = index == null ? -1 : index * 128 + acousticRoot(index, pitch)
+  const turn = turns.get(key) ?? 0
+  turns.set(key, turn + count * n)
+  const strength = (v * (bowed ? (0.82 + 0.3 * pressure) * (bowDown ? 1 : 0.93) : 1)) / count ** 0.75
+  return {
+    index,
+    turn,
+    n,
+    count,
+    bowed,
+    down: bowed && bowDown,
+    pressure,
+    amplitude: (k: number) => strength * (n === 1 || index === 15 ? 1 : k % 2 ? 0.68 : 0.83),
+  }
+}
+export function acousticTrace(notes: PerformanceNote[], lane: Lane, dt: number, selection = notes) {
+  if (lane.pack || lane.bank || recorded[lane.source] == null) return []
+  const hits = phrased(notes, lane, dt),
+    chosen = new Set(selection)
+  const order = notes.toSorted((a, b) => a.step - b.step || a.pitch - b.pitch)
+  const seq =
+    lane.polyphony || lane.voiceMode || lane.voiceOffsets
+      ? allocate(hits, lane.polyphony ?? 32, lane.voiceMode, lane.voiceOffsets)
+      : hits
+  const turns = new Map<number, number>()
+  return seq.flatMap((h) => {
+    const { index, turn, n, count, amplitude } = planTake(lane, h, turns)
+    if (index == null || !chosen.has(order[h.sourceIndex!])) return []
+    return Array.from({ length: n * count }, (_, i) => {
+      const stroke = Math.floor(i / count)
+      return {
+        at: h.t + (stroke * h.length) / n + (i % count) * 0.0025,
+        key: h.pitch,
+        style: h.style,
+        linked: h.connected,
+        attack: acousticTakes(index, h.pitch, amplitude(stroke), turn + i),
+      }
+    })
+  })
+}
 export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
   let seed = 3457,
     slot = 0,
@@ -256,6 +341,7 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
     return {
       ...(n.trimDb != null ? { trimDb: n.trimDb } : {}),
       ...(touch ? { limb, travel, pedal, fatigue, ghost } : {}),
+      ...({ sourceIndex: i } as { sourceIndex?: number }),
       connected: slur,
       inhale,
       bowDown: n.bowDown ?? bow % 2 === 1,
@@ -297,6 +383,7 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
         ...h,
         style: roll ? ('natural' as const) : h.style,
         t: h.t + i * interval,
+        expression: curveFrom(h.expression, i * interval),
         length: interval * (tongue ? (i === 0 ? 0.75 : 0.89) : 0.82),
         v: h.v * (tongue ? (i === 0 ? 1 : 0.81) : [0.91, 0.68, 0.8, 0.73][i % 4]),
         inhale: !i && h.inhale,
@@ -561,7 +648,7 @@ export async function renderPlayer(
     const node = makeNode('instrumentBank', 'bank', 0, 0)
     node.bank = lane.bank
     if (lane.style === 'legato' || notesWithTime.some((n) => n.style === 'legato')) node.params.legato = 1
-    const player = createInstrumentBank(ctx, node, buffers)
+    const player = createInstrumentBank(ctx, node, buffers, undefined, origin ? notesWithTime : undefined)
     player.output!.connect(air)
     patches.set('bank', player)
   }
@@ -584,8 +671,10 @@ export async function renderPlayer(
       src.stop(t + gate + 0.18)
     }
   }
+  const turns = new Map<number, number>()
   try {
     for (const [i, h] of notesWithTime.entries()) {
+      const { index, turn, n, count, bowed, down, pressure, amplitude } = planTake(lane, h, turns)
       const { pitch, t, v, style } = h
       trim = 10 ** ((h.trimDb ?? 0) / 20)
       if (t < 0) {
@@ -608,6 +697,33 @@ export async function renderPlayer(
             (0.76 * y + 0.24 * Math.sin(tau * (115 + pitch) * u)) * Math.exp(-160 * u) * Math.min(1, 2200 * u)
         }
         play(boot, t, lane.hammer * 0.2 * v * (1 - 0.65 * (lane.softPedal ?? 0)), (pitch - 64) / 128)
+      }
+      if (
+        lane.bank &&
+        touch &&
+        (h.inhale || (['violin', 'strings', 'cello', 'erhu'].includes(lane.source) && !h.connected))
+      ) {
+        // Independent of sampled attacks, deterministic across seek windows.
+        // Keep these modelled gestures silent with touch/noise at zero.
+        const dur = h.inhale ? 0.17 : 0.072,
+          grit = ctx.createBuffer(1, Math.ceil(rate * dur), rate)
+        let state = i + 139,
+          low = 0,
+          slow = 0
+        const data = grit.getChannelData(0)
+        for (let j = 0; j < data.length; j++) {
+          const u = j / data.length
+          state = (Math.imul(state, 1664525) + 1013904223) | 0
+          low += (state / 2147483648 - low) * (h.inhale ? 0.46 : 0.7)
+          slow += (low - slow) * 0.16
+          data[j] = (low - slow) * Math.sin(Math.PI * u) ** 2
+        }
+        play(
+          grit,
+          Math.max(0, t - (h.inhale ? 0.14 : 0.009)),
+          touch * lane.noise * v * (h.inhale ? 0.36 : 0.25),
+          h.bowDown ? -0.12 : 0.12,
+        )
       }
       if (touch && !lane.bank) {
         // Mechanical sounds follow the performance plan, with stable seeds across windows.
@@ -685,28 +801,7 @@ export async function renderPlayer(
       }
       const duration = h.length + (lane.source === 'piano' ? (h.damper ?? 0) : 0)
       const bank = patches.get('bank')
-      const index =
-        style === 'pizzicato' && ['strings', 'violin', 'cello'].includes(lane.source)
-          ? 7
-          : recorded[lane.source]
-      const curveAt = (offset: number) => {
-        const points = h.expression
-        if (!points?.length || offset <= 0) return points
-        const next = points.findIndex((p) => p.at > offset)
-        if (next < 0) return [{ ...points.at(-1)!, at: 0 }]
-        const a = points[Math.max(0, next - 1)],
-          b = points[next]
-        const u = Math.max(0, (offset - a.at) / Math.max(0.000001, b.at - a.at))
-        return [
-          {
-            at: 0,
-            bend: a.bend + (b.bend - a.bend) * u,
-            pressure: a.pressure + (b.pressure - a.pressure) * u,
-            tone: a.tone + (b.tone - a.tone) * u,
-          },
-          ...points.slice(next).map((p) => ({ ...p, at: p.at - offset })),
-        ]
-      }
+      const curveAt = (offset: number) => curveFrom(h.expression, offset)
       if (bank) {
         bank.trigger!(t, duration, pitch, v, {
           pitch,
@@ -723,9 +818,6 @@ export async function renderPlayer(
       } else if (live) {
         live(h, h.connected ? previous : 0)
       } else if (index !== undefined) {
-        const bowed = ['strings', 'violin', 'cello'].includes(lane.source) && style !== 'pizzicato'
-        const down = bowed && h.bowDown
-        const pressure = bowed ? Math.round(h.pressure * 8) / 8 : 0
         const key =
           style === 'legato'
             ? 'legato-' + index
@@ -733,7 +825,7 @@ export async function renderPlayer(
         if (!patches.has(key)) {
           await prepareAcoustic(ctx, index)
           const p = makeNode('acoustic', 'player', 0, 0, {
-            instrument: index,
+            instrument: index < 10 ? index : 0,
             legato: +(style === 'legato' || h.connected),
             glide: style === 'legato' && !h.expression?.length ? 0.04 : 0,
             bow: style === 'bow' ? 1 : style === 'spiccato' || style === 'staccato' ? 2 : 0,
@@ -742,24 +834,20 @@ export async function renderPlayer(
             release: 0.25 + 0.55 * lane.pedal,
             tone: bowed ? ((lane.bowSpeed ?? 0.5) - 0.5) * 5 : 0,
           }).params
-          const player = createAcoustic(ctx, p)
+          const player = createAcoustic(ctx, { ...p, instrument: index })
           player.output!.connect(air)
           patches.set(key, player)
         }
-        const n = style === 'tremolo' ? Math.max(1, Math.min(128, Math.round(duration * 10))) : 1
         for (let k = 0; k < n; k++) {
           const at = t + (k * duration) / n,
-            amp =
-              v *
-              (bowed ? (0.82 + 0.3 * pressure) * (down ? 1 : 0.93) : 1) *
-              (n === 1 ? 1 : k % 2 ? 0.68 : 0.83)
-          const gate = (duration / n) * (style === 'spiccato' ? 0.58 : n === 1 ? 1 : 0.76)
-          const count = bowed ? (lane.ensemble ?? 1) : 1
+            amp = amplitude(k)
+          const gate = (duration / n) * (style === 'spiccato' ? 0.58 : n === 1 || index === 15 ? 1 : 0.76)
           for (let player = 0; player < count; player++) {
             const spread = count <= 1 ? 0 : player / (count - 1) - 0.5
             const start = at + player * 0.0025
             const curve = curveAt(at - t)
-            patches.get(key)!.trigger!(start, gate, pitch, amp / count ** 0.75, {
+            patches.get(key)!.trigger!(start, gate, pitch, amp, {
+              [takeOrdinal]: turn + k * count + player,
               pitch,
               step: start / dt,
               velocity: amp,

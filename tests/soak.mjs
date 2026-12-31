@@ -45,7 +45,7 @@ try {
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
   page.on('console', (msg) => console.log(msg.text()))
   const result = await page.evaluate(
-    async ({ seconds, stream, tracks }) => {
+    async ({ seconds, stream, tracks, distinct }) => {
       const { Engine, demoProject, makeLane, makeClip, kernel, coefficients } = window.rig
       const p = demoProject()
       const lanes = Array.from({ length: tracks }, (_, i) => ({
@@ -68,6 +68,10 @@ try {
         p.production.timeline.bars = 90
         for (const [i, l] of lanes.entries()) {
           const c = l.clips[0]
+          if (distinct) {
+            c.localNotes = true
+            c.notes = c.notes.map((n) => ({ ...n, velocity: n.velocity * (0.45 + i / (tracks * 2)) }))
+          }
           l.clips = Array.from({ length: 90 }, (_, j) => ({ ...c, id: 'l' + i + 'b' + j, at: j * 16 }))
           l.source = ['guitar', 'electricBass', 'membrane', 'drumRoom'][i % 4]
         }
@@ -104,6 +108,7 @@ try {
           seconds,
           baseline,
           tracks,
+          distinct,
           kernelP99ms: costs[989],
           render: e.getRenderStatus(),
           baseLatency: ctx.baseLatency,
@@ -174,7 +179,12 @@ try {
       await ctx.close()
       return report
     },
-    { seconds, tracks, stream: process.argv.includes('--stream') },
+    {
+      seconds,
+      tracks,
+      distinct: process.argv.includes('--distinct'),
+      stream: process.argv.includes('--stream'),
+    },
   )
   if (process.argv.includes('--stream')) {
     assert.ok(result.render.stream.windows >= tracks * 3)

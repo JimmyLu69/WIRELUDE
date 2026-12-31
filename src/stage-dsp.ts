@@ -83,7 +83,7 @@ export function makeStage(sr: number, p: Clocked) {
       lp = 1 - Math.exp((-Math.PI * (19000 - 11000 * colour)) / sr),
       dc = 1 - Math.exp((-Math.PI * 12) / sr)
     const slow = 1 - Math.exp((-Math.PI * 24) / sr),
-      bleed = (p.crosstalk ?? 0.1) * 0.07
+      bleed = (p.crosstalk ?? 0) * 0.07
     const lo = [0, 0],
       hi = [0, 0],
       h = [0, 0],

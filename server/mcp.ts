@@ -425,7 +425,7 @@ server.registerTool(
   'wirelude_plan',
   {
     description:
-      'Inspect a bounded English or Chinese direction before rendering. Lists allowed steps, protected time and voices, phrases and hearing limitations. Follow with wirelude_music using director and revision. No edits.',
+      'Inspect a bounded English or Chinese direction before rendering. Lists allowed steps, exceptions, instrument lanes, motifs, non-chord resolutions and limits. Name an existing instrument, or prefix one instruction with @[lane-id] to resolve ambiguity. Supports notes, pan, reverb, saturation and slot N wet X%. Follow with wirelude_music using director and revision. No edits.',
     annotations: inspect,
     inputSchema: { revision: z.number().int().nonnegative(), brief: z.string().trim().min(1).max(400) },
   },

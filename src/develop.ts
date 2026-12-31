@@ -54,6 +54,94 @@ export function develop(
   const key = score.inferredKey
   const root = toneNames.indexOf(key?.name.split(' ')[0] ?? '')
   const scale = key?.name.endsWith('minor') ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11]
+  if (scope.answer) {
+    const source = score.music.melody.find((x) => x.id === scope.answer)
+    const lane = selection.lanes.find((l) => l.id === scope.targetLane)
+    if (
+      !source ||
+      !lane ||
+      lane.id === source.id ||
+      lane.source === 'mix' ||
+      scope.heldLanes?.includes(lane.id)
+    )
+      throw Error('Choose an unlocked response lane separate from the melody')
+    const span = hi - lo
+    const start = Math.max(0, lo - span)
+    const theme = source.memory.filter((n) => n.at >= start && n.at < lo)
+    if (theme.length < 2) throw Error('Choose a later passage after the theme')
+    const seed = (scope.seed ?? 3) % 3
+    const floor =
+      lane.source === 'cello' ? 36 : lane.source === 'winds' ? 60 : lane.source === 'violin' ? 55 : 48
+    const centre = lane.source === 'cello' ? 49 : floor + 12
+    let last = centre
+    const notes: PerformanceNote[] = []
+    for (const [i, n] of theme.entries()) {
+      const pos = lo + (n.at - start)
+      const bar = clock.markers[clock.barAt(pos)]
+      const beat = 16 / bar.unit
+      const at = pos + [0, 0.5, 0.25][seed] * beat
+      if (
+        at >= hi - 0.1 ||
+        (scope.preserveCadence && (at >= hi - beat || score.music.harmony[clock.barAt(at)]?.cadence))
+      )
+        continue
+      const active = source.memory.filter((m) => m.at <= at && m.at + m.length > at)
+      const chord =
+        score.music.changes.find((c) => c.start <= at && at < c.end)?.chord ??
+        score.sections[clock.barAt(at)]?.chord?.name
+      const bass = toneNames.indexOf(chord?.match(/^[A-G][♯♭]?/)?.[0] ?? '')
+      const intervals = bass >= 0 ? [0, /m(?!aj)/.test(chord!) ? 3 : 4, 7] : scale
+      const delta = i ? n.pitch - theme[i - 1].pitch : 0
+      const target = last + Math.max(-5, Math.min(5, seed === 1 ? -delta : delta))
+      const choices = Array.from({ length: 25 }, (_, j) => floor + j).filter(
+        (q) =>
+          intervals.includes((q + 12 - Math.max(0, bass < 0 ? root : bass)) % 12) &&
+          !active.some((m) => Math.abs(m.pitch - q) < 3),
+      )
+      const cost = (q: number) =>
+        Math.abs(q - target) + Math.abs(q - centre) * 0.22 + (q === last && delta !== 0 ? 2 : 0)
+      const pitch = choices.sort((a, b) => cost(a) - cost(b))[0]
+      if (pitch == null) continue
+      const end = Math.min(
+        hi,
+        at + Math.max(0.1, n.length * 0.83),
+        at + ((theme[i + 1]?.at ?? lo) - n.at) * 0.9,
+      )
+      if (end - at < 0.05) continue
+      notes.push({
+        step: at,
+        pitch,
+        length: end - at,
+        velocity: Math.max(0.04, Math.min(0.8, n.v * (active.length ? 0.58 : 0.81))),
+        style: 'legato',
+      })
+      last = pitch
+    }
+    for (const c of lane.clips) {
+      const range = sourceWindow(c, lo, hi)
+      if (!range) continue
+      const line: PerformanceNote[] = notes.flatMap((n) => {
+        const step = (n.step - c.at) / c.stretch + c.offset
+        if (step < range.from || step >= range.to - 0.05) return []
+        return [{ ...n, step, length: Math.min(n.length / c.stretch, range.to - step) }]
+      })
+      if (scope.preserveCadence)
+        line.push(
+          ...sourceNotes(p, lane, c).filter((n) => {
+            const at = c.at + (n.step - c.offset) * c.stretch
+            const bar = clock.markers[clock.barAt(at)]
+            return (
+              n.step >= range.from &&
+              n.step < range.to &&
+              (at >= hi - 16 / bar.unit || score.music.harmony[bar.bar].cadence)
+            )
+          }),
+        )
+      if (line.length) result.push({ op: 'region', lane: lane.id, clip: c.id, ...range, notes: line })
+    }
+    if (!result.length) throw Error('A writable note clip must cover the response')
+    return result
+  }
   if (idea === 'orchestrate' && !selection.range && selection.lanes.length) {
     const copy = structuredClone(p.production!)
     let changed = false
@@ -135,6 +223,15 @@ export function develop(
       // Keep sustains that extend past a cut on their original pitch and envelope.
       const atEnd = pos + stretch * n.length > hi + 1e-6 || n.step + n.length > to + 1e-6
       const gap = Math.min(hi, m.end) - pos
+      if (
+        scope.preserveCadence &&
+        (score.music.harmony[m.bar]?.cadence ||
+          score.music.changes.some((c) => c.cadence && c.start <= pos && pos < c.end) ||
+          pos >= hi - beat)
+      ) {
+        out.push(n)
+        continue
+      }
       if (!matches(n)) {
         out.push(n)
         continue
@@ -232,6 +329,22 @@ export function develop(
                         : 0.96
                       : 0.92 + 0.21 * progress
           note = { ...n, velocity: Math.max(0.01, Math.min(1, n.velocity * gain)) }
+          if (scope.returnHome && !rhythm && root >= 0) {
+            const degrees = role === 'bass' || progress >= 0.7 ? [0] : [0, scale[2], 7]
+            const pitch = Array.from({ length: 17 }, (_, j) => n.pitch + j - 8)
+              .filter(
+                (q) =>
+                  q >= 24 &&
+                  q <= 108 &&
+                  degrees.includes((q - root + 12) % 12) &&
+                  (!used.has(n.step + '/' + q) || n.pitch === q),
+              )
+              .sort((a, b) => Math.abs(a - n.pitch) - Math.abs(b - n.pitch))[0]
+            if (pitch != null) {
+              note.pitch = pitch
+              used.add(n.step + '/' + pitch)
+            }
+          }
           if (rhythm && density > 0 && ((i * 47 + seed * 13) % 101) / 101 < density) {
             const step = n.step + (pattern ? 1 : (beat * 0.25) / stretch)
             const length = pattern ? 1 : Math.min(0.5, (0.25 * beat) / stretch)
@@ -452,6 +565,7 @@ export function develop(
   }
   const overrides = new Map<string, NonNullable<Clip['patternNotes']>>()
   for (const l of selection.lanes) {
+    if (scope.heldLanes?.includes(l.id) || (scope.targetLane && l.id !== scope.targetLane)) continue
     const mix = l.source === 'mix'
     const tracks = mix ? audibleTracks(p) : p.tracks.filter((t) => t.id === l.source)
     const parts = tracks.length ? tracks : l.bank || voices.some((v) => v === l.source) ? [undefined] : []

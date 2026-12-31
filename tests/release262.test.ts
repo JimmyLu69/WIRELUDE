@@ -29,8 +29,12 @@ test('Independent audition catches injected edits to protected bars and parts', 
       .protectedChanges,
     rows.length,
   )
-  for (const text of ['第8小节军鼓加混响', 'Add delay to bar 2 snare', 'Compress the bass with a compressor'])
-    assert.throws(() => make(text), /effects lane/)
+  for (const text of ['第8小节军鼓加混响', 'Add delay to bar 2 snare']) {
+    const t = make(text).tree[1].project
+    assert.deepEqual(t.production!.timeline!.lanes[0].clips, p.production!.timeline!.lanes[0].clips)
+    assert.deepEqual(t.production!.timeline!.lanes[0].moves?.[0].keys, [38])
+  }
+  assert.throws(() => make('Compress the bass with a compressor'), /effects lane/)
 })
 test('Multilingual closed intervals override open starts. Reject contradictory scopes', () => {
   const output = [

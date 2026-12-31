@@ -1,3 +1,4 @@
+import { blendInsert, mixPassages } from './mix-moves.ts'
 import { roomIR } from './spaces.ts'
 import { conductor, curveValue, type Conductor } from './conductor.ts'
 import { laneOrder, sourceNotes, type Lane, type Clip, type Processor } from './production.ts'
@@ -162,6 +163,7 @@ const windowCaches = new WeakMap<Project, PatternCache>()
 export type RenderOptions = {
   patternCache?: PatternCache
   rate?: number
+  onMove?: import('./mix-moves.ts').MoveMonitor
   onLane?: (lane: Lane, b: AudioBuffer) => void
   inspect?: Diagnostic[]
   onInsert?: (id: string, index: number, b: AudioBuffer, key?: AudioBuffer, done?: boolean) => void
@@ -246,6 +248,9 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
       await deadline()
       const t = performance.now()
       opts.onInsert?.(id, i, b, fx.key ? keys.get(fx.key) : undefined, false)
+      const timed = byId.get(id)?.moves?.filter((m) => m.kind === 'insert' && m.slot === i) ?? []
+      const source = timed.length ? stereo(b.length, rate) : undefined
+      if (source) for (let ch = 0; ch < 2; ch++) source.copyToChannel(b.getChannelData(ch), ch)
       const pad = latencyFrames(fx)
       const work = pad ? stereo(b.length + pad, b.sampleRate) : b
       if (pad) for (let ch = 0; ch < 2; ch++) work.copyToChannel(b.getChannelData(ch), ch)
@@ -258,6 +263,26 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
       if (pad) for (let ch = 0; ch < 2; ch++) b.getChannelData(ch).set(work.getChannelData(ch).subarray(pad))
       if (fx.space && fx.amount) await convolve(b, roomIR(decode, fx.space), fx)
       if (fx.ir && fx.amount) await convolve(b, await decodeSample(decode, fx.ir), fx)
+      if (source)
+        for (const m of timed) {
+          const frame = (s: number) => Math.round((clock ? clock.at(s) : dt * s) * rate) - offsetFrame
+          if (frame(m.from) >= b.length || frame(m.to) <= 0) continue
+          const alt = stereo(b.length + pad, rate)
+          for (let ch = 0; ch < 2; ch++) alt.copyToChannel(source.getChannelData(ch), ch)
+          const target = { ...fx, amount: m.amount }
+          if (target.amount) {
+            await applyProcessor(
+              alt,
+              clockStage(target, clock, p.bpm),
+              fx.key ? keys.get(fx.key) : undefined,
+              opts.signal,
+            )
+            if (pad) for (let ch = 0; ch < 2; ch++) alt.getChannelData(ch).copyWithin(0, pad)
+            if (target.space) await convolve(alt, roomIR(decode, target.space), target)
+            if (target.ir) await convolve(alt, await decodeSample(decode, target.ir), target)
+          }
+          blendInsert(b, alt, m, id, frame(m.from), frame(m.to), opts.onMove)
+        }
       opts.onInsert?.(id, i, b, fx.key ? keys.get(fx.key) : undefined, true)
       opts.inspect?.push(inspectSignal(id + '/' + (i + 1) + ' ' + fx.kind, b, performance.now() - t))
     }
@@ -353,6 +378,47 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
         } else source = await cachedVoice(lane, notes, dt, length, rate)
         placeClip(b, source, c, dt, clock, offsetFrame)
       }
+    if (lane.moves?.length && !lane.frozen) {
+      const at = (s: number) => (clock ? clock.at(s) : s * dt)
+      await mixPassages(
+        b,
+        lane,
+        offsetFrame,
+        at,
+        async (part, keys) => {
+          const stem = stereo(frames, rate)
+          // A rendered mix may be split into its four voices for listening.
+          if (lane.source !== 'mix' && IDS.some((k) => k === lane.source) && part !== lane.source) return stem
+          for (const c of lane.clips) {
+            if (
+              at(c.at + c.length) * rate <= offsetFrame ||
+              at(c.at) * rate >= offsetFrame + frames ||
+              c.samples.length
+            )
+              continue
+            let voice: AudioBuffer
+            if (lane.source === 'mix' || lane.source === part) {
+              const notes = c.patternNotes?.[part] ?? p.tracks.find((t) => t.id === part)!.notes
+              voice = await pattern(
+                part,
+                keys?.length ? { [part]: notes.filter((n) => keys.includes(n.pitch)) } : c.patternNotes,
+              )
+            } else {
+              const notes = sourceNotes(p, lane, c).filter((n) => !keys || keys.includes(n.pitch))
+              const length = Math.ceil(
+                (c.offset + (c.length + ((c.reverse ? c.trimHead : c.trimTail) ?? 0)) / c.stretch) *
+                  dt *
+                  rate,
+              )
+              voice = await cachedVoice(lane, notes, dt, length, rate)
+            }
+            placeClip(stem, voice, c, dt, clock, offsetFrame)
+          }
+          return stem
+        },
+        opts.onMove,
+      )
+    }
     opts.inspect?.push(inspectSignal(lane.id, b, performance.now() - begin))
     if (!lane.frozen) await apply(b, lane.chain, lane.id)
     if (opts.lane === lane.id && opts.rawLane) return b
@@ -375,9 +441,13 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
 
 // Bound the dry stem cache by bytes. Modelled and bundled voices are
 // immutable for a fixed performance. Exclude personal and optional banks.
+// Share in-flight synthesis across adjacent windows. Keep a full 128-lane
+// bank of two-second stereo phrases resident to avoid cyclic LRU eviction.
+const pendingVoices = new Map<string, Promise<AudioBuffer>>()
 const memo = new Map<string, AudioBuffer>()
 let memoBytes = 0
 export function clearVoiceCache() {
+  pendingVoices.clear()
   memo.clear()
   memoBytes = 0
 }
@@ -417,11 +487,21 @@ async function cachedVoice(
     memo.set(key, audio)
     return audio
   }
-  audio = await renderPlayer(l, notes, dt, length, rate, origin)
-  if (!memo.has(key)) {
+  const existing = pendingVoices.get(key)
+  if (existing) return existing
+  const work = renderPlayer(l, notes, dt, length, rate, origin)
+  pendingVoices.set(key, work)
+  let current = false
+  try {
+    audio = await work
+  } finally {
+    current = pendingVoices.get(key) === work
+    if (current) pendingVoices.delete(key)
+  }
+  if (current && !memo.has(key)) {
     memo.set(key, audio)
     memoBytes += audio.length * 8
-    while (memoBytes > 72 * 1024 * 1024 || memo.size > 96) {
+    while (memoBytes > 128 * 1024 * 1024 || memo.size > 256) {
       const first = memo.keys().next().value!
       memoBytes -= memo.get(first)!.length * 8
       memo.delete(first)

@@ -26,6 +26,7 @@ function movement(
 }
 export type Change = {
   movement?: ReturnType<typeof movement>
+  mixMove?: import('./production.ts').MixMove
   id: string
   track: TrackId | 'project'
   label: string
@@ -143,6 +144,7 @@ function timelineChanges(before: Project, after: Project): Change[] | undefined 
       ...p.timeline,
       lanes: p.timeline!.lanes.map((l) => ({
         ...l,
+        moves: undefined,
         clips: l.clips.map(({ notes, patternNotes, localNotes, ...c }) => c),
       })),
     },
@@ -151,6 +153,38 @@ function timelineChanges(before: Project, after: Project): Change[] | undefined 
   const rows: Change[] = [],
     clock = conductor(a, before.bpm)
   const edit: Edit = { op: 'production', value: after.production! }
+  for (const [i, l] of a.lanes.entries()) {
+    const x = l.moves ?? [],
+      y = b.lanes[i].moves ?? []
+    if (!equal(x, y.slice(0, x.length))) return
+    for (const [j, m] of y.slice(x.length).entries()) {
+      const id = 'move:' + l.id + ':' + (x.length + j)
+      rows.push({
+        id,
+        track: m.part,
+        lane: l.id,
+        bar: clock.barAt(m.from),
+        step: m.from,
+        pitch: m.keys?.[0],
+        mixMove: m,
+        edit,
+        label: l.name + ' · ' + m.kind,
+        detail:
+          m.part +
+          ' ' +
+          (m.keys?.join('/') ?? '') +
+          ' · ' +
+          (1 + clock.barAt(m.from)) +
+          '–' +
+          (1 + clock.barAt(m.to - 0.0001)) +
+          ' · ' +
+          m.amount,
+        selectNotes: (song) => {
+          ;(song.timeline!.lanes[i].moves ??= []).push(m)
+        },
+      })
+    }
+  }
   for (const [li, l] of a.lanes.entries())
     for (const [ci, c] of l.clips.entries()) {
       const next = b.lanes[li].clips[ci]

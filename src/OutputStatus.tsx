@@ -172,7 +172,7 @@ export function OutputStatus({ engine }: { engine: Engine }) {
             {engine.performanceLog().racks.map((row) => (
               <div key={row.id}>
                 <small>
-                  {row.id} · {row.budgetPct}% · {row.frozen ? '❄ ' : ''}
+                  {row.name} · {row.budgetPct}% · {row.frozen ? '❄ ' : ''}
                   {row.id !== 'Master' && !row.frozen && (
                     <button
                       aria-pressed={row.pinned}
@@ -186,9 +186,11 @@ export function OutputStatus({ engine }: { engine: Engine }) {
                       {' '}
                       · PCM p95 {row.window.p95.toFixed(1)} / p99 {row.window.p99.toFixed(1)} ms · Δ{' '}
                       {row.window.margin?.toFixed(0) ?? '—'} ms · +{row.window.prepare} · ⚠{' '}
-                      {row.window.errors} ↻ {row.window.recovered}{' '}
+                      {row.window.errors} ↻ {row.window.recovered} · +{row.window.aheadMs} ms ·{' '}
+                      {(row.window.bytes / 1048576).toFixed(1)} MiB{' '}
                     </span>
                   )}
+                  {row.reason && row.id !== 'Master' && <span> ❄ {row.reason} </span>}
                   {row.errorDb != null ? ' Δ ' + row.errorDb.toFixed(1) + ' dB ' : ''}
                   {row.id !== 'Master' && !row.pinned && (
                     <button

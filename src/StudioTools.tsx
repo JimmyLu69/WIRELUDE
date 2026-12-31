@@ -665,7 +665,7 @@ export function RackTools({
                   save={(crosstalk) => change({ crosstalk })}
                 />
               )}
-              {fx.kind === 'cabStack' && (
+              {(fx.kind === 'cabStack' || fx.ir || fx.space) && (
                 <>
                   <Numeric
                     name={word('Mic distance', '麦克风距离')}

@@ -3,6 +3,7 @@ import type { Passage } from './passage.ts'
 import type { Change } from './cherry.ts'
 import { conductor } from './conductor.ts'
 import { scoreMap } from './score-map.ts'
+import { qualityCard } from './music-quality.ts'
 import { features } from './taste.ts'
 
 const round = (x: number) => Math.round(x * 100) / 100
@@ -11,6 +12,8 @@ export function musicalReading(score: MapView) {
   const { music: m } = score
   const lines = m.melody.map((x) => ({
     part: x.id,
+    resolution: x.resolution,
+    theme: x.memory.slice(0, 12),
     contour: x.contour.slice(0, 12),
     motifs: x.motifs.slice(0, 4),
     leapsWithoutReturn: x.unanswered,
@@ -64,6 +67,7 @@ export function reviewDirections(
   candidate: AudioBuffer,
   technical: number,
   preference: number,
+  moves: import('./mix-moves.ts').MoveReading[] = [],
 ) {
   const clock = conductor(p.production?.timeline ?? { bars: p.patch?.bars ?? 8 }, p.bpm)
   const before = scoreMap(p),
@@ -99,24 +103,51 @@ export function reviewDirections(
       const lane = p.production?.timeline?.lanes.find((l) => l.id === r.lane)
       const role = r.track === 'project' ? (lane?.from ?? lane?.source) : r.track
       return (
+        (!o.drumKeys?.length || o.drumKeys.includes(r.pitch!)) &&
+        (!o.targetLane || o.targetLane === r.lane) &&
+        !!r.mixMove === !!o.mixer &&
         (r.step == null || (r.step >= (o.from ?? 0) && r.step < (o.to ?? Infinity))) &&
         (!o.parts?.length || o.parts.some((t) => t === role) || (r.track === 'project' && !lane?.from))
       )
     })
     const count = changed.reduce((n, x) => n + (x.movement?.count ?? 0), 0)
     const trims = changed.flatMap((x) => (x.movement?.trim ? [x.movement.trim] : []))
-    const intent =
-      o.direction === 'denser' || o.direction === 'counterline'
-        ? count > 0
-        : o.direction === 'sparser' || o.direction === 'space'
-          ? count < 0
-          : o.direction === 'trim'
-            ? trims.length > 0 && trims.every((t) => Math.sign(t) === Math.sign(o.gainDb!))
-            : o.direction === 'rest'
-              ? count < 0
-              : changed.length > 0
+    const signal = o.mixer
+      ? moves.findLast(
+          (e) =>
+            e.move.from === (o.from ?? 0) &&
+            e.move.to === (o.to ?? clock.span) &&
+            e.move.kind === o.mixer!.kind &&
+            e.move.slot === o.mixer!.slot &&
+            e.move.amount === o.mixer!.amount &&
+            o.parts?.includes(e.move.part) &&
+            (!o.targetLane || o.targetLane === e.lane) &&
+            JSON.stringify(o.drumKeys ?? []) === JSON.stringify(e.move.keys ?? []),
+        )
+      : undefined
+    const intent = o.answer
+      ? changed.length > 0
+      : o.mixer
+        ? signal?.passed === true &&
+          changed.some((x) => x.mixMove?.kind === o.mixer!.kind && x.mixMove.amount === o.mixer!.amount)
+        : o.direction === 'denser' || o.direction === 'counterline'
+          ? count > 0
+          : o.direction === 'sparser' || o.direction === 'space'
+            ? count < 0
+            : o.direction === 'trim'
+              ? trims.length > 0 && trims.every((t) => Math.sign(t) === Math.sign(o.gainDb!))
+              : o.direction === 'rest'
+                ? count < 0
+                : changed.length > 0
     return {
-      action: o.direction ?? 'vary',
+      request: o.request,
+      signal,
+      lane: o.targetLane,
+      expected: o.mixer ?? o.gainDb,
+      protectedBars: o.protectedBars,
+      excluded: o.exclude,
+      keys: o.drumKeys,
+      action: o.mixer?.kind ?? o.direction ?? 'vary',
       from,
       to,
       parts: o.parts,
@@ -144,7 +175,9 @@ export function reviewDirections(
   const cadence = after.music.harmony.filter((x) => x.cadence).length
   const craft = Math.max(0, 100 - 3 * steps - 2 * after.parts.filter((x) => x.mechanical).length)
   const mix = round(Math.max(0, 100 - technical * 4))
+  const quality = qualityCard(v, before, after, compliance, mix)
   return {
+    quality,
     compliance,
     craft,
     mix,
@@ -153,10 +186,17 @@ export function reviewDirections(
     features: features(p, v),
     cadences: cadence,
     unansweredLeaps: steps,
-    rank: round(0.5 * compliance + 0.3 * mix + 0.2 * craft + Math.max(-6, Math.min(6, preference))),
+    rank: round(
+      0.5 * compliance +
+        0.25 * mix +
+        0.15 * craft +
+        0.05 * (quality.performance.playablePct ?? craft) +
+        0.05 * (quality.melody.resolutionPct ?? craft) +
+        Math.max(-6, Math.min(6, preference)),
+    ),
     comparisons,
     reading,
     method:
-      'Heuristic. Compliance uses changed events and measured audio difference, craft counts unresolved leaps and rigid parts. Human preference is separate.',
+      'Heuristic. Compliance uses changed events and measured audio difference, craft counts unresolved leaps and rigid parts. Separate local ballot counts. Missing observations stay null.',
   }
 }

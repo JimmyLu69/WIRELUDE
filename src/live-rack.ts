@@ -9,6 +9,13 @@ export const realtime = (p: Processor) =>
   kernelKinds.includes(p.kind) || rooms.includes(p.kind) || stageKinds.includes(p.kind)
 export const autoPrint = new WeakSet<Lane>()
 export function splitInserts(l: Lane) {
+  if (!l.frozen && l.moves?.some((m) => m.kind === 'insert')) {
+    const end = Math.max(
+      l.chain.findLastIndex((f) => !f.bypass && !realtime(f)) + 1,
+      ...l.moves.map((m) => (m.slot ?? -1) + 1),
+    )
+    return { print: l.chain.slice(0, end), live: l.chain.slice(end).filter(realtime) }
+  }
   if (autoPrint.has(l)) return { print: l.chain.filter((f) => !f.bypass), live: [] }
   if (l.frozen) return { print: [], live: [] }
   const at = l.chain.findLastIndex((f) => !f.bypass && !realtime(f)) + 1
@@ -33,8 +40,19 @@ function controls(l: Lane, vca: Lane | undefined, clock: Conductor) {
   const dynamic =
     l.automation.length || l.panAutomation?.length || l.sendAutomation?.length || vca?.automation.length
   const n = dynamic ? Math.ceil(clock.duration * 200) : 1
-  const f = new Float32Array((n + 1) * 3)
-  for (let i = 0; i <= n; i++) {
+  // Beyond the last point automation holds. Keep the original 200 Hz grid
+  // and store its constant tail only once, even on twenty-minute projects.
+  const last = Math.max(
+    l.automation.at(-1)?.step ?? 0,
+    l.panAutomation?.at(-1)?.step ?? 0,
+    l.sendAutomation?.at(-1)?.step ?? 0,
+    vca?.automation.at(-1)?.step ?? 0,
+  )
+  const end = dynamic
+    ? Math.min(n, Math.ceil((clock.at(Math.min(clock.span, last)) * n) / clock.duration))
+    : 0
+  const f = new Float32Array((end + 2) * 3)
+  for (let i = 0; i <= end; i++) {
     const step = i === n ? clock.span : clock.step((i * clock.duration) / n)
     const vol =
       l.volume *
@@ -45,7 +63,8 @@ function controls(l: Lane, vca: Lane | undefined, clock: Conductor) {
     f[i * 3 + 1] = vol * Math.sqrt(1 + pan)
     f[i * 3 + 2] = automation(l.sendAutomation, step, l.sendGain ?? 0.25)
   }
-  return f
+  f.copyWithin((end + 1) * 3, end * 3, end * 3 + 3)
+  return { f, divisions: n, last: end }
 }
 // Two fixed banks let us change a live insert without a discontinuity or
 // allocating backing stores in process(). Timing is in render frames.
@@ -83,12 +102,12 @@ class WLStrip extends AudioWorkletProcessor{
  b.w.reset();b.params.set(d.params);b.n=d.params.length/16;b.rooms=d.rooms
  this.fade=this.ms
  }
- this.f=d.f;this.frames=d.frames;this.at=d.at
+ this.f=d.f;this.frames=d.frames;this.at=d.at;this.step=d.divisions/d.frames;this.last=d.last;this.aux=d.aux
  if(!this.active){
    this.active=true
    if(!d.f)this.left=this.right=this.send=1
    else{
-    const j=Math.floor((((d.frame-d.at)%d.frames+d.frames)%d.frames)/d.frames*(d.f.length/3-1))*3
+    const j=Math.min(d.last,Math.floor((((d.frame-d.at)%d.frames+d.frames)%d.frames)*this.step))*3
     this.left=d.f[j];this.right=d.f[j+1];this.send=d.f[j+2]
    }
    if(this.fade){this.bank=1-this.bank;this.fade=0}
@@ -121,20 +140,24 @@ class WLStrip extends AudioWorkletProcessor{
  if(this.fade)this.fill(next,input[0],input[1]||input[0],key[0],key[1]||key[0],n)
  const f=this.f,changing=this.fade>0
  let tick=f?((currentFrame-this.at)%this.frames+this.frames)%this.frames:0
- const step=f?(f.length/3-1)/this.frames:0
+ const step=this.step,aux=outputs.length>1&&this.aux
+ const hold=f&&tick*step>=this.last&&tick+n<=this.frames
+ const end=this.last*3
+ const settled=hold&&Math.abs(this.left-f[end])+Math.abs(this.right-f[end+1])+(aux?Math.abs(this.send-f[end+2]):0)<1e-9
+ if(settled){this.left=f[end];this.right=f[end+1];this.send=f[end+2]}
  for(let i=0;i<n;i++){
- if(f){
- const x=tick*step, k=x|0,j=k*3,q=x-k
+ if(f&&!settled){
+ const x=Math.min(tick*step,this.last), k=x|0,j=k*3,q=x-k
  if(++tick>=this.frames)tick=0
  this.left+=.01*(f[j]+(f[j+3]-f[j])*q-this.left)
  this.right+=.01*(f[j+1]+(f[j+4]-f[j+1])*q-this.right)
- this.send+=.01*(f[j+2]+(f[j+5]-f[j+2])*q-this.send)
+ if(aux)this.send+=.01*(f[j+2]+(f[j+5]-f[j+2])*q-this.send)
  }
  const a=changing?this.fade/this.ms:1
  l[i]=(changing?b.l[i]*a+next.l[i]*(1-a):b.l[i])*this.left
  r[i]=(changing?b.r[i]*a+next.r[i]*(1-a):b.r[i])*this.right
  if(!Number.isFinite(l[i])||!Number.isFinite(r[i])){l[i]=r[i]=0;this.bad++}
- if(outputs.length>1){outputs[1][0][i]=l[i]*this.send;outputs[1][1][i]=r[i]*this.send}
+ if(aux){outputs[1][0][i]=l[i]*this.send;outputs[1][1][i]=r[i]*this.send}
  if(this.fade>0&&!--this.fade)this.bank=1-this.bank
  }
  const ms=Math.max(0,this.time()-begin)
@@ -238,6 +261,7 @@ export class LiveRack {
       l?.volume,
       l?.pan,
       l?.sendGain,
+      l?.send,
       l?.automation,
       l?.panAutomation,
       l?.sendAutomation,
@@ -264,7 +288,8 @@ export class LiveRack {
       frame,
       at: frame - Math.round(offset * this.c.sampleRate),
       frames: Math.round(clock.duration * this.c.sampleRate),
-      f: l ? controls(l, vca, clock) : null,
+      aux: !!l?.send,
+      ...(l ? controls(l, vca, clock) : { f: null, divisions: 1, last: 0 }),
     })
   }
   dispose() {

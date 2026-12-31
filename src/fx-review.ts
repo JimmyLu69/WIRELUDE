@@ -103,7 +103,39 @@ export async function inspectInserts(p: Project, focus?: { id: string; i: number
   })
   return { list, preview: dry && wet && key ? matched(dry, wet, key) : undefined }
 }
+// Estimate band energy on the same pre/post insert samples. Keep unnormalised
+// measurements separate from loudness matching for the listening copies.
+const edges = [90, 220, 500, 1100, 2400, 5200, 10000]
+export function spectrum(b: AudioBuffer) {
+  const energy = new Float64Array(edges.length + 1)
+  const alpha = edges.map((f) => 1 - Math.exp((-2 * Math.PI * f) / b.sampleRate))
+  for (let c = 0; c < b.numberOfChannels; c++) {
+    const x = b.getChannelData(c),
+      lp = new Float64Array(edges.length)
+    for (let i = 0; i < x.length; i++) {
+      let prev = 0
+      for (let j = 0; j < alpha.length; j++) {
+        lp[j] += alpha[j] * (x[i] - lp[j])
+        energy[j] += (lp[j] - prev) ** 2
+        prev = lp[j]
+      }
+      energy[edges.length] += (x[i] - prev) ** 2
+    }
+  }
+  return Array.from(energy, (n) => db(n / (b.length * b.numberOfChannels)))
+}
 function matched(a: AudioBuffer, b: AudioBuffer, k: AudioBuffer) {
+  const input = spectrum(a),
+    output = spectrum(b),
+    key = k === a ? input : spectrum(k)
+  const bands = input.map((v, i) => ({
+    lo: edges[i - 1] ?? 0,
+    hi: edges[i] ?? a.sampleRate / 2,
+    input: v,
+    output: output[i],
+    key: key[i],
+    delta: output[i] - v,
+  }))
   const pair = [a, b]
   const gains = levels(pair)
   for (const [j, x] of pair.entries())
@@ -118,7 +150,21 @@ function matched(a: AudioBuffer, b: AudioBuffer, k: AudioBuffer) {
       for (let i = 0; i < y.length; i++) y[i] *= gain
     }
   }
-  return { dry: a, wet: b, key: k, gainDb: 20 * Math.log10(gains[1] / gains[0]) }
+  return { bands, dry: a, wet: b, key: k, gainDb: 20 * Math.log10(gains[1] / gains[0]) }
+}
+export async function soloMove(p: Project, lane: string, index: number) {
+  const l = p.production?.timeline?.lanes.find((l) => l.id === lane)
+  if (!l?.moves?.[index]) throw Error('Choose an automation segment')
+  let signal: AudioBuffer | undefined
+  await renderSong(p, {
+    onMove: (e, b, from, to) => {
+      if (e.lane !== lane || e.move !== l.moves![index]) return
+      signal = new AudioBuffer({ numberOfChannels: 2, sampleRate: b.sampleRate, length: to - from })
+      for (let c = 0; c < 2; c++) signal.copyToChannel(b.getChannelData(c).subarray(from, to), c)
+    },
+  })
+  if (!signal) throw Error('No audible segment')
+  return signal
 }
 export function compensate(p: Project, id: string, i: number, delta: number): Edit[] {
   const production = structuredClone(p.production)!

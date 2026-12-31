@@ -1,3 +1,4 @@
+import { acousticTrace } from './players.ts'
 import { coverage, expressive, palettes } from './sample-layers.ts'
 import { useRef, useState, useEffect } from 'react'
 import { word as w, Numeric } from './StudioTools.tsx'
@@ -62,7 +63,8 @@ export function PerformanceGrid({
   const mod = (f: (n: PerformanceNote) => PerformanceNote) =>
     save(notes.map((n, i) => (!selection.length || selection.includes(i) ? f(n) : n)))
   const n = selected[0]
-  const range = l.bank ? coverage(l.bank, selected) : undefined
+  const takes = acousticTrace(notes, l, 15 / p.bpm, selected)
+  const range = l.bank ? coverage(l.bank, notes, l, 15 / p.bpm, selected) : undefined
   const piano = ['piano', 'feltkeys'].includes(l.source),
     guitar = ['electricBass', 'pickedbass', 'guitar', 'archtop'].includes(l.source),
     bow = ['violin', 'strings', 'cello', 'erhu'].includes(l.source)
@@ -204,6 +206,78 @@ export function PerformanceGrid({
               {w('Legato', '连奏')} {range.transitions} · {w('Transposed', '移调')} {range.transposed} (≤{' '}
               {range.maxShift} st) · {w('Missing', '无映射')} {range.unassigned}
             </small>
+          )}
+          {!!takes.length && (
+            <details className="wl-reading">
+              <summary>
+                {w('Articulation', '演奏法')} · {takes.length}
+              </summary>
+              {takes.slice(0, 64).map((e, i) => (
+                <small key={i} dir="ltr">
+                  {e.at.toFixed(3)}s · MIDI {e.key} · {e.style} {e.linked ? ' ↝ ' : ''}
+                  {e.attack
+                    .map(
+                      (z) =>
+                        z.id +
+                        '.ogg#' +
+                        (z.slot + 1) +
+                        ' · ' +
+                        z.root +
+                        ' / ' +
+                        z.cents.toFixed(1) +
+                        ' ct · L' +
+                        z.layer +
+                        ' · RR ' +
+                        z.order +
+                        '/' +
+                        z.cycle +
+                        ' × ' +
+                        z.weight.toFixed(2),
+                    )
+                    .join(' + ')}
+                </small>
+              ))}
+              {takes.length > 64 && <small>64 / {takes.length}</small>}
+            </details>
+          )}
+          {range && (
+            <details className="wl-reading">
+              <summary>
+                {w('My recordings', '我的实录音色')} · {range.trace.length}
+              </summary>
+              {range.trace.slice(0, 64).map((e, i) => (
+                <small key={i} dir="ltr">
+                  {e.at.toFixed(3)}s · MIDI {e.key} × {e.v} {e.previous != null ? ' ← ' + e.previous : ''}{' '}
+                  {e.recorded
+                    ? ' · ' + w('Legato', '连奏')
+                    : e.previous != null
+                      ? ' · ↩ ' + w('Articulation', '演奏法')
+                      : ''}{' '}
+                  ·{' '}
+                  {e.attack
+                    .map(
+                      (z) =>
+                        z.sample +
+                        ' · ' +
+                        z.root +
+                        ' / ' +
+                        z.cents +
+                        ' ct · v' +
+                        z.velocity.join('–') +
+                        ' · RR ' +
+                        z.order +
+                        '/' +
+                        z.cycle +
+                        ' × ' +
+                        z.weight,
+                    )
+                    .join(' + ') || '⚠ ' + w('Missing', '无映射')}{' '}
+                  {e.fallback && <span> · {e.fallback}</span>}{' '}
+                  {e.release.map((z) => ' ↘ ' + z.sample).join(' ')}
+                </small>
+              ))}
+              {range.trace.length > 64 && <small>64 / {range.trace.length}</small>}
+            </details>
           )}
           <div className="wl-row">
             {palettes(l).map((k) => (

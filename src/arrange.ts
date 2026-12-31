@@ -1,3 +1,12 @@
+import {
+  bindClauses,
+  checkInstruction,
+  mixRequest,
+  namedTarget,
+  normalizeBrief,
+  partFor,
+} from './brief-rules.ts'
+import { automate, needsEnvelope } from './mix-moves.ts'
 import type { Project, Edit } from './types.ts'
 import { changes, noteView } from './cherry.ts'
 import { applyEdits } from './core.ts'
@@ -259,7 +268,26 @@ export function auditPlan(p: Project, plan: Passage[], rows: ReturnType<typeof n
                   ? 'pad'
                   : 'lead'
             : r.track))
+    if (r.lane && plan.some((o) => o.heldLanes?.includes(r.lane!))) return true
     const bar = r.step == null ? undefined : clock.barAt(r.step) + 1
+    if (r.mixMove) {
+      const m = r.mixMove
+      if (
+        !plan.some(
+          (o) =>
+            o.mixer?.kind === m.kind &&
+            o.mixer.slot === m.slot &&
+            o.mixer.amount === m.amount &&
+            m.from === (o.from ?? 0) &&
+            m.to === (o.to ?? clock.span) &&
+            o.parts?.includes(m.part) &&
+            (!o.targetLane || o.targetLane === r.lane) &&
+            JSON.stringify(m.keys ?? []) === JSON.stringify(o.drumKeys ?? []),
+        )
+      )
+        return true
+      if (clock.markers.some((x, i) => guarded.has(i + 1) && x.end > m.from && x.start < m.to)) return true
+    }
     if (
       plan[0]?.guards?.some(
         (g) =>
@@ -283,6 +311,8 @@ export function auditPlan(p: Project, plan: Passage[], rows: ReturnType<typeof n
       (o) =>
         r.step! >= (o.from ?? 0) - 1e-6 &&
         r.step! < (o.to ?? Infinity) &&
+        (!o.targetLane || o.targetLane === r.lane) &&
+        !!r.mixMove === !!o.mixer &&
         (!o.parts?.length || o.parts.some((part) => part === role)) &&
         (role !== 'drums' || !o.drumKeys?.length || o.drumKeys.includes(r.pitch!)),
     )
@@ -298,10 +328,21 @@ export function auditPlan(p: Project, plan: Passage[], rows: ReturnType<typeof n
 // Plan against the original bar map so earlier edits cannot move the scope of later clauses.
 export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
   const repeat = text.match(/前\s*([\d一二三四五六七八九十两兩]+)\s*小[节節]|first\s+([\da-z]+)\s+bars?/i)
-  const raw = normalizeRanges(text)
+  const heldLanes = new Set<string>()
+  let preserveCadence = false
+  const raw = normalizeRanges(
+    normalizeBrief(text, score.sections.length).replace(
+      /half (?:a )?bar before bar (\d+)/gi,
+      '第$1小节前留半小节',
+    ),
+  )
     .replace(/\bkeep\s+((?:the\s+)?(?:first|last)\s+[\da-z]+\s+bars?)\s+(restrained|quiet)\b/gi, '$1 $2')
     .replace(/第二遍(?:出现时|时)?|second (?:pass|time)/gi, () => {
-      const size = repeat ? barCount(repeat[1] ?? repeat[2]) : 0
+      const size = repeat
+        ? barCount(repeat[1] ?? repeat[2])
+        : score.sections.length % 2 === 0 && /回应|應答|应答|answer|respond/i.test(text)
+          ? score.sections.length / 2
+          : 0
       if (size < 1 || size * 2 > score.sections.length)
         throw Error('Specify the bar range of the second pass')
       return '第' + (size + 1) + '到第' + 2 * size + '小节 '
@@ -312,16 +353,22 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
     .trim()
     .replace(/\bbass drum\b/gi, 'kick')
     .replace(/低音鼓/g, '底鼓')
-  const clauses = raw
-    .split(/[,，。;；\n]|(?:\.\s+)|(?:\s+then\s+)|然后|接着/i)
-    .map((v) => v.trim())
-    .filter(Boolean)
+  const clauses = bindClauses(
+    raw
+      .split(/[,，。;；\n]|(?:\.\s+)|(?:\s+then\s+)|然后|接着/i)
+      .map((v) => v.trim())
+      .filter(Boolean),
+  )
   // A prohibition is never a requested edit. Resolve protected time intervals
   // independently, then subtract them from every allowed passage.
   const blocks: string[] = [],
     holds: string[] = [],
     steps: string[] = []
   for (const phrase of clauses) {
+    if (/^(?:保留|保持|保护|keep |preserve )(?:原有的?|the )?(?:终止式|終止式|cadence)$/i.test(phrase)) {
+      preserveCadence = true
+      continue
+    }
     const negative =
       /(?:不要|别|別|禁止|不许|不准|不用|不改|不动|不動|不变|不變|do not\b|don['’]t\b|never\b|without\b)/i.test(
         phrase,
@@ -340,6 +387,12 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
     const timed = /小[节節]|\bbars?\b|主歌|副歌|桥段|尾奏|前奏|\b(verse|chorus|bridge|intro|outro)\b/i.test(
       phrase,
     )
+    const locked = namedTarget(p, phrase)
+    if (locked && !timed) {
+      heldLanes.add(locked.id)
+      continue
+    }
+    if (locked) throw Error('Use a separate protected lane or a protected bar range')
     if (timed) {
       blocks.push(phrase)
     } else {
@@ -399,14 +452,6 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
     else for (let i = first; i <= last; i++) guarded.add(i)
   }
   for (let s of steps) {
-    if (
-      /混响|混響|混音效果|延迟|延遲|回声|压缩器|均衡器|失真|混音插件|\b(?:reverb|delay|echo|compression|compressor|eq|distortion|phaser|flanger|sidechain)\b/i.test(
-        s,
-      )
-    )
-      throw Error(
-        'Use a dedicated effects lane for this request. Isolate the target first. No notes were changed.',
-      )
     const entry = openStart(s)
     if (entry) {
       const start = barCount(entry[1])
@@ -432,9 +477,79 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
         throw Error('Separate bar ranges with a comma')
       if (/(?:密一点|打密|denser|sparser|稀一点|稀疏)/i.test(item) && /(?:dB|分贝)/i.test(item))
         throw Error('Separate density and gain changes with a comma')
-      const o = parse(item)
-      if (/静音|靜音|\bmute\b|\bsilence\b/i.test(item) && !/drop to silence/i.test(item))
-        Object.assign(o, { direction: 'rest' })
+      const breath = item.match(
+        /(?:副歌前|主歌前|第\s*(\d+)\s*小节前).*半小节|half (?:a )?bar.*before (?:the )?(chorus|verse|bar (\d+))/i,
+      )
+      if (breath) {
+        const section = /副歌|chorus/i.test(item) ? 'chorus' : 'verse'
+        const start = Number(
+          breath[1] ?? breath[3] ?? score.music.form.find((f) => f.label === section)?.from,
+        )
+        const clock = conductor(p.production?.timeline ?? { bars: 8 }, p.bpm)
+        const bar = clock.markers[start - 2]
+        if (!bar) throw Error('Choose a section with a preceding bar')
+        const named = namedTarget(p, item)
+        const content = item.replace(
+          /(?:副歌前|主歌前|第\s*\d+\s*小节前|半小节|half (?:a )?bar|before (?:the )?(chorus|verse|bar \d+))/gi,
+          '',
+        )
+        const voice = parse((named ? partFor(named) + ' ' : '') + content + ' 第' + (start - 1) + '小节')
+        const targets = voice.parts ?? (['drums', 'bass', 'lead', 'pad'] as const)
+        for (const k of targets)
+          if (!voice.exclude?.includes(k)) {
+            const lanes = p.production?.timeline?.lanes.filter(
+              (l) =>
+                l.source !== 'group' &&
+                (named ? l.id === named.id : l.source === 'mix' || partFor(l) === k) &&
+                !heldLanes.has(l.id),
+            )
+            for (const l of lanes ?? [])
+              plan.push({
+                ...voice,
+                request: item,
+                parts: [k],
+                targetLane: l.id,
+                from: (bar.start + bar.end) / 2,
+                to: bar.end,
+                mixer: { kind: 'mute', amount: 1 },
+              })
+          }
+        continue
+      }
+      const lane = namedTarget(p, item)
+      if (lane && heldLanes.has(lane.id)) throw Error('Protected lane')
+      const echo = /回应|應答|应答|answer|respond/i.test(item)
+      const tonic =
+        /回到(?:原来|原本)?的?(?:调性|主调|原调)|回归主调|(?:return|back) to (?:the )?(?:home key|tonic|original key)/i.test(
+          item,
+        )
+      let body = item.replace(/@\[[^\]]+\]/g, '')
+      if (echo) body += ' 对位'
+      if (tonic) body += ' 收束' + (/小[节節]|\bbars?\b/i.test(body) ? '' : ' 最后1小节')
+      const o = parse(lane ? partFor(lane) + ' ' + body : body)
+      if (lane && o.parts?.some((k) => k !== partFor(lane)))
+        throw Error('Choose one lane and its matching part')
+      if (echo) {
+        if (!lane || partFor(lane) === 'drums') throw Error('Choose a melodic instrument lane to respond')
+        const sources = score.music.melody.filter(
+          (x) => x.id !== lane.id && (!heldLanes.size || heldLanes.has(x.id)),
+        )
+        if (sources.length !== 1) throw Error('Protect one theme lane and name the responding instrument')
+        o.answer = sources[0].id
+        heldLanes.add(o.answer)
+      }
+      if (tonic) {
+        if (!score.inferredKey) throw Error('Insufficient key evidence')
+        o.returnHome = true
+      }
+      if (lane) {
+        o.parts = [partFor(lane)]
+        o.targetLane = lane.id
+      }
+      const move = mixRequest(item)
+      if (move) o.mixer = move
+      o.request = item
+      checkInstruction(item, o)
       if (/突然安静|突然安靜|drop to silence/i.test(item))
         Object.assign(o, { direction: 'trim', gainDb: -16 })
       plan.push(o)
@@ -442,7 +557,7 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
   }
   if (!plan.length || plan.length > 12) throw Error('Use 1–12 instructions')
   const result = plan.flatMap((o) => {
-    const scope = passage(p, score, { ...o, from: 0 })
+    const scope = passage(p, score, { ...o, from: o.from ?? 0 })
     if (!guarded.size && !guards.length) return [scope]
     const span = score.music.form.find((f) => f.label === o.section && f.occurrence === o.occurrence)
     const lo = Math.max(o.firstBar ?? 1, span?.from ?? 1),
@@ -472,13 +587,32 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
       )
         continue
       parts.push(
-        passage(p, score, { ...o, exclude, protectedKeys, guards, from: 0, firstBar, lastBar: i - 1 }),
+        passage(p, score, {
+          ...o,
+          exclude,
+          protectedKeys,
+          guards,
+          from: o.from ?? 0,
+          firstBar,
+          lastBar: i - 1,
+        }),
       )
     }
     if (!parts.length) throw Error('Requested range is protected')
     return parts
   })
   if (result.length > 48) throw Error('Too many split passages')
+  for (const o of result) {
+    if (heldLanes.size) o.heldLanes = [...heldLanes]
+    if (preserveCadence) {
+      if (o.mixer) throw Error('Separate cadence protection and mix tasks')
+      o.preserveCadence = true
+    }
+    if (needsEnvelope(p, o, guarded.size > 0)) o.mixer = { kind: 'gain', amount: o.gainDb! }
+    if (o.mixer && o.drumKeys?.some((k) => o.protectedKeys?.includes(k))) throw Error('Protected drum')
+    if (o.mixer && o.parts?.includes('drums') && o.protectedKeys?.length && !o.drumKeys?.length)
+      throw Error('Choose an unprotected drum')
+  }
   return guarded.size ? result.map((p) => ({ ...p, protectedBars: [...guarded] })) : result
 }
 export function previewPlan(p: Project, text: string) {
@@ -506,7 +640,7 @@ export function branchSet(
   const score = scoreMap(project)
   const plan = directorPlan(project, brief, score)
   const intent = plan[0]
-  const scope: Scope = passage(project, score, { ...intent, from: 0, seed: 3 })
+  const scope: Scope = passage(project, score, { ...intent, from: intent.from ?? 0, seed: 3 })
 
   const feedback: { label: string; changes: number; parts: string[]; notesDelta: number; gainDb?: number }[] =
     []
@@ -533,13 +667,15 @@ export function branchSet(
     for (const scope of plan) {
       const before = version
       const selection = scoped(before, scope)
-      const edits = develop(
-        before,
-        before === project ? score : scoreMap(before),
-        selection,
-        { ...scope, seed: i + 3 },
-        idea,
-      )
+      const edits = scope.mixer
+        ? automate(before, scope)
+        : develop(
+            before,
+            before === project ? score : scoreMap(before),
+            selection,
+            { ...scope, seed: i + 3 },
+            idea,
+          )
       if (!edits.length) {
         if (scope.direction === 'rest') continue
         complete = false
@@ -616,7 +752,7 @@ export function branchSet(
       notesDelta: size(version) - initialSize,
       gainDb: plan.length === 1 ? scope.gainDb : undefined,
     })
-    if (seen.size === 3 || plan.every((x) => x.direction === 'trim')) break
+    if (seen.size === 3 || plan.every((x) => x.direction === 'trim' || x.mixer)) break
   }
   if (!seen.size) throw Error('No editable passage for this request')
   return {

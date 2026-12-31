@@ -4,6 +4,12 @@
 
 ![音色库中的立式钢琴与试听键盘](acoustic-library.png)
 
+## 2.6.3 弦乐和长笛
+
+在制作时间线给小提琴、弦乐组或大提琴音符选短弓，给小提琴或弦乐组选拨奏，给大提琴选震弓，给长笛选断奏。展开演奏法可看录音文件、片段序号、根音、移调与校正音分、力度层和轮换。弦乐新增两层实录，长笛断奏四层，具体覆盖按根音不同。中间力度可混合邻层。呼吸、指尖和换弓噪声由模型补充。实录的音程过渡需要提供相应的音区，缺失时检查器会标记回退。
+
+317 个单音取自 [Versilian Studios VSCO 2 Community Edition](https://versilian-studios.com/vsco-community/) 的 [固定版本](https://github.com/sgossner/VSCO-2-CE/tree/52ceb8232052f43e60090dbdccc6eff7d0252ac2)，使用 CC0 1.0。处理包括裁切、重采样、高通、淡变、增益校准和估算音高校正。保留录音本身的颤音。可使用 Python、NumPy、SciPy 和支持 Vorbis 的 soundfile 运行 `python scripts/articulations.py path/to/VSCO-2-CE`。源目录和校验值见 [manifest](../public/instruments/manifest.json)。现有竹笛、古琴等素材保留[各自署名及许可](../public/isolated/CREDITS.txt)。
+
 ## 使用现有乐句
 
 - 在编曲页选择贝斯、主音或铺底，打开第一个设备的预设菜单，选择一种乐器。音符、音量、声像和延迟发送保留。选择合成器预设可以切回原引擎。鼓轨保留鼓组选择。

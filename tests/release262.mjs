@@ -86,6 +86,7 @@ window.runChecks = async function () {
                 .filter(([, x]) => x.length),
             ),
             changes: d.length,
+            move:t.project.production.timeline.lanes[0].moves?.[0],
             example: d[0]?.detail,
             fx: [
               ...t.project.production.master,
@@ -495,7 +496,10 @@ try {
       b.takes.map((t) => t.barsByPart),
       [{ bass: [5, 6, 7, 8] }],
     )
-  assert.match(r.briefs[5].rejected, /effects lane/)
+  assert.equal(r.briefs[5].takes.length, 1)
+  assert.equal(r.briefs[5].takes[0].changes, 1)
+  assert.equal(r.briefs[5].takes[0].move.kind, 'room')
+  assert.deepEqual(r.briefs[5].takes[0].move.keys, [38])
   for (const v of ['violin', 'strings', 'cello', 'diziBank', 'dizi', 'guitar']) {
     assert.ok(r[v].zeroVsSlide > 0.001 && r[v].slideVsFixed > 0.001 && r[v].peak > 0, v)
     const [early, mid, ...tail] = r[v].cents

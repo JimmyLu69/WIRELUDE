@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## [2.6.3] - 2026-12-31
+
+**Give one instrument a direction, then hear the result in context.** [Guide and verification](docs/2.6.3.md) · [Connect an agent](docs/agents.md)
+
+- Fix eleven reported issues spanning clause binding, time exclusions, missing instruments, unsupported controls, independent kit edits, held notes, seek state, velocity boundaries, repeated gestures, crosstalk and sample coverage.
+- Let an instrument answer a protected theme. Inspect harmonic resolutions and compare individual phrases at matched loudness. See per-action signal measurements before committing.
+- Play 317 additional CC0 stereo string and flute takes from VSCO 2 Community Edition. Inspect actual layers, roots, round robins and pitch corrections.
+- Automate pan, silence, gain, reverb, delay, saturation, filter, width or a numbered insert in a passage. Solo a processed kit part, compare eight frequency bands and adjust microphone distance and angle for room responses.
+- Compare streamed source audio and export by bar. Fix a one-sample seam spike and repeated synthesis on wide projects. Reuse unaffected windows, inspect prefetch margin, and see why a strip cannot be cached.
+- Add 36 independent direction checks, an offline audio regression suite and distinct-source 32/64/128-track probes. Human votes stay separate from automated scores.
+
+**中文** · 修复 11 组问题，加入乐句应答、分轨实测、317 条实录、单插槽小节自动化与长工程逐轨对照。便携版可离线使用，连接 Claude Code 或 Codex 请运行源码版。旧版用户重启本地工作站、重连 MCP 后执行 `npm run doctor`。
+
 ## [2.6.2] - 2026-12-31
 
 **Hear what changed, down to the bar.** [Walkthrough and verification](docs/2.6.2.md) · [Agent guide](docs/agents.md)
@@ -284,6 +297,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.6.3]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.3
 [2.6.2]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.2
 [2.6.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.1
 [2.6.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.0

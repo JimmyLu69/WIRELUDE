@@ -205,13 +205,14 @@ export function processRack(buf: AudioBuffer, p: Processor) {
 }
 
 // User cabinet or room IR. OfflineAudioContext compensates the render quantum.
+import { positionIR } from './spaces.ts'
 export async function convolve(b: AudioBuffer, ir: AudioBuffer, p: Processor) {
   if (ir.duration > 12) throw Error('Choose an impulse response under 12 seconds')
   const ctx = new OfflineAudioContext(2, b.length, b.sampleRate)
   const source = ctx.createBufferSource(),
     conv = ctx.createConvolver()
   source.buffer = b
-  conv.buffer = ir
+  conv.buffer = positionIR(ir, p)
   source.connect(conv).connect(ctx.destination)
   source.start()
   const wet = await ctx.startRendering()

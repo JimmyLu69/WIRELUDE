@@ -1,5 +1,21 @@
 import type { Region } from './voices-regions.ts'
 
+// Replay just the selector for notes preceding a streaming window. The live and
+// offline paths then share the same sequence and transition state.
+export function performanceSelector(zones: Region[], curve = 1) {
+  const select = zoneSelector(zones)
+  let prior: { key: number; time: number; end: number } | undefined
+  return (time: number, length: number, pitch: number, velocity: number) => {
+    const key = Math.round(pitch)
+    const strength = velocity ** curve
+    const v = Math.max(1, Math.min(127, Math.round(127 * strength)))
+    const previous = prior && time > prior.time + 0.001 && time <= prior.end + 0.00001 ? prior.key : undefined
+    const selected = select(key, v, previous)
+    const current = { key, time, end: time + length }
+    if (selected.sustain.length || selected.released.length) prior = current
+    return { ...selected, current, strength, v, previous }
+  }
+}
 // A sequence belongs to a pitch, velocity layer and articulation. Attacks,
 // interval transitions and releases advance independently, even in stacked mic sets.
 export function zoneSelector(zones: Region[], width = 4) {
@@ -45,6 +61,25 @@ export function zoneSelector(zones: Region[], width = 4) {
       if (gain > 0) levels.set(z, gain)
     }
     const sustain = take([...levels.keys()]).slice(0, 16)
+    // Equal-power crossfades need a correction for a duplicated, phase-coherent take.
+    for (const a of sustain) {
+      const gain = levels.get(a)!
+      if (gain >= 1) continue
+      const b = sustain.find(
+        (b) =>
+          b !== a &&
+          b.sample === a.sample &&
+          b.root === a.root &&
+          b.offset === a.offset &&
+          b.cents === a.cents &&
+          b.velLo === a.velHi + 1,
+      )
+      if (b) {
+        const total = gain + levels.get(b)!
+        levels.set(a, gain / total)
+        levels.set(b, levels.get(b)! / total)
+      }
+    }
     const released = take(eligible.filter((z) => z.off && match(z))).slice(0, 8)
     return {
       sustain,

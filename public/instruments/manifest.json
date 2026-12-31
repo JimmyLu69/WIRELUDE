@@ -79,6 +79,41 @@
       "license": "CC0-1.0",
       "notes": 76,
       "sha256": "2193c6c1cbc7e57a4f8b33ed7ba58f087c12c16bbbad18b316548cc509f2407d"
+    },
+    "violinshort.ogg": {
+      "path": "Strings/Solo Violin/spic",
+      "notes": 60,
+      "sha256": "3fd691dbc4bbc97fe3f48e9d95ab80996bcfbc916eb9add498fb8ee0691d0019"
+    },
+    "violinpluck.ogg": {
+      "path": "Strings/Solo Violin/Pizz",
+      "notes": 44,
+      "sha256": "c5733a54f4455df1b17c13e41da187582224854f373a674120c750806249b778"
+    },
+    "violinspluck.ogg": {
+      "path": "Strings/Violin Section/Pizz",
+      "notes": 44,
+      "sha256": "3f90953e41d4b6958cb9deb3c8ce124304c110e6128f95bc450403af283a540d"
+    },
+    "violinsshort.ogg": {
+      "path": "Strings/Violin Section/Spic",
+      "notes": 44,
+      "sha256": "d142878af71cf0653add3a2ce618b4a2a89877667c11fe0deeb179589e6ae357"
+    },
+    "celloshort.ogg": {
+      "path": "Strings/Cello Section/spic",
+      "notes": 52,
+      "sha256": "76d96950937f1a263438cf41b191d064bcd527b7dada70d9f33d95b2b5795c67"
+    },
+    "cellotrem.ogg": {
+      "path": "Strings/Cello Section/trem",
+      "notes": 25,
+      "sha256": "e98926c33d1124c523462f50413d2085cf2a6c64601cc71941a7f5af0711e193"
+    },
+    "fluteshort.ogg": {
+      "path": "Woodwinds/Flute/stac",
+      "notes": 48,
+      "sha256": "4686ba58084da9ebdce36fd718cf53493f0f5f85973766ed9f86809e186e6a67"
     }
   }
 }

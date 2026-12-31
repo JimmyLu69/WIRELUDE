@@ -7,7 +7,7 @@
 
 WIRELUDE is an open-source, browser-based modular music workstation. You and your coding agent share one local session. Try “Keep the melody, make the drums denser, lower the bass by 3 dB.” Inspect the notes, hear the alternatives at matched loudness and keep only the changes you like.
 
-[Download the single-file editor](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html) · [Connect an agent](#quick-start) · [中文指南](#中文指南) · [Release guide](docs/2.6.2.md)
+[Download the single-file editor](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html) · [Connect an agent](#quick-start) · [中文指南](#中文指南) · [Release guide](docs/2.6.3.md)
 
 在浏览器里打开工程，让 Claude Code、Codex 或其他 MCP 客户端直接修改音符、合成器和混音。你可以锁住主旋律，等响试听不同编曲，只留下喜欢的几小节。编辑器和音频引擎都在本机运行。
 
@@ -15,6 +15,8 @@ WIRELUDE is an open-source, browser-based modular music workstation. You and you
   <source media="(prefers-color-scheme: dark)" srcset="docs/arrangement-dark.png">
   <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
 </picture>
+
+**[WIRELUDE 2.6.3](docs/2.6.3.md)** · Ask Codex or Claude Code to “Make the kick denser and the hi-hat sparser” or “Pan the lead left in bars 5–8.” Audition a phrase, inspect the actual stem levels and keep the changes you want. Follow individual takes across 317 new recorded string and flute samples. Compare any eligible dry track with its export by bar, even in a streamed project.
 
 **[WIRELUDE 2.6.2](docs/2.6.2.md)** · Tell Claude Code or Codex “Lower bass by 3 dB from bar 5 to bar 8.” Preview the plan, inspect each phrase and jump straight to the biggest audible change. Shape a recorded dizi with breath and bends, compare individual inserts at matched loudness, or blind-test a mix against a local recording. [41 MCP tools](docs/agents.md) · [Download 2.6.2](https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.2)
 
@@ -61,6 +63,8 @@ npm start
 Open [the patch canvas](http://127.0.0.1:4317/#modular) and press Play. In a second terminal, run `npm run cli -- read` from this folder to inspect the shared session. See [AGENTS.md](AGENTS.md) for the MCP editing protocol. To use the standalone editor without the local server, open `dist/Wirelude.html` after building.
 
 ### 中文指南
+
+**[2.6.3](docs/2.6.3.md)** · 试试对 Codex 或 Claude Code 说“底鼓密一点，踩镲稀一点”或“只给第 8 小节的军鼓加混响”。按乐句等响试听，核对分轨电平，再单独保留满意的修改。新增 317 条弦乐和长笛实录，点音符能看选用了哪条录音。长工程可按轨、按小节核对流式播放与导出。
 
 **[2.6.2](docs/2.6.2.md)** · 在「制作 → 版本」输入“从第 9 小节开始不要改动，鼓密一点”。先看 Agent 能改哪些小节，再跳到差异最大的地方等响试听。给实录笛子写滑音和换气，单听效果器的侧链信号，用自己的参考音频做盲听。长工程遇到缺失采样时，后续正常片段能继续播放。
 

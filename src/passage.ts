@@ -32,6 +32,13 @@ export type Passage = {
     | 'drive'
     | 'counterline'
   gainDb?: number
+  heldLanes?: string[]
+  answer?: string
+  preserveCadence?: boolean
+  returnHome?: boolean
+  targetLane?: string
+  mixer?: Pick<import('./production.ts').MixMove, 'kind' | 'amount' | 'slot'>
+  request?: string
   followPitch?: number
   from?: number
   to?: number

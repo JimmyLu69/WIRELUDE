@@ -23,6 +23,8 @@ export function features(a: Project, b: Project) {
   }
   const touched = new Map<string, { count: number; trim: number; velocity: number; length: number }>()
   for (const x of noteView(a, changes(a, b))) {
+    if (x.mixMove)
+      active.add(x.mixMove.part + ' · ' + x.mixMove.kind + ' ' + (x.mixMove.amount < 0 ? '−' : '+'))
     if (!x.movement) continue
     const lane = b.production?.timeline?.lanes.find((l) => l.id === x.lane)
     const name = x.track === 'project' ? (lane?.from ?? lane?.source ?? 'voice') : x.track

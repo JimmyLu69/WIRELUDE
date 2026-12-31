@@ -1,3 +1,5 @@
+import { performanceSelector } from './zone-select.ts'
+import { allocate, phrased } from './players.ts'
 import { instrumentSchema, type InstrumentBank, type Region } from './voices-regions.ts'
 import type { Lane, PerformanceNote } from './production.ts'
 
@@ -12,12 +14,13 @@ export function combineBanks(a: InstrumentBank, b: InstrumentBank, mode: Combina
       [b, split + 1, 127],
     ] as const) {
       const width = hi - lo + 1
-      for (const z of bank.zones)
-        zones.push({
-          ...z,
-          velLo: lo + Math.floor((Math.max(0, z.velLo - 1) * width) / 127),
-          velHi: lo + Math.ceil((z.velHi * width) / 127) - 1,
-        })
+      const boundary = (edge: number) => lo + Math.round((Math.max(0, edge) * width) / 127)
+      for (const z of bank.zones) {
+        const velLo = boundary(z.velLo - 1),
+          velHi = boundary(z.velHi) - 1
+        if (velHi < velLo) throw Error('Velocity split would remove a narrow layer. Choose another split.')
+        zones.push({ ...z, velLo, velHi })
+      }
     }
   } else if (mode === 'alternate') {
     const key = (r: Region) =>
@@ -36,14 +39,77 @@ export function combineBanks(a: InstrumentBank, b: InstrumentBank, mode: Combina
   }
   return instrumentSchema.parse({ name: (mode + ' · ' + a.name + ' + ' + b.name).slice(0, 96), zones })
 }
-export function coverage(bank: InstrumentBank, notes: PerformanceNote[]) {
+export function sampleTrace(bank: InstrumentBank, notes: PerformanceNote[], lane?: Lane, dt = 0.125) {
+  const select = performanceSelector(bank.zones)
+  const sorted = notes.toSorted((a, b) => a.step - b.step || a.pitch - b.pitch)
+  type Hit = { sourceIndex?: number; t: number; length: number; pitch: number; v: number; damper?: number }
+  const hits: Hit[] = lane
+    ? phrased(notes, lane, dt)
+    : sorted.map((n, i) => ({
+        sourceIndex: i,
+        t: n.step * dt,
+        length: n.length * dt,
+        pitch: n.pitch,
+        v: n.velocity,
+        damper: 0,
+      }))
+  const sequence =
+    lane && (lane.polyphony || lane.voiceMode || lane.voiceOffsets)
+      ? allocate(hits, lane.polyphony ?? 32, lane.voiceMode, lane.voiceOffsets)
+      : hits
+  return sequence.map((h) => {
+    const { sustain, released, levels, previous, recorded, v } = select(
+      h.t,
+      h.length + (lane?.source === 'piano' ? (h.damper ?? 0) : 0),
+      h.pitch,
+      h.v,
+    )
+    const describe = (z: Region) => ({
+      sample: z.sample,
+      root: z.root,
+      order: z.order,
+      cycle: z.cycle,
+      cents: Math.round((h.pitch - z.root) * 100 + z.cents),
+      shift: h.pitch - z.root,
+      velocity: [z.velLo, z.velHi],
+      weight: +(levels.get(z) ?? 1).toFixed(3),
+    })
+    const fallback = !sustain.length
+      ? bank.zones.some((z) => !z.off && h.pitch >= z.lo && h.pitch <= z.hi)
+        ? 'velocity'
+        : 'key'
+      : previous != null && !recorded
+        ? 'no recorded interval'
+        : undefined
+    return {
+      note: sorted[h.sourceIndex!],
+      at: h.t,
+      key: h.pitch,
+      v,
+      previous,
+      recorded,
+      fallback,
+      attack: sustain.map(describe),
+      release: released.map(describe),
+    }
+  })
+}
+export function coverage(
+  bank: InstrumentBank,
+  notes: PerformanceNote[],
+  lane?: Lane,
+  dt = 0.125,
+  selection?: PerformanceNote[],
+) {
   const attack = bank.zones.filter((z) => !z.legato && !z.off)
   const roots = [...new Set(attack.map((z) => z.root))].sort((a, b) => a - b)
-  const distance = notes.map((n) => {
-    const zones = attack.filter((z) => n.pitch >= z.lo && n.pitch <= z.hi)
-    return zones.length ? Math.min(...zones.map((z) => Math.abs(n.pitch - z.root))) : null
-  })
+  const selected = selection ? new Set(selection) : undefined
+  const trace = sampleTrace(bank, notes, lane, dt).filter((v) => !selected || selected.has(v.note))
+  const distance = trace.map((v) =>
+    v.attack.length ? Math.max(...v.attack.map((z) => Math.abs(z.shift))) : null,
+  )
   return {
+    trace: trace.map(({ note, ...v }) => v),
     roots,
     layers: new Set(attack.map((z) => z.velLo + '/' + z.velHi)).size,
     alternates: Math.max(1, ...attack.map((z) => z.cycle)),

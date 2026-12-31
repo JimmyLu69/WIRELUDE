@@ -3,7 +3,7 @@ import { audioOpinion, auditionPlan, checkRepair, type Listening } from './ear.t
 import { word as w } from './StudioTools.tsx'
 import { renderSong } from './song-render.ts'
 import { applyEdits } from './core.ts'
-import { levels } from './deck.ts'
+import { grid, levels } from './deck.ts'
 import { previewPlan } from './arrange.ts'
 import { download } from './util.ts'
 import type { Edit, Project } from './types.ts'
@@ -67,7 +67,10 @@ function Readout({ r }: { r: Listening }) {
     </div>
   )
 }
-export function Director({ p, idea, stage, run, listen }: DeskProps & { idea: string }) {
+export function Director({ p, idea: input, stage, run, listen }: DeskProps & { idea: string }) {
+  const [target, choose] = useState('')
+  useEffect(() => choose(''), [input, p])
+  const idea = target ? '@[' + target + '] ' + input : input
   const [trials, put] = useState<Awaited<ReturnType<typeof auditionPlan>>>([])
   const [check, set] = useState<Awaited<ReturnType<typeof checkRepair>>>()
   const [model, selectModel] = useState('')
@@ -87,9 +90,12 @@ export function Director({ p, idea, stage, run, listen }: DeskProps & { idea: st
       return previewPlan(p, idea)
         .map((o) =>
           [
+            o.request,
             o.firstBar + '–' + o.lastBar,
+            o.targetLane ? p.production?.timeline?.lanes.find((l) => l.id === o.targetLane)?.name : '',
+            o.protectedBars?.length ? '🔒 ' + o.protectedBars.join(', ') : '',
             o.parts?.join(' + '),
-            o.direction,
+            o.mixer ? o.mixer.kind + ' ' + o.mixer.amount : o.direction,
             o.gainDb != null ? o.gainDb + ' dB' : '',
             o.exclude?.length ? '🔒 ' + o.exclude.join(', ') : '',
             o.protectedKeys?.length ? '🔒 MIDI ' + o.protectedKeys.join(', ') : '',
@@ -103,7 +109,7 @@ export function Director({ p, idea, stage, run, listen }: DeskProps & { idea: st
     }
   }
   const [matched, pair] = useState<{ project: Project; buffers: AudioBuffer[] }>()
-  async function compare(q: Project, index: number, focus?: number) {
+  async function compare(q: Project, index: number, focus?: number, end?: number) {
     let buffers = matched?.project === q ? matched.buffers : undefined
     if (!buffers) {
       buffers = [await renderSong(p), await renderSong(q)]
@@ -118,8 +124,8 @@ export function Director({ p, idea, stage, run, listen }: DeskProps & { idea: st
     }
     const b = buffers[index]
     if (focus != null) {
-      const start = Math.max(0, Math.floor((focus - 0.35) * b.sampleRate))
-      const n = Math.min(b.length - start, Math.floor(b.sampleRate * 5))
+      const start = Math.max(0, Math.floor((end != null ? focus : focus - 0.35) * b.sampleRate))
+      const n = Math.min(b.length - start, Math.floor(b.sampleRate * (end != null ? end - focus : 5)))
       const excerpt = new AudioBuffer({ numberOfChannels: 2, length: n, sampleRate: b.sampleRate })
       for (let c = 0; c < 2; c++) {
         const x = excerpt.getChannelData(c)
@@ -145,6 +151,23 @@ export function Director({ p, idea, stage, run, listen }: DeskProps & { idea: st
         )}
       </p>
       {idea.trim() && <small>{describe()}</small>}
+      {input.trim() &&
+        !/[,，。;；\n]/.test(input) &&
+        p.production?.timeline?.lanes.some((l) => !['mix', 'group'].includes(l.source)) && (
+          <label>
+            {w('Sources', '声部')}{' '}
+            <select value={target} onChange={(e) => choose(e.target.value)}>
+              <option value="">—</option>
+              {p.production.timeline.lanes
+                .filter((l) => !['mix', 'group'].includes(l.source))
+                .map((l) => (
+                  <option key={l.id} value={l.id} disabled={l.locked || !!l.frozen}>
+                    {l.name} · {l.source}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}
       <div className="wl-row">
         <button
           className="primary"
@@ -218,11 +241,27 @@ export function Director({ p, idea, stage, run, listen }: DeskProps & { idea: st
               {w('Heuristic scores · compare by ear', '启发式评分 · 请试听确认')} ·{' '}
               {t.evidence.features.join(' / ')}
             </small>
+            <small>
+              {w('Phrasing', '乐句')} ·{' '}
+              {t.evidence.quality.melody.themes.map((x) => x.id + ' ≡ ' + x.retained + '%').join(' / ')} · ↘{' '}
+              {t.evidence.quality.melody.resolved}/{t.evidence.quality.melody.tones} · Δ{' '}
+              {t.evidence.quality.form.contrast} · {w('Articulation', '演奏法')} ⚠{' '}
+              {t.evidence.quality.performance.flags}/{t.evidence.quality.performance.checked} · A/B n=
+              {t.evidence.quality.human.n}
+            </small>
             {t.evidence.clauses.map((c, j) => (
               <div className="wl-row" key={j}>
                 <small>
-                  {c.from}–{c.to} · {c.action} · Δ {c.notesDelta} MIDI · {c.focus.chord} {c.focus.cadence} ·{' '}
-                  {c.focus.seconds}s
+                  {c.request} · {c.from}–{c.to} · {c.action} · Δ {c.notesDelta} MIDI · {c.focus.chord}{' '}
+                  {c.focus.cadence} · {c.focus.seconds}s{' '}
+                  {c.signal &&
+                    ' · ' +
+                      c.signal.before +
+                      ' → ' +
+                      c.signal.after +
+                      ' dBFS · R/L Δ ' +
+                      c.signal.balance +
+                      ' dB'}
                 </small>
                 {[0, 1].map((k) => (
                   <button key={k} onClick={() => run(() => compare(t.project, k, c.focus.seconds))}>
@@ -237,6 +276,24 @@ export function Director({ p, idea, stage, run, listen }: DeskProps & { idea: st
                 <div key={j}>
                   {f.from}–{f.to} · {f.cue} · {f.localKey} · {f.functions.join(' ')} {f.cadence} · {f.density}{' '}
                   MIDI
+                  {[0, 1].map((k) => (
+                    <button
+                      key={k}
+                      onClick={() =>
+                        run(() => {
+                          const clock = grid(p)
+                          return compare(
+                            t.project,
+                            k,
+                            clock.bars[f.from - 1],
+                            clock.bars[f.to] ?? clock.duration,
+                          )
+                        })
+                      }
+                    >
+                      {k ? 'B' : 'A'} · {w('Listen')}
+                    </button>
+                  ))}
                   {(['before', 'after'] as const).map((phase, k) => {
                     const line = t.evidence.comparisons[j][phase]
                     return (

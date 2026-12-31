@@ -403,6 +403,8 @@ function App() {
             (body.type === 'apply' && body.label?.startsWith('Kept ')))
         )
           rememberChoice(base.project, base.draft.project, body.type === 'reject' ? undefined : next.project)
+        else if (!base.draft && body.type === 'apply' && base.project.name === next.project.name)
+          rememberChoice(base.project, next.project, next.project)
         receive(next)
         return next
       } catch (e) {
