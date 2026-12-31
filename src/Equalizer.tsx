@@ -8,8 +8,10 @@ export function Equalizer({
   fx,
   change,
   measure,
+  after,
 }: {
   fx: Processor
+  after?: () => Promise<AudioBuffer>
   measure?: () => Promise<AudioBuffer>
   change: (p: Partial<Processor>) => void
 }) {
@@ -106,6 +108,25 @@ export function Equalizer({
         ))}
       </svg>
       <div className="wl-row">
+        {measure && after && fx.kind !== 'matchEq' && (
+          <button
+            disabled={pending}
+            onClick={async () => {
+              wait(true)
+              try {
+                const a = spectrum(await measure()),
+                  b = spectrum(await after())
+                set([a, b])
+              } catch (error) {
+                window.alert(String(error))
+              } finally {
+                wait(false)
+              }
+            }}
+          >
+            {pending ? '…' : w('Before', '处理前') + ' / ' + w('After', '处理后')}
+          </button>
+        )}
         {measure && fx.kind === 'matchEq' && (
           <>
             <button

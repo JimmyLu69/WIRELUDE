@@ -37,7 +37,17 @@ export function makeStage(sr: number, p: Clocked) {
       bias = (p.shape ?? 0.54) - 0.5
     const strength = 10 ** ((p.gain ?? 6) / 20)
     const colour = p.cabinet === 'bright' ? 6200 : p.cabinet === 'closed' ? 3150 : 4650
-    const top = 1 - Math.exp((-6.283 * (k === 'tapeDeck' ? 13000 : colour * (1.22 - 0.55 * depth))) / sr)
+    const distance = p.micDistance ?? 0,
+      off = p.micAngle ?? 0
+    const top =
+      1 -
+      Math.exp(
+        (-6.283 *
+          (k === 'tapeDeck'
+            ? 13000
+            : colour * (1.22 - 0.55 * depth) * (1 - 0.6 * off) * (1 - 0.24 * distance))) /
+          sr,
+      )
     const length = Math.max(32, Math.floor(0.048 * sr)),
       increment = (1 - 2 ** ((p.shift ?? 2) / 12)) / length
     const formant = 2 * Math.sin(Math.PI * Math.min(0.2, ((p.frequency ?? 920) * 2 ** (2 * bias)) / sr))
@@ -71,7 +81,7 @@ export function makeStage(sr: number, p: Clocked) {
           } else {
             let s = dry
             if (k === 'tapeDeck') {
-              const input = tap(c, wow)
+              const input = tap(c, wow) + 0.12 * (p.crosstalk ?? 0) * tap(1 - c, wow + 0.00015 * sr)
               const drive = strength * (input + 0.09 * memory[c]) + bias * 0.55
               const target = Math.tanh(drive) - Math.tanh(bias * 0.55)
               memory[c] += (target - memory[c]) * (0.56 + 0.33 * Math.min(1, Math.abs(input - last[c]) * 8))
@@ -84,7 +94,9 @@ export function makeStage(sr: number, p: Clocked) {
               memory[c] += (s - memory[c]) * 0.18
             }
             low[c] += top * (s - low[c])
-            wet = low[c]
+            wet =
+              low[c] +
+              (k === 'cabStack' ? distance * (0.18 * tap(c, 3 + distance * sr * 0.004) - 0.09 * low[c]) : 0)
           }
           x[i] = dry + mix * (wet - dry)
         }
@@ -151,7 +163,14 @@ export function makeStage(sr: number, p: Clocked) {
             }
             const correction =
               KL && p.key
-                ? Math.max(-9, Math.min(9, 10 * Math.log10((ref[j] + 1e-6) / (env[j] + 1e-6))))
+                ? Math.max(
+                    -18,
+                    Math.min(
+                      18,
+                      (p.bands?.[j] ?? 0) +
+                        depth * Math.max(-9, Math.min(9, 10 * Math.log10((ref[j] + 1e-6) / (env[j] + 1e-6)))),
+                    ),
+                  )
                 : weights[j] * (1 - depth * Math.min(0.8, Math.sqrt(env[j]) * 2))
             g[j] += (10 ** (correction / 20) - g[j]) * 0.001
             l += a * g[j]

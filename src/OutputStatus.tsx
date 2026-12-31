@@ -9,6 +9,7 @@ export function OutputStatus({ engine }: { engine: Engine }) {
   const [value, setValue] = useState(() => engine.getOutputStatus())
   const [blocked, setBlocked] = useState<number>()
   const id = useId()
+  const [history, append] = useState<{ time: number; budget: number; hot: string; gap: boolean }[]>([])
   const [measured, record] = useState<number>()
   const [lat, setLat] = useState(''),
     [busy, wait] = useState(false)
@@ -16,6 +17,8 @@ export function OutputStatus({ engine }: { engine: Engine }) {
   const streamed = engine.getRenderStatus().stream
   useEffect(() => {
     const intervals: PerformanceEntry[] = []
+    let last = 0,
+      frame = 0
     const observer =
       typeof PerformanceObserver !== 'undefined' &&
       PerformanceObserver.supportedEntryTypes?.includes('longtask')
@@ -31,6 +34,19 @@ export function OutputStatus({ engine }: { engine: Engine }) {
         setBlocked(Math.round(ms / 20))
       }
       const next = engine.getOutputStatus()
+      if (++frame % 3 === 0 && next.mode !== 'idle') {
+        const log = engine.performanceLog(),
+          top = log.racks.filter((x) => !x.frozen).sort((a, b) => b.budgetPct - a.budgetPct)[0]
+        const fault = next.gaps + (next.underruns ?? 0)
+        const item = {
+          time: performance.now() / 1000,
+          budget: top?.budgetPct ?? 0,
+          hot: top ? [top.id, top.stage].filter(Boolean).join(' · ') : '—',
+          gap: fault > last,
+        }
+        last = fault
+        if (top || item.gap) append((h) => [...h.slice(-99), item])
+      }
       setValue((prev) => (prev.mode === 'idle' && next.mode === 'idle' ? prev : next))
     }, 100)
     return () => {
@@ -102,6 +118,36 @@ export function OutputStatus({ engine }: { engine: Engine }) {
           <dt>{tr('Clock resyncs')}</dt>
           <dd>{protectedMode ? value.clockResyncs : '—'}</dd>
         </dl>
+        {history.length > 0 && (
+          <div>
+            <small>
+              AudioWorklet · {history.at(-1)?.hot} · {history.at(-1)?.budget}%
+            </small>
+            <svg viewBox="0 0 300 54" style={{ width: '100%', display: 'block' }} aria-label="AudioWorklet">
+              <path d="M0 12h300" stroke="currentColor" strokeOpacity=".3" strokeDasharray="2 2" />
+              {history.map(({ time, budget, hot, gap }, i) => (
+                <rect
+                  key={time}
+                  x={3 * i}
+                  width="2"
+                  y={gap ? 1 : 51 - Math.min(50, 0.4 * budget)}
+                  height={gap ? 51 : 1 + Math.min(50, 0.4 * budget)}
+                  fill={gap || budget >= 100 ? '#e57641' : 'var(--blue)'}
+                >
+                  <title>
+                    {(time - history[0].time).toFixed(1) +
+                      's · ' +
+                      hot +
+                      ' · ' +
+                      budget +
+                      '%' +
+                      (gap ? ' ⚠' : '')}
+                  </title>
+                </rect>
+              ))}
+            </svg>
+          </div>
+        )}
         {engine.performanceLog().incidents.length > 0 && (
           <details>
             <summary>

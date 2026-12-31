@@ -1,4 +1,4 @@
-import { states, stateGains, type CuePack } from './game-score.ts'
+import { states, stateGains, gameFiles, type CuePack } from './game-score.ts'
 import { wave } from './stemExport.ts'
 import { stemZip } from './Recorder.tsx'
 import { stereo } from './production-fx.ts'
@@ -97,6 +97,7 @@ export async function exportScenes(
   beat: boolean,
   fade: number,
   marks: SceneMark[],
+  cues?: number[],
 ) {
   if (
     scenes.reduce(
@@ -113,7 +114,17 @@ export async function exportScenes(
   })
   const hit = pickup(pack)
   const blob = (text: string) => new Blob([text], { type: 'text/plain' })
-  const manifest = { states, scenes, marks, edges, fade, beat }
+  const manifest = {
+    states,
+    scenes,
+    marks,
+    edges,
+    fade,
+    beat,
+    bossPhases: [1, 0.66, 0.33],
+    link: '/api/game',
+    cues,
+  }
   const endpoint =
     location.protocol === 'http:' && location.hostname === '127.0.0.1'
       ? location.origin
@@ -125,6 +136,21 @@ public class WireludeScenes : MonoBehaviour {
  public AudioClip[] scenes;
  public AudioClip pickup;
  public bool studioLink;
+ [System.Serializable] public class Status { public int state=-1,phase; public float hp,intensity; }
+ public Status heard=new Status();
+ public event System.Action<Status> OnStudio;
+ double pollAt;
+ bool reading;
+ IEnumerator Poll(){
+  reading=true;
+  using(var req=new UnityWebRequest(studio,"GET")){
+   req.downloadHandler=new DownloadHandlerBuffer();req.timeout=2;
+   yield return req.SendWebRequest();
+   reading=false;
+   heard=req.responseCode==200?JsonUtility.FromJson<Status>(req.downloadHandler.text):new Status();
+   if(OnStudio!=null) OnStudio(heard);
+  }
+ }
  public string studio = "${endpoint}/api/game";
  AudioSource current,previous,fx;
  int cue=0, pending=-1;
@@ -137,24 +163,25 @@ public class WireludeScenes : MonoBehaviour {
   fx=gameObject.AddComponent<AudioSource>(); current.loop=previous.loop=true;
   current.clip=scenes[0];current.Play();
  }
- public void SetCue(int index,float bossHp=1f){
+ public void SetCue(int index,float bossHp=1f,float intensity=1f){
   if(current==null)return;
   hp=Mathf.Clamp01(bossHp); pending=Mathf.Clamp(index,0,4);
-  if(studioLink) StartCoroutine(Send(pending,hp));
+  if(studioLink) StartCoroutine(Send(pending,hp,Mathf.Clamp01(intensity)));
   if(pending==cue){pending=-1;return;}
   double pos=current.time;
   double gap=current.clip.length-pos;
   foreach(double edge in edges[cue])if(edge>pos+.02){gap=edge-pos;break;}
   time=AudioSettings.dspTime+gap/current.pitch;
  }
- IEnumerator Send(int n,float h){
-  string body="{\\\"state\\\":"+n+",\\\"hp\\\":"+h.ToString(System.Globalization.CultureInfo.InvariantCulture)+"}";
+ IEnumerator Send(int n,float h,float amount){
+  string body="{\\\"state\\\":"+n+",\\\"hp\\\":"+h.ToString(System.Globalization.CultureInfo.InvariantCulture)+",\\\"intensity\\\":"+amount.ToString(System.Globalization.CultureInfo.InvariantCulture)+"}";
   using(var req=new UnityWebRequest(studio,"POST")){
    req.uploadHandler=new UploadHandlerRaw(System.Text.Encoding.UTF8.GetBytes(body));req.downloadHandler=new DownloadHandlerBuffer();
    req.SetRequestHeader("Content-Type","application/json");yield return req.SendWebRequest();
   }
  }
  void Update(){
+  if(studioLink&&!reading&&AudioSettings.dspTime>=pollAt){pollAt=AudioSettings.dspTime+.5;StartCoroutine(Poll());}
   if(pending>=0 && AudioSettings.dspTime>=time){
    var old=current;current=previous;previous=old;cue=pending;pending=-1;alpha=0;
    current.clip=scenes[cue];current.volume=0;current.Play();
@@ -193,14 +220,33 @@ func _ready():
     fx.stream = load(base.path_join("pickup.wav"))
     fx.volume_db = -10
     tracks[0].play()
-func set_cue(index:int, boss_hp:float = 1.0):
+signal studio_status(status: Dictionary)
+var heard := {"state":-1}
+var poll_in := 0.0
+var reading := false
+func _poll():
+    var http = HTTPRequest.new()
+    add_child(http)
+    http.timeout = 2.0
+    reading = true
+    http.request_completed.connect(func(_r,code,_h,body):
+        reading = false
+        http.queue_free()
+        var value = JSON.parse_string(body.get_string_from_utf8()) if code == 200 else null
+        heard = value if value is Dictionary else {"state":-1}
+        studio_status.emit(heard)
+    )
+    if http.request(studio) != OK:
+        http.queue_free()
+        reading = false
+func set_cue(index:int, boss_hp:float = 1.0, intensity:float = 1.0):
     hp = clampf(boss_hp,0,1)
     pending = clampi(index,0,4)
     if studio_link:
         var http = HTTPRequest.new()
         add_child(http)
         http.request_completed.connect(func(_a,_b,_c,_d): http.queue_free())
-        http.request(studio,["Content-Type: application/json"],HTTPClient.METHOD_POST,JSON.stringify({"state":pending,"hp":hp}))
+        http.request(studio,["Content-Type: application/json"],HTTPClient.METHOD_POST,JSON.stringify({"state":pending,"hp":hp,"intensity":clampf(intensity,0,1)}))
     if pending == cue:
         pending = -1
         return
@@ -211,6 +257,10 @@ func set_cue(index:int, boss_hp:float = 1.0):
             delay = edge - pos
             break
 func _process(delta):
+    poll_in -= delta
+    if studio_link and not reading and poll_in <= 0:
+        poll_in = 0.5
+        _poll()
     delay -= delta*tracks[cue].pitch_scale
     if pending >= 0 and delay <= 0:
         cue = pending
@@ -226,7 +276,7 @@ func _process(delta):
         if volume <= 0.0001 and i != cue:
             tracks[i].stop()
 `
-  return stemZip([
+  const bundle = [
     ...files,
     { filename: 'pickup.wav', file: wave(hit, 0, 0, hit.length, 'pcm24').file },
     { filename: 'manifest.json', file: blob(JSON.stringify(manifest, null, 2)) },
@@ -235,10 +285,15 @@ func _process(delta):
     {
       filename: 'README.txt',
       file: blob(
-        'Unity — assign scene0 to scene4 (PCM, preload) in order. Assign pickup.wav. Call SetCue(3,0.2f). Godot 4 — keep the WAV and script together, disable trimming and normalization, import PCM. Call set_cue(3,0.2). Studio link is optional and sends state and HP only to a local studio. Enable the game link in Live. Cue indices 0–4 correspond to ' +
+        'Unity — assign scene0 to scene4 (PCM, preload) in order. Assign pickup.wav. Call SetCue(3,0.2f). Godot 4 — keep the WAV and script together, disable trimming and normalization, import PCM. Call set_cue(3,0.2). Studio link sends state, intensity and HP to a local studio. OnStudio / studio_status report audible state, phase, intensity and HP every 500 ms (-1 for idle). Enable the game link in Live. Cue indices 0–4 correspond to ' +
           states.join(', ') +
           '. State transitions use the frame update after the requested beat/bar. Rate changes also change pitch.',
       ),
     },
+  ]
+  if (!cues) return stemZip(bundle)
+  return stemZip([
+    ...bundle.map((f) => ({ ...f, filename: 'Scenes/' + f.filename })),
+    ...gameFiles(pack, matrix, fade, beat, cues).map((f) => ({ ...f, filename: 'Layers/' + f.filename })),
   ])
 }

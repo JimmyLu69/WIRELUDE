@@ -1,3 +1,5 @@
+import { playability } from './feasibility.ts'
+import { affinity } from './taste.ts'
 import { fingerprint, conflicts, type Fingerprint } from './mix-analysis.ts'
 import { measureMaster } from './space-meter.ts'
 import { renderSong } from './song-render.ts'
@@ -5,9 +7,9 @@ import { scoreMap } from './score-map.ts'
 import { applyEdits } from './core.ts'
 import { grid } from './deck.ts'
 import { scoped } from './committee.ts'
-import { initialSong, type Processor } from './production.ts'
+import { initialSong, audibleLanes, type Processor } from './production.ts'
 import type { Project, Edit } from './types.ts'
-import { changes } from './cherry.ts'
+import { changes, noteView } from './cherry.ts'
 import { branchSet, previewPlan } from './arrange.ts'
 import { wave } from './stemExport.ts'
 import { audibleDifference } from './audible.ts'
@@ -63,9 +65,10 @@ export async function listenScore(p: Project, deep = true) {
   const stems = new Map<string, Fingerprint>(),
     names = new Map<string, string>()
   const lead = new Set<string>()
+  const visible = new Set(audibleLanes(p.production?.timeline?.lanes ?? []).map((l) => l.id))
   const audio = await renderSong(p, {
     onLane: (l, b) => {
-      if (!deep || l.source === 'group' || stems.size >= 12) return
+      if (!deep || !visible.has(l.id) || stems.size >= 12) return
       names.set(l.id, l.name)
       if (l.from === 'lead' || l.source === 'lead') lead.add(l.id)
       stems.set(l.id, fingerprint(b))
@@ -75,7 +78,14 @@ export async function listenScore(p: Project, deep = true) {
   if (deep && stems.size <= 1 && !p.patch) {
     const timeline = p.production?.timeline ?? initialSong(p, 8)
     const lane = timeline.lanes.find((l) => l.source === 'mix')
-    if (lane && timeline.lanes.length === 1 && clock.duration <= 90) {
+    if (
+      lane &&
+      (!p.production?.timeline || visible.has(lane.id)) &&
+      timeline.lanes.length === 1 &&
+      !lane.frozen &&
+      !lane.clips.some((c) => c.samples.length) &&
+      clock.duration <= 90
+    ) {
       stems.clear()
       for (const t of p.tracks) {
         if (t.muted || (!t.solo && p.tracks.some((x) => x.solo))) continue
@@ -120,6 +130,7 @@ export async function listenScore(p: Project, deep = true) {
     rival,
     mask: clash && { ...clash, a: names.get(clash.a) ?? clash.a, b: names.get(clash.b) ?? clash.b },
     sources: stems.size,
+    playability: playability(p),
   }
   return { audio, report }
 }
@@ -178,30 +189,48 @@ export function penalty(r: Listening) {
     Math.max(0, (r.latePct ?? 0) - 70) * 0.05 +
     Math.max(0, r.bands[2] - 55) * 0.1 +
     Math.max(0, r.bands[4] + r.bands[5] - 43) * 0.1 +
-    (r.mask?.overlapPct ?? 0) * 0.04
+    (r.mask?.overlapPct ?? 0) * 0.04 +
+    Math.min(
+      4,
+      (r.playability ?? []).reduce((sum, v) => sum + v.hands + v.range + v.breath + v.technique, 0) * 0.1,
+    )
   )
 }
-export async function checkRepair(p: Project) {
-  const before = await listenScore(p)
-  const edits = repairEdits(p, before.report)
-  if (!edits.length) return { before: before.report, edits, approved: false }
-  const after = await listenScore(applyEdits(p, edits))
-  const delta = audibleDifference(before.audio, after.audio)
-  // A loudness-matched null test intentionally removes uniform gain changes.
-  const restoredHeadroom = before.report.peak > -1.5 && after.report.peak <= -1.5
-  const approved =
-    (delta.changed || restoredHeadroom) &&
-    penalty(after.report) < penalty(before.report) &&
-    after.report.peak <= -1 &&
-    after.report.rms > -96
-  return {
-    before: before.report,
-    after: after.report,
-    delta,
-    restoredHeadroom,
-    edits: approved ? edits : [],
-    approved,
+type Pass = Awaited<ReturnType<typeof listenScore>>
+export async function checkRepair(p: Project, first?: Pass, limit = 3) {
+  const before = first ?? (await listenScore(p))
+  let best = before,
+    winner = p,
+    last: Pass | undefined
+  const rounds: { report: Listening; improved: boolean; scoreChange: number; label: string }[] = []
+  for (let i = 0; i < Math.max(1, Math.min(3, limit)); i++) {
+    const edits = repairEdits(winner, best.report)
+    if (!edits.length) break
+    const candidate = applyEdits(winner, edits)
+    const step = await listenScore(candidate)
+    last = step
+    const progress = penalty(step.report) - penalty(best.report)
+    const improvement =
+      step.report.rms > -96 &&
+      progress < -0.001 &&
+      (step.report.peak <= -1 || step.report.peak < best.report.peak) &&
+      (audibleDifference(best.audio, step.audio).changed || step.report.peak < best.report.peak - 0.25)
+    rounds.push({
+      report: step.report,
+      improved: improvement,
+      scoreChange: round(progress),
+      label: edits.map((e) => (e.op === 'track' ? e.track : e.op)).join(' / '),
+    })
+    if (!improvement) break
+    best = step
+    winner = candidate
   }
+  const after = winner !== p ? best : last
+  const delta = after ? audibleDifference(before.audio, after.audio) : undefined
+  const restoredHeadroom = before.report.peak > -1.5 && best.report.peak <= -1.5
+  const approved = winner !== p && best.report.peak <= -1 && !!(delta?.changed || restoredHeadroom)
+  const edits = approved ? changes(p, winner, true).map((r) => r.edit) : []
+  return { before: before.report, after: after?.report, delta, restoredHeadroom, edits, approved, rounds }
 }
 export function shapeScore(p: Project, flavour: number) {
   const next = structuredClone(p.production ?? { master: [] })
@@ -251,39 +280,70 @@ export function shapeScore(p: Project, flavour: number) {
 }
 export async function auditionPlan(p: Project, brief: string, shape = false) {
   const { tree, plan } = branchSet([], p, 0, 'Director', 'Director', brief)
-  const origin = await listenScore(p, false)
+  const origin = await listenScore(p)
   const trials = []
   for (const [i, t] of tree.slice(1).entries()) {
-    const v =
+    const whole =
       shape &&
       !plan.some(
         (o) =>
-          o.exclude?.length || o.parts?.length || o.firstBar || o.lastBar || o.section || o.gainDb != null,
+          o.protectedKeys?.length ||
+          o.exclude?.length ||
+          o.parts?.length ||
+          o.firstBar ||
+          o.lastBar ||
+          o.section ||
+          o.gainDb != null,
       )
-        ? shapeScore(t.project, i)
-        : t.project
-    const r = await listenScore(v, false)
+    let v = whole ? shapeScore(t.project, i) : t.project
+    let r = await listenScore(v)
+    const repair = whole ? await checkRepair(v, r, 2) : undefined
+    const raw = r.report
+    if (repair?.approved) {
+      v = applyEdits(v, repair.edits)
+      r = await listenScore(v)
+    }
+    const rows = changes(p, v, true)
+    const audit = noteView(p, changes(p, v))
+    if (
+      plan.some((o) =>
+        audit.some(
+          (r) =>
+            o.exclude?.some((id) => id === r.track) ||
+            (r.track === 'drums' && r.pitch != null && o.protectedKeys?.includes(r.pitch)),
+        ),
+      )
+    )
+      throw Error('Protected voice changed')
+
     const change = audibleDifference(origin.audio, r.audio)
     const difference = round(r.report.lufs - origin.report.lufs)
     if (r.report.rms <= -96 || (!change.changed && Math.abs(difference) < 0.01)) continue
     trials.push({
       name: t.label,
+      preference: affinity(p, v),
+      raw,
+      rounds: repair?.rounds ?? [],
+      repaired: !!repair?.approved,
+      verified: { clauses: plan.length, edits: audit.length, protectedChanges: 0 },
       report: r.report,
+      comparedTo: origin.report,
+      scoreChange: round(penalty(r.report) - penalty(origin.report)),
       difference,
       change,
       project: v,
-      edits: changes(p, v, true).map((r) => r.edit),
+      edits: rows.map((r) => r.edit),
     })
   }
   if (!trials.length) throw Error('No audible candidates')
-  return trials.sort((a, b) => penalty(a.report) - penalty(b.report))
+  return trials.sort((a, b) => penalty(a.report) - penalty(b.report) || b.preference - a.preference)
 }
 export async function directMusic(p: Project, brief: string, shape = false) {
   const trials = await auditionPlan(p, brief, shape)
   return { plan: previewPlan(p, brief), trials: trials.map(({ project: _, ...rest }) => rest) }
 }
 // Explicitly initiated browser-to-endpoint transfer. Credentials stay in component memory.
-export async function audioOpinion(p: Project, url: string, token: string) {
+export async function audioOpinion(p: Project, url: string, token: string, model = '') {
   const target = new URL(url)
   if (
     target.username ||
@@ -303,16 +363,37 @@ export async function audioOpinion(p: Project, url: string, token: string) {
   )
   form.set('metrics', JSON.stringify(report))
   form.set('task', 'Assess clarity, space, groove and timbre. Offer suggestions only.')
+  const headers: Record<string, string> = token ? { Authorization: 'Bearer ' + token } : {}
+  let body: FormData | string = form
+  if (model.trim()) {
+    headers['Content-Type'] = 'application/json'
+    const bytes = new Uint8Array(await (form.get('audio') as Blob).arrayBuffer())
+    let data = ''
+    for (let k = 0; k < bytes.length; k += 16384) data += String.fromCharCode(...bytes.subarray(k, k + 16384))
+    body = JSON.stringify({
+      model: model.trim(),
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: form.get('task') + ' ' + form.get('metrics') },
+            { type: 'input_audio', input_audio: { data: btoa(data), format: 'wav' } },
+          ],
+        },
+      ],
+    })
+  }
   const response = await fetch(target, {
     method: 'POST',
-    body: form,
-    headers: token ? { Authorization: 'Bearer ' + token } : {},
+    body,
+    headers,
     credentials: 'omit',
     redirect: 'error',
     signal: AbortSignal.timeout(45000),
   })
   if (!response.ok) throw Error('Reviewer HTTP ' + response.status)
   const data = await response.json()
-  if (typeof data.review !== 'string') throw Error('Expected JSON review field')
-  return data.review.slice(0, 4096)
+  const review = model.trim() ? data?.choices?.[0]?.message?.content : data?.review
+  if (typeof review !== 'string') throw Error('Expected JSON review field')
+  return review.slice(0, 4096)
 }

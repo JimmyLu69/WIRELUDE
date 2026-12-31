@@ -25,6 +25,8 @@ venv/
 *.ogg
 # Only the documented CC0 instrument banks are public.
 !/public/instruments/*.ogg
+# Only the separately attributed isolated-tone banks.
+!/public/isolated/*.ogg
 *.mid
 *.midi
 *.zip

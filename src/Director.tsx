@@ -3,6 +3,8 @@ import { audioOpinion, auditionPlan, checkRepair, type Listening } from './ear.t
 import { word as w } from './StudioTools.tsx'
 import { renderSong } from './song-render.ts'
 import { applyEdits } from './core.ts'
+import { levels } from './deck.ts'
+import { previewPlan } from './arrange.ts'
 import { download } from './util.ts'
 import type { Edit, Project } from './types.ts'
 export type DeskProps = {
@@ -26,6 +28,14 @@ function Readout({ r }: { r: Listening }) {
         {w('Band energy', '频段能量')} · {r.bands.join(' / ')} % ·{' '}
         {r.sections.map((x) => x.name + ' ' + x.db + ' dB').join(' · ')}
       </small>
+      {r.playability
+        ?.filter((v) => v.range + v.hands + v.breath + v.technique > 0)
+        .map((v) => (
+          <small key={v.id}>
+            ⚠ {v.source} · {w('Range', '音域')} {v.range} · {w('Fingering', '指法')} {v.hands} ·{' '}
+            {w('Breath', '换气')} {v.breath} · {w('Articulation', '演奏法')} {v.technique}
+          </small>
+        ))}
       {r.mask && (
         <small>
           {w('Masking risk', '遮蔽风险')} · {r.mask.a} × {r.mask.b} · {r.mask.hz} Hz · {r.mask.seconds}s ·{' '}
@@ -47,11 +57,51 @@ function Readout({ r }: { r: Listening }) {
 export function Director({ p, idea, stage, run, listen }: DeskProps & { idea: string }) {
   const [trials, put] = useState<Awaited<ReturnType<typeof auditionPlan>>>([])
   const [check, set] = useState<Awaited<ReturnType<typeof checkRepair>>>()
+  const [model, selectModel] = useState('')
   const [style, enable] = useState(false),
     [url, endpoint] = useState(''),
     [key, password] = useState(''),
     [advice, comment] = useState('')
-  useEffect(() => put([]), [idea, style])
+  useEffect(() => {
+    put([])
+    set(undefined)
+  }, [idea, style, p])
+  function describe() {
+    try {
+      return previewPlan(p, idea)
+        .map((o) =>
+          [
+            o.firstBar + '–' + o.lastBar,
+            o.parts?.join(' + '),
+            o.direction,
+            o.gainDb != null ? o.gainDb + ' dB' : '',
+            o.exclude?.length ? '🔒 ' + o.exclude.join(', ') : '',
+            o.protectedKeys?.length ? '🔒 MIDI ' + o.protectedKeys.join(', ') : '',
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        )
+        .join(' → ')
+    } catch {
+      return ''
+    }
+  }
+  const [matched, pair] = useState<{ project: Project; buffers: AudioBuffer[] }>()
+  async function compare(q: Project, index: number) {
+    let buffers = matched?.project === q ? matched.buffers : undefined
+    if (!buffers) {
+      buffers = [await renderSong(p), await renderSong(q)]
+      const gain = levels(buffers)
+      buffers.forEach((b, i) => {
+        for (let c = 0; c < 2; c++) {
+          const x = b.getChannelData(c)
+          for (let j = 0; j < x.length; j++) x[j] *= gain[i]
+        }
+      })
+      pair({ project: q, buffers })
+    }
+    listen(buffers[index])
+  }
   return (
     <details className="wl-duet wl-deck">
       <summary>
@@ -63,6 +113,7 @@ export function Director({ p, idea, stage, run, listen }: DeskProps & { idea: st
           '使用上方指令，先渲染与测量每个候选，再送审。',
         )}
       </p>
+      {idea.trim() && <small>{describe()}</small>}
       <div className="wl-row">
         <button
           className="primary"
@@ -104,6 +155,25 @@ export function Director({ p, idea, stage, run, listen }: DeskProps & { idea: st
               {w('Review', '审阅')}
             </button>
           </div>
+          <div className="wl-row">
+            {[0, 1].map((k) => (
+              <button key={k} onClick={() => run(() => compare(t.project, k))}>
+                {k ? 'B' : 'A'} · LUFS
+              </button>
+            ))}
+            <small>
+              {i === 0 ? '★ ' : ''}
+              {w('Sources', '声部')} {t.report.sources} · Δ {t.scoreChange}{' '}
+              {t.preference ? ' · ♡ ' + t.preference : ''} · ✓ {t.verified.clauses} · 🔒{' '}
+              {t.verified.protectedChanges}
+            </small>
+          </div>
+          {t.rounds.map((step, j) => (
+            <small key={j}>
+              {j + 1} · {step.label} · Δ {step.scoreChange} · {step.report.peak} dBTP{' '}
+              {step.improved ? '✓' : '×'}
+            </small>
+          ))}
           <Readout r={t.report} />
         </article>
       ))}
@@ -111,6 +181,11 @@ export function Director({ p, idea, stage, run, listen }: DeskProps & { idea: st
         <>
           <h4>{w('Before', '处理前')}</h4>
           <Readout r={check.before} />
+          {check.rounds.map((r, i) => (
+            <small key={i}>
+              {i + 1} · {r.label} · Δ {r.scoreChange} · {r.report.peak} dBTP {r.improved ? '✓' : '×'}
+            </small>
+          ))}
           {check.after && (
             <>
               <h4>{w('After', '处理后')}</h4>
@@ -166,7 +241,15 @@ export function Director({ p, idea, stage, run, listen }: DeskProps & { idea: st
             value={key}
             onChange={(e) => password(e.target.value)}
           />
-          <button disabled={!url} onClick={() => run(async () => comment(await audioOpinion(p, url, key)))}>
+          <input
+            placeholder={w('Audio model (optional)', '音频模型（可选）')}
+            value={model}
+            onChange={(e) => selectModel(e.target.value)}
+          />
+          <button
+            disabled={!url}
+            onClick={() => run(async () => comment(await audioOpinion(p, url, key, model)))}
+          >
             {w('Send 12s excerpt', '发送 12 秒片段')}
           </button>
         </div>

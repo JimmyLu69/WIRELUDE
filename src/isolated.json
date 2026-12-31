@@ -1,0 +1,472 @@
+{
+  "guqin": {
+    "zones": [
+      {
+        "root": 43,
+        "rr": 1,
+        "at": 0,
+        "frames": 145799,
+        "source": "1A_rh1_hui0_Condenser_tuo_take1.wav",
+        "start": 1.22,
+        "seconds": 3.1,
+        "tuning": 42.733
+      },
+      {
+        "root": 43,
+        "rr": 2,
+        "at": 149895,
+        "frames": 144753,
+        "source": "1A_rh1_hui0_Condenser_tuo_take2.wav",
+        "start": 4.95,
+        "seconds": 3.1,
+        "tuning": 42.733
+      },
+      {
+        "root": 48,
+        "rr": 1,
+        "at": 298744,
+        "frames": 145242,
+        "source": "1A_str1_rhpos0_hui7_Condenser_gou_take1.wav",
+        "start": 0.86,
+        "seconds": 3.1,
+        "tuning": 47.691
+      },
+      {
+        "root": 48,
+        "rr": 2,
+        "at": 448082,
+        "frames": 144297,
+        "source": "1A_str1_rhpos0_hui7_Condenser_gou_take2.wav",
+        "start": 0.93,
+        "seconds": 3.1,
+        "tuning": 47.691
+      },
+      {
+        "root": 55,
+        "rr": 1,
+        "at": 596475,
+        "frames": 144706,
+        "source": "1A_str1_rhpos0_hui5_Condenser_gou_take1.wav",
+        "start": 0.65,
+        "seconds": 3.1,
+        "tuning": 54.733
+      },
+      {
+        "root": 55,
+        "rr": 2,
+        "at": 745277,
+        "frames": 143598,
+        "source": "1A_str1_rhpos0_hui5_Condenser_gou_take2.wav",
+        "start": 1.18,
+        "seconds": 3.1,
+        "tuning": 54.733
+      },
+      {
+        "root": 72,
+        "rr": 1,
+        "at": 892971,
+        "frames": 144161,
+        "source": "1A_str1_rhpos0_hui1_Condenser_gou_take1.wav",
+        "start": 1.21,
+        "seconds": 3.1,
+        "tuning": 71.742
+      },
+      {
+        "root": 72,
+        "rr": 2,
+        "at": 1041228,
+        "frames": 143638,
+        "source": "1A_str1_rhpos0_hui1_Condenser_gou_take2.wav",
+        "start": 2.34,
+        "seconds": 3.1,
+        "tuning": 71.742
+      }
+    ],
+    "credit": "Han Han · GuqinSonGest",
+    "hash": "53b32d987829fbd01f4a61c9f7abb62268e7106c998bcc32c3cae8025279eaea",
+    "license": "CC BY 4.0",
+    "url": "https://doi.org/10.5281/zenodo.14962054"
+  },
+  "pipa": {
+    "zones": [
+      {
+        "root": 60,
+        "rr": 1,
+        "at": 0,
+        "frames": 73851,
+        "source": "mono_str1_C6__0.wav",
+        "start": 0.18,
+        "seconds": 2.85,
+        "tuning": 60
+      },
+      {
+        "root": 62,
+        "rr": 1,
+        "at": 77947,
+        "frames": 103235,
+        "source": "mono_str1_D6__0.wav",
+        "start": 0.14,
+        "seconds": 2.85,
+        "tuning": 62
+      },
+      {
+        "root": 57,
+        "rr": 1,
+        "at": 185278,
+        "frames": 134354,
+        "source": "mono_str2_A5__0.wav",
+        "start": 0.02,
+        "seconds": 2.85,
+        "tuning": 57
+      },
+      {
+        "root": 52,
+        "rr": 1,
+        "at": 323728,
+        "frames": 133945,
+        "source": "mono_str2_E5__0.wav",
+        "start": 0.06,
+        "seconds": 2.85,
+        "tuning": 52
+      },
+      {
+        "root": 50,
+        "rr": 1,
+        "at": 461769,
+        "frames": 132844,
+        "source": "mono_str3_D5__0.wav",
+        "start": 0.18,
+        "seconds": 2.85,
+        "tuning": 50
+      },
+      {
+        "root": 53,
+        "rr": 1,
+        "at": 598709,
+        "frames": 133117,
+        "source": "mono_str3_F5__0.wav",
+        "start": 0.46,
+        "seconds": 2.85,
+        "tuning": 53
+      },
+      {
+        "root": 45,
+        "rr": 1,
+        "at": 735922,
+        "frames": 132554,
+        "source": "mono_str4_A4__0.wav",
+        "start": 0.14,
+        "seconds": 2.85,
+        "tuning": 45
+      },
+      {
+        "root": 48,
+        "rr": 1,
+        "at": 872572,
+        "frames": 115581,
+        "source": "mono_str4_C5__0.wav",
+        "start": 0.02,
+        "seconds": 2.85,
+        "tuning": 48
+      }
+    ],
+    "credit": "Yuancheng Wang et al. · PipaSet preview, Material",
+    "hash": "ef0db85fe07aa9a34c75c940ec1397a8b95daa46ce2d6d1409b8a54cf75d59a7",
+    "license": "CC BY 4.0",
+    "url": "https://doi.org/10.5281/zenodo.6760047"
+  },
+  "dizi": {
+    "zones": [
+      {
+        "root": 70,
+        "rr": 1,
+        "at": 0,
+        "frames": 90238,
+        "source": "1C_Iso_Vibrato.wav",
+        "start": 3.887,
+        "seconds": 1.839,
+        "tuning": 70.4
+      },
+      {
+        "root": 72,
+        "rr": 1,
+        "at": 94334,
+        "frames": 97063,
+        "source": "1C_Iso_Vibrato.wav",
+        "start": 6.687,
+        "seconds": 2.079,
+        "tuning": 71.52
+      },
+      {
+        "root": 74,
+        "rr": 1,
+        "at": 195493,
+        "frames": 90113,
+        "source": "1C_Iso_Vibrato.wav",
+        "start": 10.167,
+        "seconds": 1.919,
+        "tuning": 73.62
+      },
+      {
+        "root": 76,
+        "rr": 1,
+        "at": 289702,
+        "frames": 82658,
+        "source": "1C_Iso_Vibrato.wav",
+        "start": 13.087,
+        "seconds": 1.799,
+        "tuning": 75.59
+      },
+      {
+        "root": 77,
+        "rr": 1,
+        "at": 376456,
+        "frames": 92053,
+        "source": "1C_Iso_Vibrato.wav",
+        "start": 16.567,
+        "seconds": 1.959,
+        "tuning": 76.69
+      },
+      {
+        "root": 81,
+        "rr": 1,
+        "at": 472605,
+        "frames": 76832,
+        "source": "1C_Iso_Vibrato.wav",
+        "start": 20.407,
+        "seconds": 1.639,
+        "tuning": 80.59
+      },
+      {
+        "root": 83,
+        "rr": 1,
+        "at": 553533,
+        "frames": 82986,
+        "source": "1C_Iso_Vibrato.wav",
+        "start": 23.167,
+        "seconds": 1.799,
+        "tuning": 82.54
+      },
+      {
+        "root": 84,
+        "rr": 1,
+        "at": 640615,
+        "frames": 87318,
+        "source": "1C_Iso_Vibrato.wav",
+        "start": 26.087,
+        "seconds": 1.879,
+        "tuning": 83.72
+      },
+      {
+        "root": 86,
+        "rr": 1,
+        "at": 732029,
+        "frames": 88978,
+        "source": "1C_Iso_Vibrato.wav",
+        "start": 29.087,
+        "seconds": 1.919,
+        "tuning": 85.64
+      },
+      {
+        "root": 88,
+        "rr": 1,
+        "at": 825103,
+        "frames": 77087,
+        "source": "1C_Iso_Vibrato.wav",
+        "start": 32.087,
+        "seconds": 1.679,
+        "tuning": 87.8
+      }
+    ],
+    "credit": "Changhong Wang, Emmanouil Benetos, Elaine Chew · CBF-periDB Player 1 Iso",
+    "hash": "c570d2a62022c8cbff412eacac50dfe6e2f96942b6acdecd0461fd15091352b5",
+    "license": "CC BY 4.0",
+    "url": "https://doi.org/10.5281/zenodo.3250223"
+  },
+  "flutter": {
+    "zones": [
+      {
+        "root": 71,
+        "rr": 1,
+        "at": 0,
+        "frames": 53404,
+        "source": "1C_Iso_FT.wav",
+        "start": 5.007,
+        "seconds": 1.119,
+        "tuning": 70.9
+      },
+      {
+        "root": 72,
+        "rr": 1,
+        "at": 57500,
+        "frames": 56020,
+        "source": "1C_Iso_FT.wav",
+        "start": 7.047,
+        "seconds": 1.159,
+        "tuning": 72.12
+      },
+      {
+        "root": 76,
+        "rr": 1,
+        "at": 117616,
+        "frames": 56156,
+        "source": "1C_Iso_FT.wav",
+        "start": 11.127,
+        "seconds": 1.199,
+        "tuning": 76.18
+      },
+      {
+        "root": 77,
+        "rr": 1,
+        "at": 177868,
+        "frames": 55616,
+        "source": "1C_Iso_FT.wav",
+        "start": 13.207,
+        "seconds": 1.159,
+        "tuning": 77.33
+      },
+      {
+        "root": 79,
+        "rr": 1,
+        "at": 237580,
+        "frames": 54054,
+        "source": "1C_Iso_FT.wav",
+        "start": 15.287,
+        "seconds": 1.159,
+        "tuning": 79.1
+      },
+      {
+        "root": 81,
+        "rr": 1,
+        "at": 295730,
+        "frames": 51510,
+        "source": "1C_Iso_FT.wav",
+        "start": 17.447,
+        "seconds": 1.079,
+        "tuning": 81.05
+      },
+      {
+        "root": 83,
+        "rr": 1,
+        "at": 351336,
+        "frames": 49639,
+        "source": "1C_Iso_FT.wav",
+        "start": 19.487,
+        "seconds": 1.039,
+        "tuning": 83.14
+      },
+      {
+        "root": 84,
+        "rr": 1,
+        "at": 405071,
+        "frames": 48854,
+        "source": "1C_Iso_FT.wav",
+        "start": 21.447,
+        "seconds": 1.039,
+        "tuning": 84.29
+      },
+      {
+        "root": 86,
+        "rr": 1,
+        "at": 458021,
+        "frames": 50515,
+        "source": "1C_Iso_FT.wav",
+        "start": 23.407,
+        "seconds": 1.079,
+        "tuning": 86.33
+      },
+      {
+        "root": 88,
+        "rr": 1,
+        "at": 512632,
+        "frames": 45896,
+        "source": "1C_Iso_FT.wav",
+        "start": 25.487,
+        "seconds": 0.959,
+        "tuning": 88.42
+      }
+    ],
+    "credit": "Changhong Wang, Emmanouil Benetos, Elaine Chew · CBF-periDB Player 1 Iso",
+    "hash": "367bd1970e788c27c46d5bff19efdf8864fee3fd4801fed383533b6ec8901eef",
+    "license": "CC BY 4.0",
+    "url": "https://doi.org/10.5281/zenodo.3250223"
+  },
+  "guzheng": {
+    "zones": [
+      {
+        "root": 74,
+        "rr": 1,
+        "at": 0,
+        "frames": 79291,
+        "source": "396868_6977826-hq.mp3",
+        "start": 11.88,
+        "seconds": 1.7,
+        "tuning": 73.961
+      },
+      {
+        "root": 69,
+        "rr": 1,
+        "at": 83387,
+        "frames": 90927,
+        "source": "396868_6977826-hq.mp3",
+        "start": 18.95,
+        "seconds": 2.0,
+        "tuning": 69.0
+      },
+      {
+        "root": 67,
+        "rr": 1,
+        "at": 178410,
+        "frames": 91119,
+        "source": "396868_6977826-hq.mp3",
+        "start": 24.19,
+        "seconds": 1.98,
+        "tuning": 66.978
+      },
+      {
+        "root": 65,
+        "rr": 1,
+        "at": 273625,
+        "frames": 108027,
+        "source": "396868_6977826-hq.mp3",
+        "start": 29.87,
+        "seconds": 2.36,
+        "tuning": 64.939
+      },
+      {
+        "root": 62,
+        "rr": 1,
+        "at": 385748,
+        "frames": 104905,
+        "source": "396868_6977826-hq.mp3",
+        "start": 38.12,
+        "seconds": 2.28,
+        "tuning": 61.902
+      },
+      {
+        "root": 60,
+        "rr": 1,
+        "at": 494749,
+        "frames": 104614,
+        "source": "396868_6977826-hq.mp3",
+        "start": 43.91,
+        "seconds": 2.25,
+        "tuning": 60.091
+      },
+      {
+        "root": 57,
+        "rr": 1,
+        "at": 603459,
+        "frames": 91433,
+        "source": "396868_6977826-hq.mp3",
+        "start": 53.74,
+        "seconds": 2,
+        "tuning": 57.079
+      }
+    ],
+    "credit": "Pufermufin · LOVELY CHINESE GUZHENG PLUCKED",
+    "hash": "d4f95a301c8e1d1cc1cf5af158765dbd6e2fa5c12b09d3eab2291f2d99364614",
+    "license": "CC0 1.0",
+    "url": "https://freesound.org/people/Pufermufin/sounds/396868/"
+  }
+}

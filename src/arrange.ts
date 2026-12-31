@@ -206,39 +206,91 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
     .split(/[,，。;；\n]|(?:\.\s+)|(?:\s+then\s+)|然后|接着/i)
     .map((v) => v.trim())
     .filter(Boolean)
-  const holds = clauses.filter(
-    (v) =>
-      /^(?:保留|别动|不改|不要|保持原|保护|keep\b|preserve\b|leave\b)|(?:不动|别动|不要动|不变|unchanged|alone)$/i.test(
-        v,
-      ) && !/只改|只动|except|only|克制|安静|quieter|louder|\d\s*(?:dB|分贝)/i.test(v),
-  )
-  const steps = clauses.filter((v) => !holds.includes(v))
-  if (!steps.length) steps.push(raw)
-  const plan: Passage[] = []
-  const prefix = steps[0] === raw ? '' : holds.join(',') + (holds.length ? ',' : '')
-  const parse = (s: string) => readBrief(prefix + s, score.sections.length, score.music.form)
-  for (let s of steps) {
-    const entry = s.match(
-      /(?:从|自)?第\s*(\d+|[一二三四五六七八九十两]+)\s*小节(?:开始|起)(?:加入|进入|引入|加上)?/,
-    )
-    if (entry) {
-      const start = barCount(entry[1])
-      const part = s.replace(entry[0], '')
-      if (!parse(part).parts?.length || start < 1 || start > score.sections.length)
-        throw Error('Specify the entering part and bar')
-      if (start > 1) plan.push({ ...parse(part + ' 前' + (start - 1) + '小节'), direction: 'rest' })
-      s = part + ' 第' + start + '到' + score.sections.length + '小节'
-      plan.push({ ...parse(s), direction: 'enter' })
+  // A prohibition is never a requested edit. Resolve protected time intervals
+  // independently, then subtract them from every allowed passage.
+  const blocks: string[] = [],
+    holds: string[] = [],
+    steps: string[] = []
+  for (const phrase of clauses) {
+    const negative =
+      /(?:不要|别|別|禁止|不许|不准|不用|不改|不动|不動|不变|不變|do not\b|don['’]t\b|never\b|without\b)/i.test(
+        phrase,
+      )
+    const hold =
+      negative ||
+      /^(?:保留|保持原|保护|保護|keep\b|preserve\b|protect\b|leave\b)|(?:unchanged|untouched|alone|intact|保持原样|保持原樣)$/i.test(
+        phrase,
+      )
+    if (!hold) {
+      steps.push(phrase)
       continue
     }
-    const list = s.match(
-      /(?:第\s*[\d一二三四五六七八九十两]+\s*小节(?:\s*(?:和|、|及|与)\s*第?\s*[\d一二三四五六七八九十两]+\s*小节)+)|(?:第\s*[\d一二三四五六七八九十两]+(?:\s*(?:和|、|及|与)\s*第?\s*[\d一二三四五六七八九十两]+)+\s*小节)|(?:\bbars?\s+\d+(?:\s*(?:and|&)\s*(?:bars?\s+)?\d+)+)/i,
+    if (/只改|只动|except|only/i.test(phrase))
+      throw Error('Separate protected parts and requested edits with a comma')
+    const timed = /小[节節]|\bbars?\b|主歌|副歌|桥段|尾奏|前奏|\b(verse|chorus|bridge|intro|outro)\b/i.test(
+      phrase,
     )
-    const items = list
-      ? [...new Set(list[0].match(/\d+|[一二三四五六七八九十两]+/g)?.map(barCount))].map((n) =>
+    if (timed) {
+      if (voices.some(([, re]) => new RegExp('(?<![a-z])(?:' + re + ')(?![a-z])', 'i').test(phrase)))
+        throw Error('Separate protected bars and protected parts')
+      blocks.push(phrase)
+    } else {
+      const targets = voices.flatMap(([, expr]) =>
+        [...phrase.matchAll(new RegExp('(?<![a-z])(?:' + expr + ')(?![a-z])', 'gi'))].map((m) => m[0]),
+      )
+      if (!targets.length) throw Error('Specify protected bars or parts')
+      for (const name of targets) holds.push('保留' + name)
+    }
+  }
+  if (!steps.length) throw Error('Only protection was requested. No changes made.')
+  const plan: Passage[] = []
+  const prefix = holds.length ? holds.join(',') + ',' : ''
+  const parse = (s: string) => readBrief(prefix + s, score.sections.length, score.music.form)
+  const barItems = (s: string) => {
+    const list = s.match(
+      /(?:第\s*[\d一二三四五六七八九十两兩]+\s*小[节節](?:\s*(?:和|、|及|与|與)\s*第?\s*[\d一二三四五六七八九十两兩]+\s*小[节節])+)|(?:第\s*[\d一二三四五六七八九十两兩]+(?:\s*(?:和|、|及|与|與)\s*第?\s*[\d一二三四五六七八九十两兩]+)+\s*小[节節])|(?:\bbars?\s+\d+(?:\s*(?:and|&)\s*(?:bars?\s+)?\d+)+)/i,
+    )
+    return list
+      ? [...new Set(list[0].match(/\d+|[一二三四五六七八九十两兩]+/g)?.map(barCount))].map((n) =>
           s.replace(list[0], '第' + n + '小节'),
         )
       : [s]
+  }
+  const guarded = new Set<number>()
+  for (const word of blocks.flatMap(barItems)) {
+    const b = readBrief(word, score.sections.length, score.music.form)
+    const span =
+      b.section && score.music.form.find((f) => f.label === b.section && f.occurrence === b.occurrence)
+    if (b.section && !span) throw Error('Unknown protected section')
+    const first = b.firstBar ?? (span ? span.from : undefined),
+      last = b.lastBar ?? (span ? span.to : first)
+    if (!first || !last) throw Error('Choose protected bars')
+    for (let i = first; i <= last; i++) guarded.add(i)
+  }
+  for (let s of steps) {
+    const entry =
+      s.match(
+        /(?:从|從|自)?第\s*(\d+|[一二三四五六七八九十两兩]+)\s*小[节節]\s*(?:开始|開始|起)\s*(加入|进入|進入|引入|加上)?/,
+      ) ??
+      s.match(
+        /\b(?:starting (?:at|from)|from|starting in|beginning (?:at|in))\s+bar\s+(\d+)(?:\s+(?:onwards?|to the end))?/i,
+      )
+    if (entry) {
+      const start = barCount(entry[1])
+      if (start < 1 || start > score.sections.length) throw Error('Choose bars inside the song')
+      const part = s.replace(entry[0], '').trim()
+      if (!part) throw Error('Specify the edit after the starting bar')
+      const end = part + ' 第' + start + '到' + score.sections.length + '小节'
+      if (entry[2] || /(?:加入|引入|进入|進入|bring in|introduce|enter[s]?|come in)/i.test(part)) {
+        if (!parse(part).parts?.length || /dB|分贝|分貝/i.test(part))
+          throw Error('Specify the entering part separately')
+        if (start > 1) plan.push({ ...parse(part + ' 前' + (start - 1) + '小节'), direction: 'rest' })
+        plan.push({ ...parse(end), direction: 'enter' })
+        continue
+      }
+      s = end
+    }
+    const items = barItems(s)
     for (const item of items) {
       if (
         (item.match(/第\s*[\d一二三四五六七八九十两]+\s*小节/g)?.length ?? 0) > 1 &&
@@ -248,13 +300,35 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
       if (/(?:密一点|打密|denser|sparser|稀一点|稀疏)/i.test(item) && /(?:dB|分贝)/i.test(item))
         throw Error('Separate density and gain changes with a comma')
       const o = parse(item)
+      if (/静音|靜音|\bmute\b|\bsilence\b/i.test(item) && !/drop to silence/i.test(item))
+        Object.assign(o, { direction: 'rest' })
       if (/突然安静|突然安靜|drop to silence/i.test(item))
         Object.assign(o, { direction: 'trim', gainDb: -16 })
       plan.push(o)
     }
   }
   if (!plan.length || plan.length > 12) throw Error('Use 1–12 instructions')
-  return plan.map((o) => passage(p, score, { ...o, from: 0 }))
+  const result = plan.flatMap((o) => {
+    const scope = passage(p, score, { ...o, from: 0 })
+    if (!guarded.size) return [scope]
+    const span = score.music.form.find((f) => f.label === o.section && f.occurrence === o.occurrence)
+    const lo = Math.max(o.firstBar ?? 1, span?.from ?? 1),
+      hi = Math.min(o.lastBar ?? score.sections.length, span?.to ?? score.sections.length)
+    const parts: Passage[] = []
+    for (let i = lo; i <= hi;) {
+      if (guarded.has(i)) {
+        i++
+        continue
+      }
+      const firstBar = i
+      while (i <= hi && !guarded.has(i)) i++
+      parts.push(passage(p, score, { ...o, from: 0, firstBar, lastBar: i - 1 }))
+    }
+    if (!parts.length) throw Error('Requested range is protected')
+    return parts
+  })
+  if (result.length > 48) throw Error('Too many split passages')
+  return result
 }
 export function previewPlan(p: Project, text: string) {
   const score = scoreMap(p)
@@ -347,6 +421,8 @@ export function branchSet(
       )
         throw Error('Edit outside requested range')
       if (rows.some((r) => scope.exclude?.includes(r.track))) throw Error('Protected part')
+      if (rows.some((r) => r.track === 'drums' && scope.protectedKeys?.includes(r.pitch!)))
+        throw Error('Protected drum')
       if (
         scope.drumKeys?.length &&
         rows.some((r) => r.track === 'drums' && !scope.drumKeys!.includes(r.pitch!))

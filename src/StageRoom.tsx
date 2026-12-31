@@ -377,7 +377,7 @@ export function GameScore({
           ))}
         </div>
       )}
-      <SceneDesk {...{ p, open, run, portable, matrix, beat, fade, state }} load={get} />
+      <SceneDesk cues={path} {...{ p, open, run, portable, matrix, beat, fade, state }} load={get} />
       <small>
         {w('Timeline stems', '时间线分轨')} ·{' '}
         {w(

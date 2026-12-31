@@ -53,9 +53,52 @@ export async function barRender(
     )
   )
     return joinLoop(await renderSong(p, { patternCache }))
+  // Long pedal tails and time-varying kernels need their original clock.
+  // Leave the fast path for local gain, short-memory filtering and dynamics.
+  if (
+    fx.some(
+      (f) =>
+        ![
+          'trim',
+          'dynamicEq',
+          'equalizer',
+          'vca',
+          'opto',
+          'compressor',
+          'fet',
+          'deEss',
+          'nyBus',
+          'saturation',
+          'stereoBands',
+          'multiband',
+        ].includes(f.kind) || (f.release ?? 0) > 500,
+    ) ||
+    song.lanes.some(
+      (l) =>
+        l.pack ||
+        l.bank ||
+        l.frozen ||
+        l.pedalCurve?.length ||
+        l.releaseSample ||
+        l.clips.some((c) => c.reverse || c.stretch !== 1),
+    )
+  )
+    return joinLoop(await renderSong(p, { patternCache }))
+  const tail = Math.max(
+    fx.length ? 4 : 0.6,
+    ...song.lanes.map((l) =>
+      ['piano', 'feltkeys'].includes(l.source)
+        ? 1.6 + 2.4 * l.pedal ** 1.6
+        : l.source === 'rustykit'
+          ? 4.5
+          : l.room && !['mix', 'lead', 'bass', 'drums', 'pad'].includes(l.source)
+            ? 3
+            : 1.6,
+    ),
+  )
   const sr = base.sampleRate
   const first = Math.round(at * sr),
-    last = Math.min(base.length, Math.round((end + 0.6) * sr))
+    last = Math.min(base.length, Math.round((end + tail) * sr))
   const start = Math.max(0, first - Math.floor(sr * (fx.length ? 2 : 0.04)))
   const slice = await renderSong(p, {
     rate: sr,
@@ -69,7 +112,11 @@ export async function barRender(
       source = slice.getChannelData(c)
     data.set(base.getChannelData(c))
     for (let i = first; i < last; i++) {
-      const w = Math.min(1, (i - first + 1) / fade, (last - i) / fade)
+      const w = Math.min(
+        1,
+        first === 0 ? 1 : (i - first + 1) / fade,
+        last === base.length ? 1 : (last - i) / fade,
+      )
       data[i] += (source[i - start] - data[i]) * w
     }
   }

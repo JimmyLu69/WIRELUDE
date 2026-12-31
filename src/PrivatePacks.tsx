@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { instrumentSchema, type InstrumentBank } from './voices-regions.ts'
 import { inspectBank, installBank, exportBank } from './voices-bank-files.ts'
+import { catalog, isolated, type SetId } from './isolated.ts'
 import { listSamples } from './samples.ts'
 import { renderPlayer } from './players.ts'
 import { makeLane, type Lane } from './production.ts'
@@ -86,6 +87,38 @@ export function PrivatePacks({
           '导入自己的 WAV 单音、SFZ 或 SoundFont。力度轮替可命名为 Dizi_D5_v1_rr1.wav，过渡音可命名为 Guitar_E4_from62.wav。文件保存在此浏览器。',
         )}
       </p>
+      <div className="wl-row">
+        {(Object.keys(catalog) as SetId[]).map((id, i) => {
+          const k = id === 'flutter' ? 'dizi' : id,
+            row = catalog[id]
+          const credit = row.credit + ' · ' + row.license + ' · ' + row.url
+          return (
+            <button
+              key={id}
+              title={credit}
+              onClick={() =>
+                run(async () => {
+                  const cached = readBanks().find(
+                    (x) =>
+                      x.credit === credit &&
+                      x.bank.name === id + ' · ' + row.license &&
+                      x.bank.zones.every((z) => available.has(z.sample)),
+                  )
+                  const bank = cached?.bank ?? (await isolated(id))
+                  if (!cached) save([...readBanks(), { id: crypto.randomUUID(), credit, source: k, bank }])
+                  change({ source: k, bank, pack: undefined, releaseSample: undefined })
+                })
+              }
+            >
+              {w(
+                ['Guqin', 'Pipa', 'Dizi', 'Flutter tongue', 'Guzheng'][i],
+                ['古琴', '琵琶', '笛子', '笛子花舌', '古筝'][i],
+              )}{' '}
+              · {row.zones.length}
+            </button>
+          )
+        })}
+      </div>
       <div className="wl-row">
         <select
           aria-label={w('Instrument', '乐器')}

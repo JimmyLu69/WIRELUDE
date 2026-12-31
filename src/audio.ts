@@ -11,7 +11,7 @@ import { decodeSample, sampleIds } from './samples.ts'
 export type { OutputStats } from './output-safety.ts'
 import { renderSong } from './song-render.ts'
 import { conductor } from './conductor.ts'
-import { hint, measureLoopback } from './latency-probe.ts'
+import { bufferMode, hint, measureLoopback } from './latency-probe.ts'
 import { directSong, LiveSong } from './live-song.ts'
 import { stereo } from './production-fx.ts'
 
@@ -430,6 +430,7 @@ export class Engine {
   private audioContext(lanes = 0) {
     // A long timeline needs more device headroom than a keyboard audition.
     // Web Audio fixes the output buffer at context construction time.
+    this.preferLive = bufferMode() === 'live'
     const ctx = (this.ctx ??= new AudioContext({ latencyHint: hint(lanes) }))
     if (!this.mix) {
       this.meter = ctx.createAnalyser()
@@ -464,10 +465,11 @@ export class Engine {
   private lastFaults = 0
   private reliefUntil = 0
   private incidents: { at: number; gaps: number; underruns?: number; clock?: number }[] = []
+  private preferLive = false
   performanceLog() {
     return {
       racks: this.run?.live?.diagnostics() ?? [],
-      economy: performance.now() < this.reliefUntil,
+      economy: this.preferLive || performance.now() < this.reliefUntil,
       incidents: this.incidents.slice(),
     }
   }
@@ -498,7 +500,7 @@ export class Engine {
           )
       }
       this.lastFaults = faults
-      this.run.live.quality(now < this.reliefUntil)
+      this.run.live.quality(this.preferLive || now < this.reliefUntil)
     }
     return (
       reading ?? {

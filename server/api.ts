@@ -61,6 +61,7 @@ export function createHandler(directory: string, web?: RequestListener, harness?
   function capabilities() {
     return { version: appVersion, tools: 40, lastMcp }
   }
+  let game: { state: number; hp: number; phase: number; intensity: number; at: number } | undefined
   function broadcast(data: unknown, event?: string) {
     const message = (event ? `event: ${event}\n` : '') + `data: ${JSON.stringify(data)}\n\n`
     for (const client of clients) {
@@ -88,6 +89,7 @@ export function createHandler(directory: string, web?: RequestListener, harness?
     try {
       if (req.method === 'GET') {
         if (path === '/api/capabilities') return json(res, capabilities())
+        if (path === '/api/game') return json(res, game && Date.now() - game.at < 5000 ? game : { state: -1 })
         if (path === '/api/versions') return json(res, history.list())
         if (path === '/api/preferences')
           return json(res, preferences && Date.now() - preferences.at < 60000 ? preferences.roles : {})
@@ -134,9 +136,26 @@ export function createHandler(directory: string, web?: RequestListener, harness?
           lastMcp = { ...report, at: Date.now() }
           return json(res, capabilities())
         }
+        if (path === '/api/game/status' && studio) {
+          const value = z
+            .object({
+              state: z.number().int().min(-1).max(4),
+              phase: z.number().int().min(0).max(3),
+              hp: z.number().min(0).max(1),
+              intensity: z.number().min(0).max(1),
+            })
+            .strict()
+            .parse(await readBody(req))
+          game = { ...value, at: Date.now() }
+          return json(res, { ok: true })
+        }
         if (path === '/api/game' && !origin) {
           const data = z
-            .object({ state: z.number().int().min(0).max(4), hp: z.number().min(0).max(1).optional() })
+            .object({
+              state: z.number().int().min(0).max(4),
+              intensity: z.number().min(0).max(1).optional(),
+              hp: z.number().min(0).max(1).optional(),
+            })
             .strict()
             .parse(await readBody(req))
           broadcast(data, 'game')

@@ -5,6 +5,7 @@ import { processorNames, type Processor, type Lane } from './production.ts'
 import { rooms, dynamics } from './studio-dsp.ts'
 import { readRack } from './extensions.ts'
 import { download } from './util.ts'
+import { rooms as measured, installRoom } from './openair.ts'
 import { storeSample } from './samples.ts'
 import { Equalizer } from './Equalizer.tsx'
 import { Minus, ArrowUp, Plus } from 'lucide-react'
@@ -183,6 +184,17 @@ export function RackTools({
           <Plus size={13} />
           {word('Add')}
         </button>
+        {measure && open && run && chain.length > 1 && (
+          <MatchedInsert
+            key={'all' + JSON.stringify(chain)}
+            whole
+            index={chain.length}
+            {...{ measure, open, run }}
+            compensate={
+              chain.length < 24 ? (gain) => save([...chain, { kind: 'trim', amount: 1, gain }]) : undefined
+            }
+          />
+        )}
       </div>
       <details>
         <summary>{word('Exchange rack', '交换效果链')}</summary>
@@ -448,7 +460,16 @@ export function RackTools({
                 {caption(fx.kind)}
               </button>
               {!fx.bypass && measure && open && run && (
-                <MatchedInsert key={JSON.stringify(fx)} index={i} {...{ measure, open, run }} />
+                <MatchedInsert
+                  compensate={
+                    chain.length < 24
+                      ? (gain) => save(chain.toSpliced(i + 1, 0, { kind: 'trim', gain, amount: 1 }))
+                      : undefined
+                  }
+                  key={JSON.stringify(chain)}
+                  index={i}
+                  {...{ measure, open, run }}
+                />
               )}
               <button
                 title={word('Move up')}
@@ -467,7 +488,13 @@ export function RackTools({
               </button>
             </div>
             {['equalizer', 'dynamicEq', 'linearEq', 'graphicEq', 'matchEq'].includes(fx.kind) && (
-              <Equalizer fx={fx} change={change} measure={measure ? () => measure(i) : undefined} />
+              <Equalizer
+                key={JSON.stringify(fx)}
+                fx={fx}
+                change={change}
+                measure={measure ? () => measure(i) : undefined}
+                after={measure ? () => measure(i + 1) : undefined}
+              />
             )}
             <div className="wl-fields">
               <Numeric name={word('Mix')} value={fx.amount} save={(amount) => change({ amount })} />
@@ -583,6 +610,27 @@ export function RackTools({
                   save={(gain) => change({ gain })}
                 />
               )}
+              {fx.kind === 'tapeDeck' && (
+                <Numeric
+                  name={word('Crosstalk', '串音')}
+                  value={fx.crosstalk ?? 0}
+                  save={(crosstalk) => change({ crosstalk })}
+                />
+              )}
+              {fx.kind === 'cabStack' && (
+                <>
+                  <Numeric
+                    name={word('Mic distance', '麦克风距离')}
+                    value={fx.micDistance ?? 0}
+                    save={(micDistance) => change({ micDistance })}
+                  />
+                  <Numeric
+                    name={word('Off axis', '离轴')}
+                    value={fx.micAngle ?? 0}
+                    save={(micAngle) => change({ micAngle })}
+                  />
+                </>
+              )}
               {['tapeDeck', 'vocalShift'].includes(fx.kind) && (
                 <Numeric
                   name={fx.kind === 'tapeDeck' ? word('Bias', '偏磁') : word('Formant', '共振峰')}
@@ -593,7 +641,7 @@ export function RackTools({
               {['tapeDeck', 'vocalShift', 'cabStack', 'spectralMatch'].includes(fx.kind) && (
                 <Numeric
                   name={fx.kind === 'tapeDeck' ? word('Wow & flutter', '抖晃') : word('Depth')}
-                  value={fx.depth ?? 0.45}
+                  value={fx.depth ?? (fx.kind === 'spectralMatch' ? 0.65 : 0.45)}
                   save={(depth) => change({ depth })}
                 />
               )}
@@ -631,7 +679,11 @@ export function RackTools({
                 ).map((band, j) => {
                   const bands =
                     fx.bands?.slice() ??
-                    (fx.kind === 'stereoBands' ? [-10, 1, 4, 0, 0, 0, 0, 0] : [2, 1, -2, -1, 0, 1, 2, 1])
+                    (fx.kind === 'stereoBands'
+                      ? [-10, 1, 4, 0, 0, 0, 0, 0]
+                      : fx.key
+                        ? Array(8).fill(0)
+                        : [2, 1, -2, -1, 0, 1, 2, 1])
                   return (
                     <Numeric
                       key={j}
@@ -822,6 +874,35 @@ export function RackTools({
                 fx.kind === 'earlyRoom') && (
                 <label>
                   {word('Impulse response', '脉冲响应')}
+                  {!fx.ir && (
+                    <select
+                      aria-label="OpenAIR"
+                      value=""
+                      onChange={async (e) => {
+                        const el = e.currentTarget
+                        if (el.value === '') return
+                        const i = +el.value
+                        el.disabled = true
+                        try {
+                          const id = await installRoom(i)
+                          if (el.isConnected) change({ ir: id, space: undefined })
+                        } catch (error) {
+                          window.alert(String(error))
+                        } finally {
+                          el.disabled = false
+                        }
+                      }}
+                    >
+                      <option value="" disabled>
+                        OpenAIR · CC BY 4.0 ↓
+                      </option>
+                      {measured.map(([name, credit], i) => (
+                        <option key={name} value={i} title={credit}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   {fx.ir ? (
                     <button onClick={() => change({ ir: undefined })}>{word('Remove')}</button>
                   ) : (

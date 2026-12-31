@@ -46,6 +46,7 @@ if (scripts !== 1) throw new Error('Expected one Vite entry point for portable m
 const packages = [
   '@fontsource-variable/inter',
   '@fontsource/ibm-plex-mono',
+  '@breezystack/lamejs',
   'lucide-react',
   'midi-file',
   'react',
@@ -78,11 +79,25 @@ const banks = Object.keys(recordings.files).map((file) => {
     '</script>'
   )
 })
+const isolated = JSON.parse(readFileSync(join(root, 'src', 'isolated.json'), 'utf8'))
+for (const id of Object.keys(isolated)) {
+  if (!/^[a-z]+$/.test(id)) throw Error('Invalid isolated tone ID')
+  banks.push(
+    '<script type="audio/ogg" id="tone-' +
+      id +
+      '">' +
+      readFileSync(join(dist, 'isolated', id + '.ogg')).toString('base64') +
+      '</script>',
+  )
+}
 html = html.replace(
   '</body>',
   () =>
     '<!-- CC0 single notes from Versilian Studios VSCO 2 Community Edition. Piano by Simon Dalzell, Ivy Audio. ' +
     recordings.source +
+    ' -->' +
+    '<!-- ' +
+    read('isolated/CREDITS.txt') +
     ' -->' +
     banks.join('') +
     '</body>',

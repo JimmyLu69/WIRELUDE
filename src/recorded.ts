@@ -82,9 +82,10 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
       const src = ctx.createBufferSource(),
         amp = ctx.createGain()
       src.buffer = buffer
-      const when = t + (off ? gate : 0)
+      const when = t + (off ? gate : 0) + (kit && mic === 'overhead' ? 0.002 * (1 - (lane.micAlign ?? 1)) : 0)
       src.playbackRate.value =
         speed *
+        (kit && !off && root <= 40 ? 1 + 0.23 * ((lane.shell ?? 0.5) - 0.5) : 1) *
         (1 + (kit && !off ? (lane.touch ?? 0) * (h.limb ?? 0) * 0.005 : 0)) *
         (style === 'harmonic' && !off ? 2 : 1)
       if (!off && !piano && !kit && lane.bendCents) {
@@ -92,22 +93,35 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
         src.detune.linearRampToValueAtTime(lane.bendCents, when + Math.min(0.12, gate * 0.55))
         src.detune.linearRampToValueAtTime(0, when + gate)
       }
-      if (!off && !kit && previous && ['hammer', 'pull', 'slide'].includes(style)) {
+      if (!off && !kit && previous && (['hammer', 'pull', 'slide'].includes(style) || !!lane.glideMs)) {
         src.playbackRate.setValueAtTime(
           speed * 2 ** (Math.max(-12, Math.min(12, previous - pitch)) / 12),
           when,
         )
-        src.playbackRate.exponentialRampToValueAtTime(speed, when + (style === 'slide' ? 0.094 : 0.018))
+        src.playbackRate.exponentialRampToValueAtTime(
+          speed,
+          when + Math.min(gate * 0.8, (lane.glideMs ?? (style === 'slide' ? 94 : 18)) * 0.001),
+        )
       }
       const level = 10 ** ((h.trimDb ?? 0) / 20) * gain * 0.54 * v ** 0.84
-      amp.gain.value = level
+      amp.gain.value = kit && mic === 'overhead' && lane.phaseFlip ? -level : level
       if (!kit && !off && previous && h.connected && style === 'legato') {
         amp.gain.setValueAtTime(0, when)
         amp.gain.linearRampToValueAtTime(level, when + Math.min(gate * 0.35, 0.024))
       }
       if (!off) amp.gain.setTargetAtTime(0, when + gate, style === 'mute' ? 0.013 : piano ? 0.086 : 0.044)
       if (kit && (root === 44 || root === 46)) hats.push(amp)
-      if (!off && ['pop', 'slap', 'pick', 'finger', 'ghost'].includes(style)) {
+      if (!off && ((piano && lane.softPedal) || (!kit && !piano && (lane.palm || lane.pickPoint != null)))) {
+        const eq = ctx.createBiquadFilter()
+        eq.type = 'lowshelf'
+        eq.frequency.value = piano ? 1300 : 920
+        eq.gain.value = piano ? 0 : ((lane.pickPoint ?? 0.5) - 0.5) * 9
+        const lp = ctx.createBiquadFilter()
+        lp.frequency.value = piano
+          ? 15000 * 2 ** (-3 * (lane.softPedal ?? 0))
+          : 15500 * 2 ** (-4 * (lane.palm ?? 0))
+        src.connect(eq).connect(lp).connect(amp)
+      } else if (!off && ['pop', 'slap', 'pick', 'finger', 'ghost'].includes(style)) {
         const edge = ctx.createBiquadFilter()
         edge.type = style === 'finger' ? 'lowpass' : 'peaking'
         edge.frequency.value =

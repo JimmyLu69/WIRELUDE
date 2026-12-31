@@ -1,0 +1,20 @@
+WIRELUDE isolated-note instruments
+
+The following four audio files are adapted from recordings licensed under Creative Commons Attribution 4.0 International.
+https://creativecommons.org/licenses/by/4.0/
+These recordings retain that license separately from the software. Preserve attribution when sharing them.
+
+guqin.ogg — Han Han, GuqinSonGest. Open string tuo and gou harmonics, condenser microphone, two takes per pitch.
+https://doi.org/10.5281/zenodo.14962054
+
+pipa.ogg — Yuancheng Wang, Yuyang Jing, Wei Wei, Dorian Cazau, Olivier Adam and Qiao Wang, PipaSet preview. Individual mono string notes from Material.
+https://doi.org/10.5281/zenodo.6760047
+
+dizi.ogg and flutter.ogg — Changhong Wang, Emmanouil Benetos and Elaine Chew, CBF-periDB, Player 1, isolated vibrato and flutter-tongue exercises.
+https://doi.org/10.5281/zenodo.3250223
+
+guzheng.ogg — Pufermufin, LOVELY CHINESE GUZHENG PLUCKED, Freesound 396868. Seven isolated plucks. CC0 1.0.
+https://freesound.org/people/Pufermufin/sounds/396868/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+WIRELUDE selected single sounds, trimmed, high-pass filtered, tuned, levelled, faded and packed them as mono 48 kHz Vorbis. The source filenames, regions and tuning are in src/isolated.json. No pieces or backing tracks are included.

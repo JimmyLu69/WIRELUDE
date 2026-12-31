@@ -141,6 +141,9 @@ export const processorSchema = z
     amount: unit,
     q: number(0.15, 18).optional(),
     depth: unit.optional(),
+    crosstalk: unit.optional(),
+    micDistance: unit.optional(),
+    micAngle: unit.optional(),
     height: unit.optional(),
     width: unit.optional(),
     end: number(0, 1200).optional(),
@@ -199,6 +202,8 @@ const note = z
     length: number(0.01, 16384),
     velocity: number(0.001, 1),
     trimDb: number(-48, 18).optional(),
+    bowDown: z.boolean().optional(),
+    stringNo: number(1, 6).int().optional(),
     expression: z
       .array(z.object({ at: number(0, 16384), bend: number(-48, 48), pressure: unit, tone: unit }).strict())
       .max(128)
@@ -360,6 +365,17 @@ const laneSchema = z
     closeMic: unit.optional(),
     ensemble: number(1, 8).int().optional(),
     resonance: unit.optional(),
+    softPedal: unit.optional(),
+    hammer: unit.optional(),
+    fretHand: number(0, 24).int().optional(),
+    glideMs: number(0, 600).optional(),
+    palm: unit.optional(),
+    pickPoint: unit.optional(),
+    bowSpeed: unit.optional(),
+    breathPressure: unit.optional(),
+    doubleTongue: z.boolean().optional(),
+    shell: unit.optional(),
+    phaseFlip: z.boolean().optional(),
     strumMs: number(0, 90).optional(),
     stroke: z.enum(['up', 'down', 'alternate']).optional(),
     bendCents: number(-200, 200).optional(),
@@ -492,6 +508,22 @@ export function laneOrder(lanes: Lane[]) {
     if (len === pending.size) throw Error('Circular routing')
   }
   return out
+}
+// Follow the same solo ancestry as the song mixer. A raw stem may still
+// be requested explicitly, but muted groups must not spill into an OST.
+export function audibleLanes(lanes: Lane[]) {
+  const lookup = new Map(lanes.map((l) => [l.id, l]))
+  const solo = lanes.some((l) => l.solo)
+  return lanes.filter((l) => {
+    if (l.source === 'group') return false
+    let active = !solo
+    for (let node: Lane | undefined = l; node; node = node.parent ? lookup.get(node.parent) : undefined) {
+      const vca = node.vca ? lookup.get(node.vca) : undefined
+      if (node.mute || node.volume === 0 || vca?.mute || vca?.volume === 0) return false
+      if (node.solo) active = true
+    }
+    return active
+  })
 }
 export function makeClip(at: number, length: number): Clip {
   return {

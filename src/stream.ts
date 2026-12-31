@@ -10,6 +10,7 @@ export type StreamStats = {
 }
 export class StemStream {
   private cache = new Map<number, Promise<AudioBuffer>>()
+  private primed = new Map<number, AudioBuffer>()
   private active = new Set<AudioBufferSourceNode>()
   private fader: GainNode
   private timer?: ReturnType<typeof setTimeout>
@@ -70,7 +71,12 @@ export class StemStream {
   }
   async prime(pos: number) {
     const i = this.slot(pos)
-    await Promise.all([this.read(i), this.read((i + 1) % this.count)])
+    const next = (i + 1) % this.count
+    const [now, after] = await Promise.all([this.read(i), this.read(next)])
+    if (!this.dead) {
+      this.primed.set(i, now)
+      this.primed.set(next, after)
+    }
   }
   start(input: AudioNode, time: number, pos: number) {
     this.fader.connect(input)
@@ -81,7 +87,11 @@ export class StemStream {
   }
   private async schedule(i: number, minTime: number) {
     try {
-      const b = await this.read(i)
+      // Schedule the initial attack synchronously. A cached Promise would still
+      // yield until every strip finished building its rack and automation.
+      const ready = this.primed.get(i)
+      const b = ready ?? (await this.read(i))
+      this.primed.clear()
       if (this.dead) return
       const begin = this.anchor + this.edge(i) / rate
       const end = this.anchor + this.edge(i + 1) / rate
@@ -134,6 +144,7 @@ export class StemStream {
     this.dead = true
     clearTimeout(this.timer)
     this.cache.clear()
+    this.primed.clear()
     this.fader.gain.cancelScheduledValues(time)
     this.fader.gain.setTargetAtTime(0, time, 0.003)
     for (const n of this.active) n.stop(time + 0.03)

@@ -1,4 +1,4 @@
-import { wasm } from './kernel-wasm.ts'
+import { wasm, scalarWasm } from './kernel-wasm.ts'
 import type { Processor } from './production.ts'
 export const kernelKinds = [
   'bypass',
@@ -107,7 +107,12 @@ export function coefficients(chain: Processor[], sr: number) {
 }
 let mod: WebAssembly.Module | undefined
 export function kernelModule() {
-  return (mod ??= new WebAssembly.Module(Uint8Array.from(atob(wasm), (c) => c.charCodeAt(0))))
+  if (!mod) {
+    const decode = (v: string) => Uint8Array.from(atob(v), (c) => c.charCodeAt(0))
+    const vector = decode(wasm)
+    mod = new WebAssembly.Module(WebAssembly.validate(vector) ? vector : decode(scalarWasm))
+  }
+  return mod
 }
 export function kernel() {
   const w = new WebAssembly.Instance(kernelModule()).exports as unknown as {

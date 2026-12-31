@@ -38,6 +38,7 @@ function mergeNotes<T extends { step: number; pitch: number }>(
   right: T[],
   path: string,
   conflicts: string[],
+  picks: Resolutions,
 ) {
   const keyed = (notes: T[]) => {
     const map = new Map<string, T[]>()
@@ -54,26 +55,37 @@ function mergeNotes<T extends { step: number; pitch: number }>(
   for (const id of new Set([...a.keys(), ...c.keys()])) {
     const n = c.get(id)
     if (same(n, a.get(id)) || same(n, b.get(id))) continue
-    if (!same(a.get(id), b.get(id))) conflicts.push(path + ':' + id)
-    else if (n) b.set(id, n)
+    if (!same(a.get(id), b.get(id)) && picks[path + ':' + id] !== 'remote') {
+      if (picks[path + ':' + id] !== 'local') conflicts.push(path + ':' + id)
+    } else if (n) b.set(id, n)
     else b.delete(id)
   }
   return [...b.values()].flat().sort((x, y) => x.step - y.step || x.pitch - y.pitch)
 }
-function mergeSong(base: Project, remote: Project, local: Project, conflicts: string[]): Edit | undefined {
+type Resolutions = Record<string, 'local' | 'remote'>
+function mergeSong(
+  base: Project,
+  remote: Project,
+  local: Project,
+  conflicts: string[],
+  picks: Resolutions,
+): Edit | undefined {
   const b = base.production,
     r = remote.production,
     l = local.production
   const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
   if (equal(r, l)) return
   if (!l || !r || !b || !!l.timeline !== !!b.timeline || !!r.timeline !== !!b.timeline) {
+    if (picks['project:production'] === 'local') return
+    if (picks['project:production'] === 'remote') return { op: 'production', value: r ?? null }
     conflicts.push('project:production')
     return
   }
   const choose = <T>(id: string, source: T, current: T, next: T): T => {
     if (equal(source, next) || equal(next, current)) return current
     if (equal(source, current)) return next
-    conflicts.push(id)
+    if (picks[id] === 'remote') return next
+    if (picks[id] !== 'local') conflicts.push(id)
     return current
   }
   const value = structuredClone(l)
@@ -126,7 +138,7 @@ function mergeSong(base: Project, remote: Project, local: Project, conflicts: st
                 const path = id + ':clip:' + part + ':' + t.id
                 const notes =
                   localNotes && remoteNotes && !equal(old, localNotes) && !equal(old, remoteNotes)
-                    ? mergeNotes(old ?? t.notes, localNotes, remoteNotes, path, conflicts)
+                    ? mergeNotes(old ?? t.notes, localNotes, remoteNotes, path, conflicts, picks)
                     : choose(path, old, localNotes, remoteNotes)
                 if (notes) merged.patternNotes[t.id] = notes
                 else delete merged.patternNotes[t.id]
@@ -150,6 +162,7 @@ function mergeSong(base: Project, remote: Project, local: Project, conflicts: st
                     v.notes,
                     id + ':clip:' + part,
                     conflicts,
+                    picks,
                   ),
                 })
                 continue
@@ -160,6 +173,30 @@ function mergeSong(base: Project, remote: Project, local: Project, conflicts: st
           }
           continue
         }
+        if (
+          key === 'automation' ||
+          key === 'panAutomation' ||
+          key === 'sendAutomation' ||
+          key === 'pedalCurve'
+        ) {
+          const [basePoints, localPoints, remotePoints] = [a, c, d].map(
+            (l) => new Map((l[key] ?? []).map((p) => [p.step, p])),
+          )
+          const steps = new Set([...basePoints.keys(), ...localPoints.keys(), ...remotePoints.keys()])
+          const next = [...steps]
+            .sort((x, y) => x - y)
+            .flatMap(
+              (step) =>
+                choose(
+                  id + ':' + key + '@' + step,
+                  basePoints.get(step),
+                  localPoints.get(step),
+                  remotePoints.get(step),
+                ) ?? [],
+            )
+          if (next.length || c[key] || d[key]) lane[key] = next
+          continue
+        }
         Object.assign(lane, { [key]: choose(id + ':' + key, a[key], c[key], d[key]) })
       }
       value.timeline.lanes.push(lane)
@@ -167,7 +204,7 @@ function mergeSong(base: Project, remote: Project, local: Project, conflicts: st
   }
   if (!equal(value, l)) return { op: 'production', value }
 }
-export function mergeVersion(base: Project, target: Project, current: Project) {
+export function mergeVersion(base: Project, target: Project, current: Project, picks: Resolutions = {}) {
   const local = changes(base, current, true),
     remote = changes(base, target, true)
   const equal = (a: Edit, b: Edit) => JSON.stringify(a) === JSON.stringify(b)
@@ -185,17 +222,20 @@ export function mergeVersion(base: Project, target: Project, current: Project) {
         ((l.id === 'project:patch' || r.id === 'project:patch') && patch(r.id) && patch(l.id)),
     )
     if (own && r.edit.op === 'production') {
-      const edit = mergeSong(base, target, current, conflicts)
+      const edit = mergeSong(base, target, current, conflicts, picks)
       if (edit) edits.push(edit)
     } else if (own?.edit.op === 'replace' && r.edit.op === 'replace') {
       const e = r.edit
       const original = base.tracks
         .find((t) => t.id === e.track)!
         .notes.filter((n) => n.step >= e.from && n.step < e.to)
-      const notes = mergeNotes(original, own.edit.notes, e.notes, r.id, conflicts)
+      const notes = mergeNotes(original, own.edit.notes, e.notes, r.id, conflicts, picks)
       if (JSON.stringify(notes) !== JSON.stringify(own.edit.notes)) edits.push({ ...e, notes })
     } else if (!own) edits.push(r.edit)
-    else if (!equal(own.edit, r.edit)) conflicts.push(r.id)
+    else if (!equal(own.edit, r.edit)) {
+      if (picks[r.id] === 'remote') edits.push(r.edit)
+      else if (picks[r.id] !== 'local') conflicts.push(r.id)
+    }
   }
   if (!conflicts.length && edits.length) {
     try {

@@ -1,0 +1,112 @@
+import type { Project, Edit } from './types.ts'
+import { initialSong, makeClip, makeLane, sourceNotes } from './production.ts'
+import { applyEdits } from './core.ts'
+import { changes } from './cherry.ts'
+const prefKey = 'wirelude.choices.1'
+type Taste = { enabled: boolean; votes: Record<string, number> }
+export function taste(): Taste {
+  try {
+    const saved = JSON.parse(localStorage.getItem(prefKey) ?? 'null')
+    if (saved?.enabled === true && saved.votes && typeof saved.votes === 'object') return saved
+  } catch {}
+  return { enabled: false, votes: {} }
+}
+export function storeTaste(x: Taste) {
+  localStorage.setItem(prefKey, JSON.stringify(x))
+}
+function features(a: Project, b: Project) {
+  const active = new Set<string>()
+  for (const t of b.tracks) {
+    const base = a.tracks.find((v) => v.id === t.id)!
+    if (base.wave !== t.wave) active.add(t.id + ' · ' + t.wave)
+    if (t.volume !== base.volume) active.add(t.id + (base.volume > t.volume ? ' −dB' : ' +dB'))
+  }
+  const touched = new Set<string>()
+  for (const x of changes(a, b)) {
+    if (x.pitch == null) continue
+    const k = x.lane ?? x.track
+    const name = b.production?.timeline?.lanes.find((v) => v.id === k)?.source ?? x.track
+    touched.add(name)
+  }
+  for (const key of touched) active.add(key + ' · MIDI')
+  for (const lane of b.production?.timeline?.lanes ?? []) {
+    const before = a.production?.timeline?.lanes.find((v) => v.id === lane.id)
+    if (!before || before.source !== lane.source || before.style !== lane.style)
+      active.add((lane.pack ?? lane.source) + ' · ' + lane.style)
+    if (!before || lane.volume !== before.volume)
+      active.add(lane.source + ((before?.volume ?? 1) > lane.volume ? ' −dB' : ' +dB'))
+    for (const f of lane.chain)
+      if (!f.bypass && !before?.chain.some((v) => v.kind === f.kind && !v.bypass))
+        active.add('FX · ' + f.kind)
+  }
+  for (const f of b.production?.master ?? [])
+    if (!f.bypass && !a.production?.master.some((v) => v.kind === f.kind && !v.bypass))
+      active.add('FX · ' + f.kind)
+  return [...active]
+}
+export function rememberChoice(base: Project, proposed: Project, accepted?: Project) {
+  try {
+    const value = taste()
+    if (!value.enabled) return
+    const kept = new Set(accepted ? features(base, accepted) : [])
+    for (const k of features(base, proposed)) {
+      value.votes[k] = Math.max(-24, Math.min(24, (value.votes[k] ?? 0) + (kept.has(k) ? 1 : -1)))
+      if (!value.votes[k]) delete value.votes[k]
+    }
+    storeTaste(value)
+  } catch {
+    /* Optional browser storage never blocks a commit. */
+  }
+}
+export function affinity(a: Project, b: Project) {
+  const x = taste()
+  if (!x.enabled) return 0
+  return features(a, b).reduce((n, k) => n + Number(x.votes[k] ?? 0), 0)
+}
+export type Character = { name: string; notes: ReturnType<typeof sourceNotes> }
+export const characterKey = 'wirelude.character.1'
+export function theme(p: Project, name: string): Character {
+  const lane = p.production?.timeline?.lanes.find((l) => l.from === 'lead' || l.source === 'lead')
+  const line = lane?.clips[0] ? sourceNotes(p, lane, lane.clips[0]) : undefined
+  const notes = line?.length
+    ? line
+    : (p.production?.timeline?.lanes
+        .flatMap((l) => l.clips.flatMap((c) => c.patternNotes?.lead ?? []))
+        .slice(0, 64) ?? [])
+  const events = notes.length ? notes : p.tracks.find((x) => x.id === 'lead')!.notes
+  if (!events.length) throw Error('No lead notes')
+  const start = Math.min(...events.map((n) => n.step))
+  return {
+    name: name.slice(0, 54),
+    notes: events
+      .filter((n) => n.step < start + 32)
+      .slice(0, 64)
+      .map(({ step, pitch, velocity, length }) => ({ pitch, step: step - start, velocity, length })),
+  }
+}
+export function variation(p: Project, character: Character, mood: 0 | 1 | 2): Edit[] {
+  const value = structuredClone(p.production ?? { master: [] })
+  const t = (value.timeline ??= initialSong(p, 8))
+  const l = makeLane((['feltkeys', 'violin', 'trumpet'] as const)[mood], character.name)
+  l.volume = 0.55
+  l.style = (['soft', 'legato', 'staccato'] as const)[mood]
+  l.ensemble = mood === 1 ? 3 : 1
+  const end = Math.min(t.bars * 16, 64),
+    speed = [1.5, 1, 0.75][mood]
+  const c = makeClip(0, end)
+  c.localNotes = true
+  c.notes = character.notes
+    .filter((n) => n.step * speed < end - 0.01)
+    .map((n) => ({
+      ...n,
+      step: n.step * speed,
+      length: Math.min(end - n.step * speed, Math.max(0.01, n.length * speed)),
+      pitch: Math.min(108, Math.max(21, n.pitch + [-12, 0, 0][mood])),
+      velocity: Math.max(0.01, Math.min(1, n.velocity * [0.8, 0.94, 1.15][mood])),
+    }))
+  l.clips.push(c)
+  t.lanes.push(l)
+  const edits: Edit[] = [{ op: 'production', value }]
+  applyEdits(p, edits)
+  return edits
+}

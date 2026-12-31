@@ -584,7 +584,14 @@ export async function renderPack(lane: Lane, notes: Hit[], frames: number, rate:
           ['legato', 'slide', 'hammer', 'pull'].includes(h.style) &&
           z.role !== 'release'
         ) {
-          const glide = h.style === 'slide' ? 0.115 : h.style === 'legato' ? 0.045 : 0.015
+          const glide =
+            lane.glideMs != null
+              ? lane.glideMs * 0.001
+              : h.style === 'slide'
+                ? 0.115
+                : h.style === 'legato'
+                  ? 0.045
+                  : 0.015
           const limit = h.style === 'slide' ? 1200 : 170
           src.detune.setValueAtTime(Math.max(-limit, Math.min(limit, (prev.pitch - h.pitch) * 100)), time)
           src.detune.linearRampToValueAtTime(0, time + Math.min(gate * 0.6, glide))

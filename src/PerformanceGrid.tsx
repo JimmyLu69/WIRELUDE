@@ -1,7 +1,7 @@
 import { useRef, useState, useEffect } from 'react'
 import { word as w, Numeric } from './StudioTools.tsx'
 import type { Project } from './types.ts'
-import { sourceNotes, type Lane, type Clip, type PerformanceNote } from './production.ts'
+import { styles, sourceNotes, type Lane, type Clip, type PerformanceNote } from './production.ts'
 import {
   noteStats,
   adjustNotes,
@@ -18,6 +18,7 @@ import { decodeSample, storeSample } from './samples.ts'
 export function PerformanceGrid({
   p,
   l,
+  updateLane,
   c,
   save,
   run,
@@ -26,6 +27,7 @@ export function PerformanceGrid({
   l: Lane
   c: Clip
   save: (notes: PerformanceNote[]) => void
+  updateLane: (x: Partial<Lane>) => void
   run: (task: () => Promise<void>) => void
 }) {
   const [selection, select] = useState<number[]>([]),
@@ -56,6 +58,13 @@ export function PerformanceGrid({
     })
     .slice(0, 1800)
   const selected = notes.filter((_, i) => !selection.length || selection.includes(i))
+  const mod = (f: (n: PerformanceNote) => PerformanceNote) =>
+    save(notes.map((n, i) => (!selection.length || selection.includes(i) ? f(n) : n)))
+  const n = selected[0]
+  const piano = ['piano', 'feltkeys'].includes(l.source),
+    guitar = ['electricBass', 'pickedbass', 'guitar', 'archtop'].includes(l.source),
+    bow = ['violin', 'strings', 'cello', 'erhu'].includes(l.source)
+  const winds = ['dizi', 'winds', 'shakuhachi', 'trumpet', 'clarinet', 'pipe'].includes(l.source)
   const apply = (v: number, grid: number, semi = 0) => save(adjustNotes(notes, selection, v, grid, semi))
   return (
     <>
@@ -163,6 +172,133 @@ export function PerformanceGrid({
         <button onClick={() => apply(1, 0, -1)}>{'−1'}</button>
         <button onClick={() => apply(1, 0, 1)}>{'+1'}</button>
       </div>
+      {n && (
+        <details className="wl-art">
+          <summary>
+            {w('Articulation', '演奏法')} · {selected.length}
+          </summary>
+          <svg
+            viewBox="0 0 640 54"
+            preserveAspectRatio="none"
+            style={{ width: '100%', height: 54, display: 'block', direction: 'ltr' }}
+          >
+            {notes.map((e, i) => (
+              <rect
+                key={i}
+                x={x(e.step)}
+                y={51 - 48 * e.velocity}
+                height={48 * e.velocity}
+                width={Math.max(3, Math.min(12, (640 * e.length) / span - 1))}
+                fill={selection.includes(i) ? '#db9143' : 'var(--blue)'}
+                onClick={() => select([i])}
+              >
+                <title>{e.pitch + ' · ' + Math.round(e.velocity * 127)}</title>
+              </rect>
+            ))}
+          </svg>
+          <div className="wl-fields">
+            <select
+              aria-label="Articulation"
+              value={n.style ?? ''}
+              onChange={(e) =>
+                mod((x) => ({ ...x, style: (e.target.value || undefined) as PerformanceNote['style'] }))
+              }
+            >
+              <option value="">—</option>
+              {styles.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <Numeric
+              name={w('Velocity')}
+              min={0.01}
+              value={n.velocity}
+              save={(velocity) => mod((x) => ({ ...x, velocity }))}
+            />
+            {(bow || winds || guitar || piano) && (
+              <Numeric
+                name={
+                  bow
+                    ? w('Bow pressure', '弓压')
+                    : winds
+                      ? w('Breath pressure', '气压')
+                      : w('Pressure', '压力')
+                }
+                value={n.expression?.[0]?.pressure ?? 0.5}
+                save={(pressure) =>
+                  mod((x) => ({
+                    ...x,
+                    expression: [
+                      { at: 0, bend: 0, tone: 0.6, ...(x.expression?.find((p) => !p.at) ?? {}), pressure },
+                      ...(x.expression ?? []).filter((p) => p.at > 0).slice(0, 127),
+                    ],
+                  }))
+                }
+              />
+            )}
+            {(guitar || bow || winds) && (
+              <Numeric
+                name={w('Slide', '滑音')}
+                min={-12}
+                max={12}
+                step={0.1}
+                value={n.expression?.[0]?.bend ?? 0}
+                save={(bend) =>
+                  mod((x) => {
+                    const t = x.length * 0.4,
+                      old = x.expression ?? [],
+                      edge = old[0] ?? { tone: 0.6, pressure: 0.5 }
+                    return {
+                      ...x,
+                      expression: [
+                        ...old.filter((v) => v.at > 0 && v.at !== t).slice(0, 126),
+                        { ...edge, at: 0, bend },
+                        { ...edge, at: t, bend: 0 },
+                      ].sort((a, b) => a.at - b.at),
+                    }
+                  })
+                }
+              />
+            )}
+            {piano && (
+              <Numeric
+                name={w('Pedal', '踏板')}
+                value={l.pedalCurve?.find((p) => p.step === n.step)?.value ?? l.pedal}
+                save={(value) => {
+                  const points = new Map(l.pedalCurve?.map((p) => [p.step, p]))
+                  for (const a of selected) points.set(a.step, { step: a.step, value })
+                  updateLane({ pedalCurve: [...points.values()].sort((a, b) => a.step - b.step) })
+                }}
+              />
+            )}
+            {bow && (
+              <select
+                aria-label="Bow"
+                value={n.bowDown == null ? '' : +n.bowDown}
+                onChange={(e) =>
+                  mod((x) => ({ ...x, bowDown: e.target.value === '' ? undefined : !!+e.target.value }))
+                }
+              >
+                <option value="">—</option>
+                <option value={1}>↓</option>
+                <option value={0}>↑</option>
+              </select>
+            )}
+            {guitar && (
+              <Numeric
+                name={w('String', '弦')}
+                min={0}
+                max={['electricBass', 'pickedbass'].includes(l.source) ? 4 : 6}
+                step={1}
+                value={n.stringNo ?? 0}
+                save={(s) => mod((x) => ({ ...x, stringNo: s || undefined }))}
+              />
+            )}
+          </div>
+        </details>
+      )}
     </>
   )
 }

@@ -7,7 +7,7 @@
 
 WIRELUDE is an open-source, browser-based modular music workstation. You and your coding agent share one local session. Try “Keep the melody, make the drums denser, lower the bass by 3 dB.” Inspect the notes, hear the alternatives at matched loudness and keep only the changes you like.
 
-[Download the single-file editor](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html) · [Connect an agent](#quick-start) · [中文指南](#中文指南) · [Release guide](docs/2.6.md)
+[Download the single-file editor](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html) · [Connect an agent](#quick-start) · [中文指南](#中文指南) · [Release guide](docs/2.6.1.md)
 
 在浏览器里打开工程，让 Claude Code、Codex 或其他 MCP 客户端直接修改音符、合成器和混音。你可以锁住主旋律，等响试听不同编曲，只留下喜欢的几小节。编辑器和音频引擎都在本机运行。
 
@@ -16,7 +16,7 @@ WIRELUDE is an open-source, browser-based modular music workstation. You and you
   <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
 </picture>
 
-**[WIRELUDE 2.6.0](docs/2.6.md)** · Hum a melody into **Production → Live** and try three arrangements. In **Versions**, ask the music director for alternatives, check which sounds compete for space and audition a repair. For game audio, set up five scenes, mark a local video and export WAV loops with Unity and Godot examples.
+**[WIRELUDE 2.6.1](docs/2.6.1.md)** · Try “Leave bar 2 alone, make the drums denser.” Inspect the plan, compare up to three takes at matched loudness, and see which instruments mask the lead. Play 43 real dizi, guqin, pipa and guzheng samples offline. Mark cuts in local video, then export playable loops and layers for Unity or Godot. [Recording credits](public/isolated/CREDITS.txt)
 
 **[WIRELUDE 2.5.0](docs/2.5.md)** · Open **Production → Live** to try a drum and bass variation at the next bar, or switch a game score from exploration to combat and export the synchronized layers. **Versions** compares A/B/C at matched loudness and lets you keep individual drum parts. Run `npm run doctor` to check the local MCP connection.
 
@@ -60,7 +60,7 @@ Open [the patch canvas](http://127.0.0.1:4317/#modular) and press Play. In a sec
 
 ### 中文指南
 
-**[2.6.0](docs/2.6.md)** · 在「制作 → 现场」哼一段旋律，试试三种配器。到「版本」输入“鼓密一点，贝斯降低 3 dB”，点「音乐总监 → 测量编曲方案」。可以查看每段能量和声部遮蔽，试听后再决定是否采纳。给游戏配乐时，可以用录像打点、切换五种场景，并导出 Unity 和 Godot 示例。[下载单文件版](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html)
+**[2.6.1](docs/2.6.1.md)** · 在「制作 → 版本」输入“不要动第 2 小节，鼓密一点”，先看修改范围，再等响试听候选。音乐总监会显示哪个声部在什么频率遮住主旋律。打开乐器的「我的实录音色」，就能离线使用笛子、古琴、琵琶和古筝。做游戏配乐时，可从本地录像识别镜头切换，一次导出分层、循环和 Unity、Godot 示例。[下载单文件版](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html) · [录音授权](public/isolated/CREDITS.txt)
 
 **[2.5.0](docs/2.5.md)** · 进入「制作 → 现场」试试鼓和贝斯合奏，或在游戏配乐里切换探索和战斗，导出 Unity 和 Godot 分层包。在「版本」里输入“贝斯和主旋律都别动，只改最后四小节的军鼓”，可以等响对比 A/B/C，再挑出喜欢的声部。
 

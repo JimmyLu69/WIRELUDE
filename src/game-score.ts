@@ -1,6 +1,6 @@
 import { grid, parallelMap, rangeLoop } from './deck.ts'
 import { renderSong, PatternCache } from './song-render.ts'
-import { initialSong } from './production.ts'
+import { initialSong, audibleLanes } from './production.ts'
 import { wave } from './stemExport.ts'
 import { stemZip } from './Recorder.tsx'
 import type { Project } from './types.ts'
@@ -59,9 +59,7 @@ export async function gameLayers(p: Project) {
   // A single current-mix clip has no independent return taps. Split at its
   // four source inputs, retaining clip-local overrides, mute and solo state.
   const solo = p.tracks.some((t) => t.solo)
-  const source = timeline.lanes.filter(
-    (l) => !l.mute && l.source !== 'group' && (!timeline.lanes.some((x) => x.solo) || l.solo),
-  )
+  const source = audibleLanes(timeline.lanes)
   if (source.length > 16 || !source.length) throw Error('Choose 1–16 audible layers')
   const layers = source.flatMap((l, i) => {
     if (l.source === 'mix') {
@@ -130,7 +128,7 @@ export async function gameLayers(p: Project) {
 export function stateGains(pack: CuePack, matrix: number[][], state: number) {
   return pack.layers.map((l) => matrix[state][l.role])
 }
-export async function exportGame(
+export function gameFiles(
   pack: CuePack,
   matrix: number[][],
   fade: number,
@@ -247,5 +245,8 @@ States in order — ${states.join(', ')}. All layers share the same playback pos
       ]),
     },
   )
-  return stemZip(files)
+  return files
+}
+export function exportGame(...args: Parameters<typeof gameFiles>) {
+  return stemZip(gameFiles(...args))
 }

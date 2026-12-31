@@ -1,5 +1,5 @@
 import { parallelMap } from './deck.ts'
-import { codecCheck, levelText } from './codec-check.ts'
+import { codecCheck, levelText, type Codec } from './codec-check.ts'
 import { conductor } from './conductor.ts'
 import { useState, useEffect } from 'react'
 import { word as w } from './StudioTools.tsx'
@@ -22,6 +22,7 @@ export function Delivery({
   const [rate, setRate] = useState(48000),
     [format, setFormat] = useState('flac'),
     [progress, step] = useState('')
+  const [codec, selectCodec] = useState<Codec>('Opus')
   const [meter, report] = useState<Awaited<ReturnType<typeof codecCheck>>>()
   useEffect(() => report(undefined), [p, master])
   const timeline = p.production?.timeline
@@ -118,25 +119,37 @@ export function Delivery({
       {timeline && (
         <button onClick={() => run(() => pack(true))}>{w('Timeline stems', '时间线分轨')} · ZIP</button>
       )}
+      <select
+        aria-label="Codec"
+        value={codec}
+        onChange={(e) => {
+          selectCodec(e.target.value as Codec)
+          report(undefined)
+        }}
+      >
+        {(['Opus', 'MP3', 'AAC'] as const).map((k) => (
+          <option key={k}>{k}</option>
+        ))}
+      </select>
       <button
         onClick={() =>
           run(async () => {
             report(undefined)
-            step('Opus…')
+            step(codec + '…')
             try {
-              report(await codecCheck(await renderMaster(p, master, undefined, 48000)))
+              report(await codecCheck(await renderMaster(p, master, undefined, 48000), codec))
             } finally {
               step('')
             }
           })
         }
       >
-        {w('Check codec', '检查编码')} · Opus
+        {w('Check codec', '检查编码')} · {codec}
       </button>
       {meter && (
         <small role="status">
-          {meter.seconds.toFixed(1)} s · 128 kbps · {levelText(meter.before)} → {levelText(meter.after)}{' '}
-          {meter.after.truePeak >= 0 ? '⚠ ' + w('Overload', '过载') : ''}
+          {meter.seconds.toFixed(1)} s · {meter.codec} {meter.kbps} kbps · {levelText(meter.before)} →{' '}
+          {levelText(meter.after)} {meter.after.truePeak >= 0 ? '⚠ ' + w('Overload', '过载') : ''}
         </small>
       )}
       <small>{progress}</small>

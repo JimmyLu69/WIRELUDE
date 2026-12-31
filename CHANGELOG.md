@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## [2.6.1] - 2026-12-31
+
+**Protect a passage, hear the alternatives, and take the score into a game.** [Walkthrough and limits](docs/2.6.1.md) · [MCP examples](docs/agents.md)
+
+- Fix eight regressions in protected bars, starting-bar gain, parent solo and mute in game exports, routing recall, spectral matching, stem analysis, sustain tails and fast scene changes.
+- Compare arrangements with per-source masking, matched loudness, range and fingering checks, and evidence from repeated mix repairs. Save character themes and opt into local choice history.
+- Play 43 isolated recordings across dizi, guqin, pipa and guzheng. Edit articulation under the piano roll. Try measured OpenAIR rooms, tape crosstalk, cabinet mic controls, rack compensation and local codec checks. [Audio licenses](public/isolated/CREDITS.txt)
+- Find scene cuts and loop boundaries, vary battle intensity, monitor linked playback, and export scenes, layers and both engine examples together.
+- Resolve conflicts by event or automation step. Compare any two snapshots and filter branches by author. Add SIMD processing with a scalar fallback, a worklet load history and safer wide-session startup.
+- The portable editor runs offline. Room downloads, external review and a running game link are optional. AAC depends on browser support. The Unity and Godot examples require a project in the target engine.
+
 ## [2.6.0] - 2026-12-31
 
 **From a hummed phrase to an interactive game score.** Run the portable editor in Chrome or Edge, or connect Claude Code and Codex to a local project. [Walkthrough, limits and verification](docs/2.6.md) · [MCP examples](docs/agents.md)
@@ -260,6 +271,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.6.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.1
 [2.6.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.0
 [2.5.0]: docs/2.5.md
 [2.4.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.4.0

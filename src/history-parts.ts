@@ -130,6 +130,8 @@ export function partDiff(p: Project, remote: Project) {
         'Tone',
         [
           'source',
+          'from',
+          'voiceOffsets',
           'pack',
           'bank',
           'releaseSample',
@@ -154,12 +156,24 @@ export function partDiff(p: Project, remote: Project) {
           'stroke',
           'bendCents',
           'resonance',
+          'softPedal',
+          'hammer',
+          'fretHand',
+          'glideMs',
+          'palm',
+          'pickPoint',
+          'bowSpeed',
+          'breathPressure',
+          'doubleTongue',
+          'shell',
+          'phaseFlip',
         ],
       ],
-      ['Mix', ['volume', 'pan', 'mute', 'solo', 'sendGain']],
+      ['Mix', ['volume', 'pan', 'mute', 'solo', 'name', 'frozen']],
+      ['Routing', ['parent', 'send', 'vca', 'sendGain']],
     ]
     for (const [kind, keys] of groups)
-      for (const key of kind === 'Tone' ? [keys] : keys.map((k) => [k])) {
+      for (const key of kind === 'Tone' || kind === 'Routing' ? [keys] : keys.map((k) => [k])) {
         const different = key.filter((k) => !same(l[k], other[k]))
         if (!different.length) continue
         rows.push({

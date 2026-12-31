@@ -1,6 +1,6 @@
 // Freestanding stereo insert. All storage belongs to one WASM instance.
 // The first four planes contain L/R input/output and optional L/R detector.
-static float io[4][128];
+alignas(16) static float io[4][128];
 static float param[24][16];
 struct Channel {
   float z1, z2, prev, lp, dc, pre, det1, det2;
@@ -58,7 +58,23 @@ __attribute__((export_name("process"))) void process(int frames, int count,
       s.last = k;
       s.reduction = 1;
     }
-    for (int i = 0; i < frames; i++) {
+    int i = 0;
+#ifdef __wasm_simd128__
+    // Independent frames. Preserve the scalar recurrence in every stateful filter.
+    if (k == 1 || k == 12) {
+      using Vec = float __attribute__((vector_size(16), may_alias));
+      for (; i + 4 <= frames; i += 4) {
+        Vec &l = *reinterpret_cast<Vec *>(&io[0][i]);
+        Vec &r0 = *reinterpret_cast<Vec *>(&io[1][i]);
+        const Vec side = (l - r0) * .5f;
+        const Vec left = k == 1 ? l * g : l + side * (g - 1.f);
+        const Vec right = k == 1 ? r0 * g : r0 - side * (g - 1.f);
+        l += mix * (left - l);
+        r0 += mix * (right - r0);
+      }
+    }
+#endif
+    for (; i < frames; i++) {
       const int key = p[7] ? 2 : 0;
       float peak = maxf(absf(io[key][i]), absf(io[key + 1][i]));
       float side = (io[0][i] - io[1][i]) * .5f;

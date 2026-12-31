@@ -27,12 +27,26 @@ if (process.env.GITHUB_REF_TYPE === 'tag') assert.equal(process.env.GITHUB_REF_N
 const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean)
 const excluded =
   /(^|\/)(?:\.wirelude|node_modules|__pycache__|\.venv|dist|artifacts|recordings|samples)(?:\/|$)|(^|\/)\.env(?:$|\.)|\.(?:p12|pfx|key|pem|wav|flac|mp3|midi?|docx|zip|log|pyc)$|^WIRELUDE(-standalone)?\.md$/i
-// Only documented CC0 instrument banks belong in the source distribution.
+// Only enumerated banks with source credits, licensing and matching hashes.
 const banks = JSON.parse(read('public/instruments/manifest.json'))
 assert.equal(banks.license, 'CC0-1.0')
 const oggs = Object.keys(banks.files).map((key) => 'public/instruments/' + key)
+const isolated = JSON.parse(read('src/isolated.json'))
+const licenses = read('public/isolated/CREDITS.txt')
+for (const [id, v] of Object.entries(isolated)) {
+  assert.ok(
+    /^[a-z]+$/.test(id) &&
+      ['CC0 1.0', 'CC BY 4.0'].includes(v.license) &&
+      licenses.includes(v.url) &&
+      licenses.includes(id + '.ogg'),
+  )
+  const path = 'public/isolated/' + id + '.ogg'
+  assert.equal(createHash('sha256').update(readFileSync(path)).digest('hex'), v.hash)
+  oggs.push(path)
+}
 assert.deepEqual(files.filter((p) => /\.ogg$/i.test(p)).sort(), oggs.slice().sort())
 for (const path of files) {
+  if (oggs.includes(path) && path.startsWith('public/isolated/')) continue
   if (oggs.includes(path)) {
     const meta = banks.files[path.slice('public/instruments/'.length)]
     assert.equal(

@@ -411,9 +411,15 @@ export class LiveSong {
     if (!valid() || this.dead) return
     for (const l of lanes) if (!this.strips.has(l.id)) this.strips.set(l.id, this.make())
     this.streaming = streamed
-    const t =
-      this.ctx.currentTime +
-      (pending.size ? Math.max(streamed ? 0.075 : 0.025, this.ctx.baseLatency || 0) : 0.002)
+    // A cold, wide graph can consume more than one hardware quantum before
+    // its last strip is connected. Reserve this lead only during graph startup.
+    const cold = streamed && !this.changes && pending.size >= 16
+    const lead = cold
+      ? Math.min(0.24, 0.075 + 0.0015 * pending.size + (this.ctx.baseLatency || 0))
+      : streamed
+        ? 0.075
+        : 0.025
+    const t = this.ctx.currentTime + (pending.size ? Math.max(lead, this.ctx.baseLatency || 0) : 0.002)
     const step = ((position(t) % span) + span) % span
     const byId = new Map(lanes.map((l) => [l.id, l]))
     for (const [id, s] of this.strips)

@@ -945,6 +945,91 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
                       >
                         {w('Voice offsets', '声部偏移')} {l.voiceOffsets?.join(',')}
                       </button>
+                      {['piano', 'feltkeys', 'modalKeys'].includes(l.source) && (
+                        <>
+                          <Numeric
+                            name={w('Soft pedal', '弱音踏板')}
+                            value={l.softPedal ?? 0}
+                            save={(softPedal) => change({ softPedal })}
+                          />
+                          <Numeric
+                            name={w('Hammer', '击弦声')}
+                            value={l.hammer ?? 0}
+                            save={(hammer) => change({ hammer })}
+                          />
+                        </>
+                      )}
+                      {['guitar', 'electricBass', 'archtop', 'pickedbass'].includes(l.source) && (
+                        <>
+                          <Numeric
+                            name={w('Fret', '把位')}
+                            value={l.fretHand ?? 0}
+                            step={1}
+                            max={24}
+                            save={(v) => change({ fretHand: v || undefined })}
+                          />
+                          <Numeric
+                            name={w('Glide', '滑音') + ' ms'}
+                            value={l.glideMs ?? 0}
+                            max={600}
+                            step={1}
+                            save={(v) => change({ glideMs: v || undefined })}
+                          />
+                          <Numeric
+                            name={w('Palm mute', '掌根闷音')}
+                            value={l.palm ?? 0}
+                            save={(palm) => change({ palm })}
+                          />
+                          <Numeric
+                            name={w('Pick position', '拨弦位置')}
+                            value={l.pickPoint ?? l.position}
+                            save={(pickPoint) => change({ pickPoint })}
+                          />
+                        </>
+                      )}
+                      {['strings', 'violin', 'cello', 'erhu'].includes(l.source) && (
+                        <Numeric
+                          name={w('Bow speed', '弓速')}
+                          value={l.bowSpeed ?? 0.5}
+                          save={(bowSpeed) => change({ bowSpeed })}
+                        />
+                      )}
+                      {['membrane', 'drumRoom', 'rustykit'].includes(l.source) && (
+                        <>
+                          <Numeric
+                            name={w('Shell', '鼓腔')}
+                            value={l.shell ?? 0.5}
+                            save={(shell) => change({ shell })}
+                          />
+                          {l.source !== 'membrane' && (
+                            <label>
+                              <input
+                                type="checkbox"
+                                checked={!!l.phaseFlip}
+                                onChange={(e) => change({ phaseFlip: e.target.checked })}
+                              />
+                              {w('Overhead', '顶麦')} Ø
+                            </label>
+                          )}
+                        </>
+                      )}
+                      {['winds', 'pipe', 'clarinet', 'trumpet', 'shakuhachi', 'dizi'].includes(l.source) && (
+                        <>
+                          <Numeric
+                            name={w('Breath pressure', '气压')}
+                            value={l.breathPressure ?? 0.5}
+                            save={(breathPressure) => change({ breathPressure })}
+                          />
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={!!l.doubleTongue}
+                              onChange={(e) => change({ doubleTongue: e.target.checked })}
+                            />
+                            {w('Double tongue', '双吐')}
+                          </label>
+                        </>
+                      )}
                       {['winds', 'pipe', 'dizi', 'shakuhachi', 'clarinet', 'trumpet'].includes(l.source) && (
                         <Numeric
                           name={w('Breath (s)', '换气间隔（秒）')}
@@ -1138,6 +1223,7 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
                         {w('Notes')} · {c.notes.length}
                       </summary>
                       <PerformanceGrid
+                        updateLane={change}
                         key={l.id + c.id}
                         p={p}
                         l={l}

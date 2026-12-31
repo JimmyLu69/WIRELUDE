@@ -1,3 +1,4 @@
+import { rememberChoice } from './taste.ts'
 import { checkRepair, directMusic } from './ear.ts'
 import OfflineDSP from './offline-worker.ts?worker&inline'
 import { registerOfflineDSP } from './async-dsp.ts'
@@ -393,7 +394,15 @@ function App() {
       setBusy(true)
       try {
         const body = { ...action, revision } as Action
+        const base = sessionRef.current
         const next = local.current ? local.current.dispatch(body) : await request<Session>('action', body)
+        if (
+          base.draft &&
+          (body.type === 'accept' ||
+            body.type === 'reject' ||
+            (body.type === 'apply' && body.label?.startsWith('Kept ')))
+        )
+          rememberChoice(base.project, base.draft.project, body.type === 'reject' ? undefined : next.project)
         receive(next)
         return next
       } catch (e) {

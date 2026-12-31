@@ -1,20 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { grid, nextEdge } from './deck.ts'
+import { grid } from './deck.ts'
 import type { Project } from './types.ts'
 import type { OpenDeck } from './StageRoom.tsx'
-import { states, type CuePack } from './game-score.ts'
-import { type Scene, pickup, exportScenes, printScene, sceneDefaults, type SceneMark } from './scenes.ts'
+import { states, stateGains, type CuePack } from './game-score.ts'
+import { type Scene, exportScenes, sceneDefaults, type SceneMark } from './scenes.ts'
 import { word as w } from './StudioTools.tsx'
-import { download, msg } from './util.ts'
+import { download, msg, request } from './util.ts'
 import { useProjectValue } from './local-project.ts'
-type Playing = {
-  node: AudioBufferSourceNode
-  level: GainNode
-  start: number
-  edges: number[]
-  duration: number
-}
+import { liveScene, type SceneStatus } from './scene-live.ts'
+import { videoCuts, loopRange } from './cuts.ts'
 export function SceneDesk({
+  cues,
   p,
   load,
   matrix,
@@ -25,6 +21,7 @@ export function SceneDesk({
   run,
   portable,
 }: {
+  cues: number[]
   p: Project
   load: () => Promise<CuePack>
   matrix: number[][]
@@ -74,9 +71,14 @@ export function SceneDesk({
     [current, show] = useState(-1)
   const [film, clip] = useState(''),
     [message, report] = useState('')
+  const [suggest, offers] = useState<SceneMark[]>([]),
+    scan = useRef(0)
   const video = useRef<HTMLVideoElement>(null)
   const bus = useRef<ReturnType<OpenDeck> | undefined>(undefined),
-    playing = useRef<Playing | undefined>(undefined)
+    playing = useRef<ReturnType<typeof liveScene> | undefined>(undefined)
+  const [live, status] = useState<SceneStatus>(),
+    [queued, queue] = useState<number>(),
+    [intensity, drive] = useState(1)
   const seq = useRef(0),
     last = useRef(-1)
   const scene = scenes[state]
@@ -88,16 +90,34 @@ export function SceneDesk({
   )
   useEffect(
     () => () => {
+      scan.current++
       if (film) URL.revokeObjectURL(film)
     },
     [film],
   )
-  async function trigger(index: number, life = hp) {
+  useEffect(() => {
+    if (!linked || portable) return
+    const send = (s?: SceneStatus) =>
+      request('game/status', {
+        state: s?.state ?? -1,
+        phase: s?.phase ?? 0,
+        hp: s?.hp ?? 1,
+        intensity: s?.intensity ?? 1,
+      }).catch(() => {})
+    void send(live)
+    const timer = setInterval(() => void send(live), 2000)
+    return () => clearInterval(timer)
+  }, [linked, portable, live])
+  async function trigger(index: number, life = hp, force = intensity) {
     if (!states[index]) return
     if (!bus.current || bus.current.closed)
       bus.current = open(() => {
         seq.current++
+        playing.current?.dispose()
         playing.current = undefined
+        status(undefined)
+        queue(undefined)
+        report('')
         show(-1)
         bus.current = undefined
       })
@@ -107,40 +127,23 @@ export function SceneDesk({
       await io.ready
       const pack = await load()
       if (io.closed || id !== seq.current) return
-      const { audio, edges } = printScene(pack, matrix, index, scenes[index], beat, life)
-      const c = io.ctx,
-        prior = playing.current
-      const t = prior
-        ? nextEdge(Math.max(c.currentTime + 0.025, prior.start), prior.start, prior.duration, prior.edges)
-        : c.currentTime + 0.045
-      const attach = (b: AudioBuffer, loop: boolean, start: number) => {
-        const node = c.createBufferSource(),
-          level = c.createGain()
-        node.loop = loop
-        node.buffer = b
-        node.connect(level).connect(io.out)
-        io.sources.add(node)
-        node.onended = () => {
-          io.sources.delete(node)
-          node.disconnect()
-          level.disconnect()
-        }
-        node.start(start)
-        return { node, level }
-      }
-      if (prior) {
-        prior.level.gain.cancelAndHoldAtTime(t)
-        prior.level.gain.linearRampToValueAtTime(0, t + fade)
-        prior.node.stop(t + fade + 0.05)
-        const impact = attach(pickup(pack), false, Math.max(t - 0.14, c.currentTime + 0.005))
-        impact.level.gain.value = 0.32
-      }
-      const { node, level } = attach(audio, true, t)
-      level.gain.setValueAtTime(0, t)
-      level.gain.linearRampToValueAtTime(0.82, t + (prior ? fade : 0.018))
-      playing.current = { node, level, start: t, edges, duration: audio.duration }
-      show(index)
-      report(states[index] + ' · ' + audio.duration.toFixed(2) + ' s · ' + Math.round(life * 100) + '% HP')
+      playing.current ??= liveScene(io, (v, q) => {
+        status(v)
+        queue(q)
+        show(v?.state ?? -1)
+        report(
+          v
+            ? states[v.state] +
+                ' · ' +
+                v.duration.toFixed(2) +
+                ' s · ' +
+                Math.round(v.hp * 100) +
+                '% HP' +
+                (v.phase ? ' · P' + v.phase : '')
+            : '',
+        )
+      })
+      playing.current.play(pack, matrix, index, scenes[index], beat, life, force, fade)
     } catch (e) {
       if (id === seq.current) {
         report(msg(e))
@@ -151,10 +154,11 @@ export function SceneDesk({
   useEffect(() => {
     if (!linked || portable) return
     const on = (event: Event) => {
-      const { state, hp = 1 } = (event as CustomEvent).detail
+      const { state, hp = 1, intensity = 1 } = (event as CustomEvent).detail
       health(hp)
+      drive(intensity)
       // A game may drive a loop only after a local user gesture has opened the deck.
-      if (bus.current && !bus.current.closed) void trigger(state, hp)
+      if (bus.current && !bus.current.closed) void trigger(state, hp, intensity)
       else report(states[state] + ' · ' + w('Start preview', '启动试听'))
     }
     window.addEventListener('wirelude:game', on)
@@ -204,9 +208,25 @@ export function SceneDesk({
             max={1}
             step={0.01}
             value={hp}
-            onChange={(e) => health(+e.target.value)}
-            onPointerUp={(e) => {
-              if (current === 3) void trigger(3, +e.currentTarget.value)
+            onChange={(e) => {
+              health(+e.target.value)
+              if ((queued ?? current) === 3) void trigger(3, +e.target.value)
+            }}
+          />
+        </label>
+        <label>
+          {w('Intensity', '强度')} · {Math.round(intensity * 100)}%
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step=".01"
+            value={intensity}
+            onChange={(e) => {
+              const f = +e.target.value
+              drive(f)
+              const s = queued ?? current
+              if (s === 2 || s === 3) void trigger(s, hp, f)
             }}
           />
         </label>
@@ -217,7 +237,7 @@ export function SceneDesk({
             ▷ {v}
           </button>
         ))}
-        <button disabled={current < 0} onClick={() => bus.current?.cancel()}>
+        <button disabled={current < 0 && queued == null} onClick={() => bus.current?.cancel()}>
           ■
         </button>
         {!portable && (
@@ -238,8 +258,34 @@ export function SceneDesk({
         >
           {w('Export scenes', '导出场景')} · ZIP
         </button>
+        <button
+          onClick={() =>
+            run(async () => {
+              const pack = await load(),
+                { first, last } = loopRange(pack, stateGains(pack, matrix, state), scene.first, scene.last)
+              set(scenes.with(state, { ...scene, first, last }))
+            })
+          }
+        >
+          {w('Find loop', '寻找循环点')}
+        </button>
+        <button
+          onClick={() =>
+            run(async () =>
+              download(
+                await exportScenes(await load(), matrix, scenes, beat, fade, marks, cues),
+                'Wirelude-game.zip',
+              ),
+            )
+          }
+        >
+          {w('Game bundle', '游戏整包')} · ZIP
+        </button>
       </div>
-      <small>{message}</small>
+      <small>
+        {message}
+        {queued != null && ' → ' + states[queued] + ' …'}
+      </small>
       <div className="wl-row">
         <label className="wl-file">
           {w('Local video', '本地录像')}
@@ -252,6 +298,7 @@ export function SceneDesk({
               const f = e.target.files?.[0]
               if (f) {
                 last.current = -1
+                offers([])
                 clip(URL.createObjectURL(f))
               }
             }}
@@ -266,6 +313,51 @@ export function SceneDesk({
         >
           {w('Add marker', '添加标记')} · {states[state]}
         </button>
+        <button
+          disabled={!film}
+          onClick={() =>
+            run(async () => {
+              const id = ++scan.current
+              const rows = await videoCuts(film, () => id !== scan.current)
+              if (id === scan.current) offers(rows)
+            })
+          }
+        >
+          {w('Detect cuts', '识别镜头')}
+        </button>
+        {suggest.length > 0 && (
+          <>
+            <button
+              onClick={() => {
+                mark(
+                  [
+                    ...marks,
+                    ...suggest.filter((x) => !marks.some((y) => Math.abs(x.time - y.time) < 0.25)),
+                  ].sort((a, b) => a.time - b.time),
+                )
+                offers([])
+              }}
+            >
+              ＋ {suggest.length} · {w('Add markers', '添加标记')}
+            </button>
+            {suggest.map((m, i) => (
+              <label key={i}>
+                {m.time}s
+                <select
+                  value={m.state}
+                  onChange={(e) => offers(suggest.with(i, { time: m.time, state: +e.target.value }))}
+                >
+                  {states.map((v, j) => (
+                    <option value={j} key={j}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+            <button onClick={() => offers([])}>×</button>
+          </>
+        )}
       </div>
       {film && (
         <video

@@ -39,7 +39,7 @@ export function dampers(l: Lane, at: number, dt: number) {
   }
   return Math.min(6, hold + 2.4 * pedal ** 1.6)
 }
-export function fingering(notes: PerformanceNote[], bass: boolean) {
+export function fingering(notes: PerformanceNote[], bass: boolean, hand?: number) {
   const open = bass ? [28, 33, 38, 43] : [40, 45, 50, 55, 59, 64]
   // Keep several possible hand positions, so a later chord tone can displace a greedy assignment.
   type Position = { string: number; fret: number; travel: number; collision: boolean }
@@ -48,7 +48,7 @@ export function fingering(notes: PerformanceNote[], bass: boolean) {
   for (const [i, n] of notes.entries()) {
     const choices = open
       .map((o, string) => ({ string, fret: n.pitch - o }))
-      .filter((x) => x.fret >= 0 && x.fret <= 24)
+      .filter((x) => x.fret >= 0 && x.fret <= 24 && (!n.stringNo || x.string === n.stringNo - 1))
     if (!choices.length) {
       paths = paths.map((p) => ({ ...p, pick: null, prev: p }))
       continue
@@ -65,6 +65,7 @@ export function fingering(notes: PerformanceNote[], bass: boolean) {
           const cost =
             p.cost +
             (collision ? 100 : 0) +
+            (hand == null ? 0 : Math.abs(fret - hand) * 2.5) +
             (slur && p.last >= 0 && string !== p.last ? 14 : 0) +
             (same && string <= p.last ? 16 : 0) +
             (fret ? travel : 0.45) +
@@ -144,6 +145,7 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
     ? fingering(
         sorted.map((n) => ({ ...n, style: n.style ?? lane.style })),
         ['electricBass', 'pickedbass'].includes(lane.source),
+        lane.fretHand,
       )
     : []
   const touch = lane.touch ?? 0
@@ -176,7 +178,7 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
         rand() * 0.018 * lane.human +
         (style === 'strum' ? strum * (lane.strumMs ?? 17) * 0.001 : 0),
     )
-    const length =
+    let length =
       n.length *
       dt *
       (style === 'ghost'
@@ -210,12 +212,28 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
     const gap = last ? (n.step - last.step - last.length) * dt : Infinity
     const inhale = wind && (gap > 0.18 || t - breathStart >= (lane.breathSeconds ?? 6))
     if (inhale) breathStart = t
+    const piano = lane.source === 'piano' || lane.source === 'feltkeys'
+    if (piano || lane.source === 'modalKeys') v *= 1 - 0.36 * (lane.softPedal ?? 0)
+    if (strings) {
+      length *= 1 - 0.68 * (lane.palm ?? 0)
+      v *= 1 - 0.12 * (lane.palm ?? 0)
+    }
+    if (wind) {
+      v = Math.min(1, v * (0.6 + 0.8 * (n.expression?.[0]?.pressure ?? lane.breathPressure ?? 0.5)))
+      if (lane.doubleTongue) {
+        length *= 0.69
+        v *= i % 2 ? 0.82 : 1
+      }
+    }
+    if (bowing) {
+      v = Math.min(1, v * (0.7 + 0.6 * (lane.bowSpeed ?? 0.5)))
+    }
     const slur =
       !!last &&
       last.step < n.step &&
       gap < 0.14 &&
       !inhale &&
-      ['legato', 'hammer', 'pull', 'slide'].includes(style) &&
+      (['legato', 'hammer', 'pull', 'slide'].includes(style) || (strings && !!lane.glideMs)) &&
       (!strings || (!!positions[i] && positions[i]?.string === positions[i - 1]?.string))
     if (!slur && slot === 0) bow++
     const fatigue = wind ? Math.min(1, (t - breathStart) / (lane.breathSeconds ?? 6)) : 0
@@ -239,7 +257,7 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
       ...(touch ? { limb, travel, pedal, fatigue, ghost } : {}),
       connected: slur,
       inhale,
-      bowDown: bow % 2 === 1,
+      bowDown: n.bowDown ?? bow % 2 === 1,
       pressure: n.expression?.[0]?.pressure ?? lane.bowPressure ?? 0.28 + 0.39 * v,
       style,
       ...(positions[i] ? { position: positions[i] } : {}),
@@ -296,7 +314,7 @@ function model(
   const pick =
     (hit.limb ?? 0) * (lane.touch ?? 0) * 0.022 +
     0.05 +
-    lane.position * 0.43 +
+    (lane.pickPoint ?? lane.position) * 0.43 +
     (hit.position?.string ?? 0) * 0.012
   const cutoff =
     style === 'finger'
@@ -308,7 +326,7 @@ function model(
           : style === 'pick' || style === 'slap'
             ? 0.05
             : 0.28
-  const damping = style === 'mute' ? 0.93 : bass ? 0.997 : 0.994
+  const damping = (style === 'mute' ? 0.93 : bass ? 0.997 : 0.994) - 0.055 * (lane.palm ?? 0)
   const metallic = pitch >= 42 && lane.source === 'drumRoom'
   let expr = 0
   let low = 0,
@@ -333,15 +351,29 @@ function model(
       : null
   for (let i = 0; i < out.length; i++) {
     while (hit.expression?.[expr + 1] && hit.expression[expr + 1].at <= i / rate) expr++
-    const expression = hit.expression?.[expr]
+    const expression = hit.expression?.[expr],
+      follow = hit.expression?.[expr + 1]
+    const bend =
+      expression && follow
+        ? expression.bend +
+          (follow.bend - expression.bend) *
+            Math.max(
+              0,
+              Math.min(1, (i / rate - expression.at) / Math.max(0.00001, follow.at - expression.at)),
+            )
+        : (expression?.bend ?? 0)
     const t = i / rate,
       n = random(),
       freq =
-        (style === 'slide' || slur) && last
-          ? hz(last + (pitch - last) * Math.min(1, t / (slur ? 0.012 : 0.12)))
+        (style === 'slide' || slur || !!lane.glideMs) && last
+          ? hz(
+              last +
+                (pitch - last) *
+                  Math.min(1, t / Math.max(0.001, (lane.glideMs ?? (style === 'slide' ? 120 : 12)) / 1000)),
+            )
           : f0 *
             2 **
-              (((expression?.bend ?? 0) +
+              ((bend +
                 (lane.bendCents ?? 0) *
                   0.01 *
                   Math.min(t / 0.09, 1) *
@@ -386,15 +418,18 @@ function model(
       s = 0.84 * air + 0.18 * pressure * Math.sin(phase)
     }
     if (drum) {
-      const angle = phase + 1.75 * (1 - Math.exp(-45 * t))
+      const angle = phase * (0.87 + 0.26 * (lane.shell ?? 0.5)) + (1.1 + 1.1 * v) * (1 - Math.exp(-45 * t))
       const membrane =
         Math.sin(angle) +
-        0.45 * Math.sin(1.594 * angle) +
+        (0.27 + 0.31 * v) * Math.sin(1.594 * angle) +
         0.23 * Math.sin(2.136 * angle) +
         0.16 * Math.sin(2.296 * angle)
       s =
         (metallic ? 0.05 : 1) * membrane * Math.exp(-t * (pitch === 36 ? 10 : 16)) +
-        n * (metallic ? 1 : pitch === 38 ? 0.65 : 0.1) * Math.exp(-t * (22 - opening * 19))
+        n *
+          (0.68 + 0.52 * v) *
+          (metallic ? 1 : pitch === 38 ? 0.65 : 0.1) *
+          Math.exp(-t * (22 - opening * 19))
     }
     // Detuned modes of the bridge, pitch pressure, bamboo air and a vowel tract.
     if (lane.source === 'modalKeys') {
@@ -497,7 +532,7 @@ export async function renderPlayer(
       if (!buffers.has(zone.sample)) buffers.set(zone.sample, await decodeSample(ctx, zone.sample))
     const node = makeNode('instrumentBank', 'bank', 0, 0)
     node.bank = lane.bank
-    if (lane.style === 'legato') node.params.legato = 1
+    if (lane.style === 'legato' || notesWithTime.some((n) => n.style === 'legato')) node.params.legato = 1
     const player = createInstrumentBank(ctx, node, buffers)
     player.output!.connect(air)
     patches.set('bank', player)
@@ -532,6 +567,20 @@ export async function renderPlayer(
       }
       if (t >= frames / rate) continue
       const touch = lane.touch ?? 0
+      if (lane.hammer && ['piano', 'feltkeys', 'modalKeys'].includes(lane.source)) {
+        const boot = ctx.createBuffer(1, Math.ceil(0.036 * rate), rate),
+          data = boot.getChannelData(0)
+        let seed = 3719 + i * 97,
+          y = 0
+        for (let j = 0; j < data.length; j++) {
+          const u = j / rate,
+            x = (seed = (Math.imul(seed, 16807) + 11) | 0) / 2147483648
+          y += (x - y) * (0.14 + 0.52 * v)
+          data[j] =
+            (0.76 * y + 0.24 * Math.sin(tau * (115 + pitch) * u)) * Math.exp(-160 * u) * Math.min(1, 2200 * u)
+        }
+        play(boot, t, lane.hammer * 0.2 * v * (1 - 0.65 * (lane.softPedal ?? 0)), (pitch - 64) / 128)
+      }
       if (touch && !lane.bank) {
         // Mechanical sounds follow the performance plan, with stable seeds across windows.
         const piano = ['piano', 'feltkeys', 'modalKeys'].includes(lane.source)
@@ -658,7 +707,14 @@ export async function renderPlayer(
               pitch,
               step: start / dt,
               velocity: amp,
-              bend: spread * 0.19,
+              bend: spread * 0.19 + (h.expression?.[0]?.bend ?? 0),
+              pressure: h.expression?.[0]?.pressure,
+              ...(bowed && h.connected && previous
+                ? {
+                    bendStart: Math.max(-2, Math.min(2, previous - pitch)),
+                    bendTime: Math.min(120, gate * 300),
+                  }
+                : {}),
               trimDb: h.trimDb,
               ...(touch && bowed ? { vibratoRate: h.bowDown ? 5.2 : 5.8 } : {}),
               length: gate / dt,
@@ -688,7 +744,14 @@ export async function renderPlayer(
         if (lane.source === 'drumRoom') {
           const side = pitch > 40 ? 0.5 : -0.38
           play(b, t + 0.0015 * (1 - (lane.micAlign ?? 0)), (lane.bleed ?? 0.12) * 0.3, -side, 1, choke)
-          play(b, t + 0.003 * (1 - (lane.micAlign ?? 0)), 0.42 * (lane.overhead ?? 0.45), side, 1, choke)
+          play(
+            b,
+            t + 0.003 * (1 - (lane.micAlign ?? 0)),
+            (lane.phaseFlip ? -0.42 : 0.42) * (lane.overhead ?? 0.45),
+            side,
+            1,
+            choke,
+          )
           play(b, t + 0.014, lane.room * 0.28, -0.68, 1, choke)
           play(b, t + 0.021, lane.room * 0.25, 0.7, 1, choke)
         }
@@ -711,9 +774,15 @@ export async function renderPlayer(
         mode.Q.value = 32 + lane.pedal * 52
         level.gain.value = 0
         for (const h of notesWithTime)
-          if (h.pitch === key && h.t >= 0 && h.t < frames / rate) {
+          if (
+            h.t >= 0 &&
+            h.t < frames / rate &&
+            (h.pitch === key || ((h.pedal ?? 0) > 0.1 && [7, 12, 19, 24].includes(Math.abs(key - h.pitch))))
+          ) {
             level.gain.setTargetAtTime(
-              (lane.resonance ?? 0.18) * Math.min(1, 0.14 + (h.damper ?? 0)),
+              (lane.resonance ?? 0.18) *
+                (h.pitch === key ? 1 : 0.33 * (h.pedal ?? 0)) *
+                Math.min(1, 0.14 + (h.damper ?? 0)),
               h.t,
               0.012,
             )
