@@ -1,4 +1,5 @@
 import { analyzeDetails, type Details } from './reference-features.ts'
+import { phraseStats } from './reference-phrasing.ts'
 import { beatMap, type Rhythm } from './reference-rhythm.ts'
 import { fingerprint } from './mix-analysis.ts'
 import { soundProfile } from './hearing.ts'
@@ -28,7 +29,7 @@ export type Reference = {
   weight: number
 }
 export type Sources = Record<'groove' | 'tone' | 'mood', string> &
-  Partial<Record<'drums' | 'bass' | 'harmony' | 'structure' | 'mix', string>>
+  Partial<Record<'drums' | 'bass' | 'harmony' | 'phrasing' | 'structure' | 'mix', string>>
 export const automatic: Sources = { groove: '', tone: '', mood: '' }
 export const maxSources = 6
 export const fileLimit = 100 * 1024 * 1024
@@ -156,12 +157,27 @@ export function describeReference(audio: AudioBuffer, region: ReferenceRegion = 
     key && key.coverage >= 0.66
       ? (key.name.endsWith('minor') ? 1 : -1) * Math.min(0.5, 0.18 + 3 * key.margin)
       : 0
-  const { bpm, confidence, sync, rhythm } = beatMap(
+  const time = beatMap(
     view,
     data.onsets,
     duration > 32,
     duration > 32 ? planar([x, y], sampleRate) : undefined,
   )
+  const habits = phraseStats(view, duration > 32, time.bpm)
+  const fallback =
+    time.bpm === null ||
+    (time.rhythm.division === 1 && time.rhythm.certainty < 0.24 && time.rhythm.speed.every((v) => v === 1))
+      ? habits?.steady
+      : undefined
+  const { bpm, confidence, sync } = fallback ?? time
+  const rhythm = fallback
+    ? {
+        ...time.rhythm,
+        division: 2,
+        swing: fallback.swing,
+        alternative: fallback.bpm >= 120 ? Math.round(fallback.bpm / 2) : fallback.bpm * 2,
+      }
+    : time.rhythm
   const profile: Style = {
     bpm,
     confidence: bound(confidence),
@@ -187,12 +203,19 @@ export function describeReference(audio: AudioBuffer, region: ReferenceRegion = 
     bpm,
     levels.map((v) => v / max),
   )
+  if (habits) profile.detail.backing = habits.backing
+  if (habits && habits.phrasing.clarity > 0.21) {
+    profile.detail.lines = habits.lines
+    profile.detail.phrasing = habits.phrasing
+    profile.detail.color = habits.color
+  }
   const previewLength = Math.min(length, 12 * sampleRate)
   const cue = Math.max(
     0,
     Math.min(length - previewLength, peaks[levels.indexOf(max)] - Math.floor(previewLength / 3)),
   )
   return {
+    guard: habits?.guard,
     seconds: audio.duration,
     profile,
     levels: levels.map((t) => Math.sqrt(t / max)),
@@ -226,7 +249,14 @@ export function referenceExcerpt(audio: AudioBuffer, measurement: ReturnType<typ
 export function blendReferences(refs: Reference[], sources: Sources = automatic, align = true): Style {
   if (!refs.length) throw Error('empty')
   function channel(which: keyof Sources) {
-    const parent = { drums: 'groove', bass: 'tone', harmony: 'mood', structure: 'mood', mix: 'tone' } as const
+    const parent = {
+      drums: 'groove',
+      bass: 'tone',
+      harmony: 'mood',
+      phrasing: 'mood',
+      structure: 'mood',
+      mix: 'tone',
+    } as const
     const inherited = which in parent ? parent[which as keyof typeof parent] : which
     const pin = refs.find((r) => r.id === (sources[which] || sources[inherited]))
     const list = pin ? [pin] : refs.filter((r) => r.weight > 0)
@@ -245,25 +275,28 @@ export function blendReferences(refs: Reference[], sources: Sources = automatic,
     drums = channel('drums'),
     bass = channel('bass'),
     harmonic = channel('harmony'),
+    phrasing = channel('phrasing'),
     structure = channel('structure'),
     mix = channel('mix')
   type Group = ReturnType<typeof channel>
   function blendBlock<T extends Record<string, number | undefined>>(
     group: Group,
-    select: (d: Details) => T,
+    select: (d: Details) => T | undefined,
   ): T | undefined {
-    const subset = group.list.filter((r) => r.profile.detail)
+    const subset = group.list.filter((r) => r.profile.detail && select(r.profile.detail))
     if (!subset.length) return
-    const keys = new Set(subset.flatMap((r) => Object.keys(select(r.profile.detail!))))
+    const keys = new Set(subset.flatMap((r) => Object.keys(select(r.profile.detail!)!)))
     return Object.fromEntries(
       [...keys].flatMap((k) => {
-        const available = subset.filter((r) => select(r.profile.detail!)[k] != null)
-        return available.length ? [[k, bound(group.mean((p) => select(p.detail!)[k]!, available))]] : []
+        const available = subset.filter((r) => select(r.profile.detail!)![k] != null)
+        return available.length ? [[k, bound(group.mean((p) => select(p.detail!)![k]!, available))]] : []
       }),
     ) as T
   }
   // Only selected groups participate. Unused files must not silently upgrade v1 recipes.
-  const participants = [groove, tone, mood, drums, bass, harmonic, structure, mix].flatMap((g) => g.list)
+  const participants = [groove, tone, mood, drums, bass, harmonic, phrasing, structure, mix].flatMap(
+    (g) => g.list,
+  )
   const defaults = participants.find((r) => r.profile.detail)?.profile.detail
   let detail: Details | undefined
   if (defaults) {
@@ -313,9 +346,26 @@ export function blendReferences(refs: Reference[], sources: Sources = automatic,
         bright: avg(tone, 'bright'),
       }
     })
+    const lines = form.map((_, i) => blendBlock(phrasing, (d) => d.lines?.[i]))
+    const backing = form.map((_, i) => {
+      const band = blendBlock(tone, (d) => d.backing?.[i])
+      const low = blendBlock(bass, (d) => d.backing?.[i])
+      if (!band && !low) return undefined
+      return {
+        layers: band?.layers ?? 0,
+        sustain: band?.sustain ?? palette.sustain,
+        offbeat: low?.offbeat ?? 0,
+        bassMotion: low?.bassMotion ?? 0,
+        pulse: low?.pulse ?? 0,
+      }
+    })
     detail = {
+      lines: lines.every((x) => x !== undefined) ? lines : undefined,
+      backing: backing.every((x) => x !== undefined) ? backing : undefined,
       sections,
       palette,
+      phrasing: blendBlock(phrasing, (d) => d.phrasing),
+      color: blendBlock(tone, (d) => d.color),
       tone: {
         width: bound(tone.mean((p) => p.detail?.tone?.width ?? p.width)),
         body: bound(tone.mean((p) => p.detail?.tone?.body ?? p.detail?.mix.body ?? 0.25)),

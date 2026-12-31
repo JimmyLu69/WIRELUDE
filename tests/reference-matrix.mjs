@@ -1,5 +1,7 @@
 import { planar, describeReference, blendReferences } from '../src/reference-style.ts'
 import { referenceSketch, styleFile, openStyle } from '../src/reference-sketch.ts'
+import { selectTakes, leadIndex, conflicts } from '../src/reference-selection.ts'
+import { restoreTake } from '../src/reference-sketch.ts'
 import { demoProject } from '../src/demo.ts'
 import { applyEdits } from '../src/core.ts'
 import { inspectScore } from '../src/reference-review.ts'
@@ -33,13 +35,28 @@ for (const spec of suite) {
             ? [0.82, 0.85, 0.86, 0.49, 0.53, 0.81, 0.85, 0.9]
             : undefined,
     }
-    const style = describeReference(exercise(variant)).profile
+    const { profile: style, guard } = describeReference(exercise(variant))
     if (!i) examples.push(style)
     const seed = 2800 + i
-    const sketch = referenceSketch(style, seed, 'balanced')
-    const saved = openStyle(styleFile({ ...style, bpm: sketch.bpm }, 8, seed))
-    const replay = referenceSketch(saved.profile, seed, 'balanced')
-    assert.deepEqual(sketch.phrases, replay.phrases)
+    const guards = guard?.exact.size ? [guard] : []
+    const takes = selectTakes(style, 8, seed, guards)
+    assert.equal(takes.length, 3, spec.id + ' ' + i)
+    const [sketch, sparse, driving] = takes
+    const saved = openStyle(
+      styleFile({ ...style, bpm: sketch.bpm }, 8, sketch.seed, {
+        sparse: sparse.seed,
+        driving: driving.seed,
+      }),
+    )
+    let screened = 0
+    for (const take of takes) {
+      const replay = restoreTake(saved, take.direction)
+      assert.deepEqual(take.phrases, replay.phrases)
+      if (guards.length && leadIndex(replay).exact.size) {
+        assert(!conflicts(replay, guards), spec.id + ' ' + i + ' ' + take.direction)
+        screened++
+      }
+    }
     const p = applyEdits(demoProject(), sketch.edits)
     const audit = inspectScore(p, style)
     assert.ok(audit.notes > 0)
@@ -54,6 +71,7 @@ for (const spec of suite) {
       tempo: style.bpm != null && Math.abs(style.bpm - bpm) <= 2,
       correct: style.rhythm.meter === meter,
       sections: style.detail.sections.length,
+      screened,
       ...audit,
     })
   }
@@ -95,6 +113,8 @@ const summary = {
   tempo: rows.filter((r) => r.tempo).length,
   meter: rows.filter((r) => r.correct).length,
   pairs,
+  restored: rows.length * 3,
+  screened: rows.reduce((sum, r) => sum + r.screened, 0),
 }
 mkdirSync('artifacts', { recursive: true })
 writeFileSync('artifacts/reference-matrix.json', JSON.stringify({ summary, rows }, null, 2))
@@ -105,3 +125,6 @@ console.table(
 assert.ok(summary.tempo >= 0.95 * summary.count && summary.meter >= 0.95 * summary.count)
 assert.equal(summary.count, 120)
 assert.equal(summary.pairs, 132)
+// Some synthetic probes are nearly stationary. Do not silently stop
+// checking the rest if analysis loses its ability to extract usable lines.
+assert(summary.screened >= 0.85 * summary.restored)

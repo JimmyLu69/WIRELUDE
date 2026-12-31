@@ -12,11 +12,14 @@ export type Direction = (typeof directions)[number]
 // A portable style contains only aggregate descriptors and a seed. Parse
 // before use, including on local import, and never serialize file metadata.
 const fraction = z.number().finite().min(0).max(1)
+const seedNumber = z.number().int().min(0).max(4294967295)
+const variants = z.object({ sparse: seedNumber, driving: seedNumber }).strict()
 const savedStyle = z
   .object({
     format: z.enum(['wirelude-style-1', 'wirelude-style-2']),
     bars: z.union([z.literal(8), z.literal(16), z.literal(32)]),
-    seed: z.number().int().min(0).max(4294967295),
+    seed: seedNumber,
+    variants: variants.optional(),
     profile: z
       .object({
         bpm: z.number().int().min(60).max(200),
@@ -39,13 +42,21 @@ const savedStyle = z
     format === 'wirelude-style-1' ? !profile.detail : !!profile.detail && !!profile.rhythm,
   )
 
-export function styleFile(profile: Style, bars: SketchLength, seed: number) {
+export function styleFile(
+  profile: Style,
+  bars: SketchLength,
+  seed: number,
+  alternate?: z.infer<typeof variants>,
+) {
   return JSON.stringify(
     savedStyle.parse({
       format: profile.detail ? 'wirelude-style-2' : 'wirelude-style-1',
       profile,
       bars,
       seed,
+      ...(alternate && (alternate.driving !== seed || alternate.sparse !== seed)
+        ? { variants: alternate }
+        : {}),
     }),
   )
 }
@@ -56,6 +67,11 @@ export function openStyle(text: string) {
   } catch {
     throw Error('style')
   }
+}
+
+export function restoreTake(file: ReturnType<typeof openStyle>, direction: Direction) {
+  const seed = direction === 'balanced' ? file.seed : (file.variants?.[direction] ?? file.seed)
+  return referenceSketch(file.profile, seed, direction, file.bars)
 }
 
 // Composition starts from a seed and aggregate measurements. There is no

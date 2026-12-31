@@ -1,10 +1,12 @@
 import { sampleSession, type SampleProgress } from './sample-stream.ts'
+import { conflicts } from './reference-selection.ts'
+import type { MotifIndex } from './reference-distance.ts'
 import { sourceNotes } from './production.ts'
 import { applyEdits } from './core.ts'
 import { conductor } from './conductor.ts'
 import { renderSong } from './song-render.ts'
 import { bound, describeReference, type Style } from './reference-style.ts'
-import { openStyle, referenceSketch, type Direction } from './reference-sketch.ts'
+import { openStyle, referenceSketch, restoreTake, type Direction } from './reference-sketch.ts'
 import { mean } from './reference-rhythm.ts'
 import type { Project } from './types.ts'
 
@@ -56,6 +58,14 @@ export function compareStyles(target: Style, measured: Style) {
       tempo,
       target.syncopation - measured.syncopation,
       target.activity - measured.activity,
+      ...(ref?.backing && obs?.backing
+        ? (['bassMotion', 'offbeat', 'pulse'] as const).map((k) =>
+            gap(
+              ref.backing!.map((b) => b[k]),
+              obs.backing!.map((b) => b[k]),
+            ),
+          )
+        : []),
       ...(r && o
         ? [
             4 * (r.swing - o.swing),
@@ -97,6 +107,32 @@ export function compareStyles(target: Style, measured: Style) {
       ...(ref && obs
         ? [
             ref.palette.sustain - obs.palette.sustain,
+            ...(ref.backing && obs.backing
+              ? (['layers', 'sustain'] as const).map((k) =>
+                  gap(
+                    ref.backing!.map((b) => b[k]),
+                    obs.backing!.map((b) => b[k]),
+                  ),
+                )
+              : []),
+            ...(ref.lines && obs.lines
+              ? (['motion', 'short', 'center'] as const).map((k) =>
+                  gap(
+                    ref.lines!.map((b) => b[k]),
+                    obs.lines!.map((b) => b[k]),
+                  ),
+                )
+              : []),
+            ...(ref.phrasing && obs.phrasing
+              ? (['center', 'motion', 'span', 'leaps', 'short', 'turns', 'burst'] as const).map(
+                  (k) => ref.phrasing![k] - obs.phrasing![k],
+                )
+              : []),
+            ...(ref.color && obs.color
+              ? (['hollow', 'brilliance', 'decay', 'lowPulse'] as const).map(
+                  (k) => ref.color![k] - obs.color![k],
+                )
+              : []),
             ref.palette.drums - obs.palette.drums,
             ref.palette.register - obs.palette.register,
             ...families.map((k) => ref.palette[k] - obs.palette[k]),
@@ -149,7 +185,13 @@ function excerpt(project: Project, style: Style, center: number, seconds: number
     energy,
     rhythm: style.rhythm ? { ...style.rhythm, speed: bins.map((i) => style.rhythm!.speed[i]) } : undefined,
     detail: style.detail
-      ? { ...style.detail, form: bins.map((i) => style.detail!.form[i]), sections: undefined }
+      ? {
+          ...style.detail,
+          form: bins.map((i) => style.detail!.form[i]),
+          sections: undefined,
+          lines: style.detail.lines && bins.map((i) => style.detail!.lines![i]),
+          backing: style.detail.backing && bins.map((i) => style.detail!.backing![i]),
+        }
       : undefined,
   }
   if (target.bpm && style.rhythm)
@@ -302,6 +344,7 @@ export async function refineReference(
   passes = 2,
   signal?: AbortSignal,
   notify?: (progress: SampleProgress) => void,
+  guards: MotifIndex[] = [],
 ) {
   const samples = sampleSession(signal, notify)
   const first = applyEdits(project, original.edits)
@@ -370,7 +413,10 @@ export async function refineReference(
   for (let i = 0; i < Math.min(3, Math.max(0, Math.floor(passes))); i++) {
     const { measured, report } = trial
     const candidates = changes
+      // A saved style cannot carry the private rejection index. Keep the
+      // selected lead when refining without the original audio in that case.
       .filter((k) => k !== 'headroom')
+      .filter((k) => !(k === 'melody' && target.detail?.lines && !guards.length))
       .filter((k) => !attempts.some((a) => a.kind === k))
       .map((k) => {
         const a = range.target.detail,
@@ -397,6 +443,10 @@ export async function refineReference(
         : candidates.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))[0]
     if (!move || Math.abs(move.delta) < 0.035) break
     const next = adjust(best, move.kind, move.delta, target)
+    if (move.kind === 'melody' && conflicts(next, guards)) {
+      attempts.push({ kind: move.kind, score: report.score, peak: report.peak, kept: false })
+      continue
+    }
     const tested = await evaluate(applyEdits(project, next.edits))
     const { score, peak } = tested.report
     const protectedMatch = Object.entries(report.components).every(
@@ -438,8 +488,9 @@ export async function referenceProposal(
   direction: Direction = 'balanced',
   passes = 2,
 ) {
-  const { profile, seed, bars } = openStyle(recipe)
-  const take = referenceSketch(profile, seed, direction, bars)
+  const saved = openStyle(recipe)
+  const { profile, bars } = saved
+  const take = restoreTake(saved, direction)
   const { best, report } = await refineReference(p, profile, take, passes)
   return { direction, bars, report, instruments: best.instruments, edits: best.edits }
 }

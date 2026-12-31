@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## [2.8.2] - 2027-01-01
+
+**New melodies from reference audio** · [Release guide](docs/2.8.2.md) · [中文操作指南](docs/reference-studio.md) · [Try it](https://wirelude.vercel.app/#reference)
+
+- Borrow phrasing separately from the kit, bass, voicing and mix. Eight regional summaries describe register, jumps, short notes, direction changes, sustained layers and offbeat bass.
+- Generate a fresh lead and accompaniment for each take. The browser compares lead intervals and longer contours against analyzed passages, retries matches independently and reports when the evidence is insufficient. The check can miss similarities in dense mixes and outside the sampled windows.
+- Keep backing patterns going through rests in the melody. Moving harmonies retain seventh colors. Swung comping, broken beats, plucked pickups and instrument choices now respond to the sound of the recording.
+- Fixed half-time or missing pulse estimates when bass and bright attacks alternate. Fixed an out-of-band spectral estimate that could prevent a style from saving.
+- Reopen each take with its own seed in the browser or via MCP. Style files omit recordings, original note sequences and comparison indexes. Use 2.8.2 to open newly saved files.
+
+参考创作支持单独选择乐句来源，按段落估算音域、疏密和伴奏层次。新主旋律遇到相似乐句会在本地重试。比对仅覆盖可识别的分析片段，建议试听确认。
+
 ## [2.8.1] - 2027-01-01
 
 **Reference Studio** · [Release guide](docs/2.8.1.md) · [中文操作指南](docs/reference-studio.md) · [Try it](https://wirelude.vercel.app/#reference)
@@ -415,6 +427,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.8.2]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.8.2
 [2.8.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.8.1
 [2.8.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.8.0
 [2.7.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.7.1

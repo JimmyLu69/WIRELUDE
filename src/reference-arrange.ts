@@ -1,3 +1,4 @@
+import { phrasePlan, type Phrasing } from './reference-phrasing.ts'
 import { makeLane, makeClip, type Lane, type Production } from './production.ts'
 import { IDS, type Edit, type Note, type TrackId } from './types.ts'
 import type { Direction, SketchLength } from './reference-sketch.ts'
@@ -24,6 +25,17 @@ function close(note: number, previous: number, low: number, high: number) {
     .filter((p) => p <= high)
     .sort((a, b) => Math.abs(a - previous) - Math.abs(b - previous))[0]
 }
+function localLine(detail: Details, index: number) {
+  const full = detail.phrasing,
+    local = detail.lines?.[index]
+  if (!full || !local) return full
+  const result = { ...full }
+  for (const k of Object.keys(result) as (keyof Phrasing)[]) {
+    const confidence = k === 'center' && local.center ? Math.max(local.clarity, 0.5) : local.clarity
+    result[k] += 0.76 * confidence * (local[k] - full[k])
+  }
+  return result
+}
 function chooseVoices(style: Style, detail: Details, direction: Direction, r: Rhythm) {
   const p = detail.palette,
     h = detail.harmony
@@ -32,15 +44,19 @@ function chooseVoices(style: Style, detail: Details, direction: Direction, r: Rh
     body: detail.mix.body,
     sub: detail.mix.sub,
   }
-  const chamber = p.strings > 0.5 && p.sustain > 0.36 && width > 0.36
+  // Wide, sustained harmony can also sit under a bright, tightly pulsed
+  // rhythm section. In that case favor a picked or electronic rhythm section.
+  const percussive = !!detail.backing && style.bright > 0.52 && p.drums > 0.62 && r.meter === '4/4'
+  const sequenced = percussive && sub > 0.022 && r.swing < 0.54 && style.activity > 0.55
+  const chamber = !percussive && p.strings > 0.5 && p.sustain > 0.36 && width > 0.36
   const mellow = body > 0.55 && style.bright < 0.26 && r.swing > 0.53
   const jazz = r.swing > 0.57 && h.seventh > 0.18 && !mellow
-  const electric = p.synth > 0.56 && (p.synth > p.guitar || sub > 0.12)
+  const electric = sequenced || (p.synth > 0.56 && (p.synth > p.guitar || sub > 0.12))
   const plucked = p.guitar > 0.52 && p.guitar > p.keys * 0.73
   const sparse = direction === 'sparse'
   const voices: Record<Part, Voice> = {
     drums: electric ? 'membrane' : plucked || mellow ? 'rustykit' : 'drumRoom',
-    bass: chamber || jazz ? 'doubleBass' : p.bass > 0.54 ? 'electricBass' : 'pickedbass',
+    bass: chamber || jazz ? 'doubleBass' : p.bass > 0.54 || percussive ? 'electricBass' : 'pickedbass',
     lead: mellow
       ? 'feltkeys'
       : jazz
@@ -65,10 +81,37 @@ function chooseVoices(style: Style, detail: Details, direction: Direction, r: Rh
             : style.bright > 0.4
               ? 'piano'
               : 'feltkeys',
-    texture: electric ? 'modalKeys' : plucked ? 'guitar' : 'harp',
+    texture: electric || mellow ? 'modalKeys' : jazz ? 'piano' : plucked ? 'guitar' : 'harp',
     answer: chamber ? 'winds' : jazz ? 'trumpet' : 'violin',
     strings: chamber ? 'cello' : 'strings',
     percussion: 'drumRoom',
+  }
+  if (detail.color && detail.phrasing) {
+    const { hollow, brilliance, lowPulse, decay } = detail.color
+    // Match an audible family. A waveform cannot establish the exact instrument.
+    const chip = hollow > 0.34 && brilliance < 0.55
+    const pluck = lowPulse < 0.17 && brilliance > 0.4 && decay > 0.055
+    const horn = brilliance > 0.56 && r.swing > 0.55 && h.seventh > 0.17
+    const tight = p.drums > 0.68 && style.activity > 0.61 && !jazz && !mellow && !chamber
+    if ((tight && !electric) || chip) voices.drums = 'drums'
+    if (chip) {
+      voices.lead = 'lead'
+      voices.bass = 'bass'
+      voices.pad = 'modalKeys'
+      voices.answer = 'modalKeys'
+    } else if (pluck) {
+      voices.lead = sparse ? 'harp' : 'guzheng'
+      voices.pad = 'feltkeys'
+      voices.answer = h.seventh > 0.34 && tight ? 'trumpet' : 'winds'
+    } else if (horn) {
+      voices.lead = sparse ? 'clarinet' : 'trumpet'
+      voices.bass = 'doubleBass'
+      voices.pad = 'piano'
+      voices.answer = 'clarinet'
+      voices.drums = 'rustykit'
+    } else if (decay > 0.41 && lowPulse < 0.24 && p.sustain < 0.49) {
+      voices.lead = sparse ? 'harp' : 'piano'
+    }
   }
   return voices
 }
@@ -105,13 +148,14 @@ export function arrange(
   const sparse = direction === 'sparse',
     driving = direction === 'driving'
   const voices = chooseVoices(style, detail, direction, r)
-  if (colors.includes('guitar')) voices.texture = 'guitar'
-  if (colors.includes('winds')) voices.answer = 'winds'
+  if (colors.includes('guitar') && voices.drums !== 'membrane') voices.texture = 'guitar'
+  if (!detail.phrasing && colors.includes('winds')) voices.answer = 'winds'
   if (colors.includes('synth') && !colors.includes('guitar')) voices.texture = 'modalKeys'
-  const walking = voices.lead === 'archtop'
-  const electronic = voices.drums === 'membrane'
+  const walking = voices.lead === 'archtop' || voices.lead === 'trumpet'
+  const electronic = voices.drums === 'membrane' || voices.drums === 'drums'
+  const broken = !!detail.backing && voices.drums === 'membrane' && bpm >= 150 && r.meter === '4/4'
   const soft = voices.lead === 'feltkeys'
-  const orchestral = voices.strings === 'cello' && !electronic
+  const orchestral = voices.strings === 'cello' && !electronic && !walking
   const parts = Array.from({ length: bars / 8 }, () => core())
   // Stable per-bar streams let edits to percussion leave the melodic contour intact.
   function rand(bar: number, stream: number) {
@@ -146,6 +190,8 @@ export function arrange(
   for (let bar = 0; bar < bars; bar++) {
     const index = Math.floor((bar * 8) / bars)
     const span = spanAt(bar)
+    const habits = localLine(detail, index)
+    const backing = detail.backing?.[index]
     const section = span ?? form[index]
     const ref = section.repeat >= 0 ? section.repeat : span ? spans!.indexOf(span) : index
     const inSection = span ? bar - Math.max(0, Math.ceil(span.start * bars - 0.5)) : bar % (bars / 8)
@@ -194,19 +240,35 @@ export function arrange(
     const weak = ternary ? 2 / 3 : r.swing
     const breathe = section.role === 'break' || (section.role === 'opening' && energy < 0.45)
     const solo = span && span.melody > 0.45 && span.chords < 0.18 && span.drums < 0.19
-    const drums = span
-      ? span.drums > 0.12 || (driving && span.drums > 0.05)
-      : section.drums > 0.09 || (driving && !breathe) || (p.drums > 0.23 && energy > 0.63)
-    const bass = span
-      ? span.bass > 0.015 || span.drums > 0.33
-      : section.bass > 0.012 || (!breathe && p.bass > 0.07) || section.drums > 0.17
+    // A pluck produces a sharp attack too. Require periodic or dense evidence
+    // before adding a rhythm section to a quiet, unmetered instrumental.
+    const free = !!habits && style.activity < 0.22 && p.drums < 0.5 && style.confidence < 0.3
+    const drums = free
+      ? false
+      : span
+        ? span.drums > 0.12 || (driving && span.drums > 0.05)
+        : section.drums > 0.09 || (driving && !breathe) || (p.drums > 0.23 && energy > 0.63)
+    const bass =
+      free && style.bass < 0.22
+        ? false
+        : span
+          ? span.bass > 0.015 || span.drums > 0.33
+          : section.bass > 0.012 || (!breathe && p.bass > 0.07) || section.drums > 0.17
     const rich = h.confidence > 0.18 || p.keys > 0.5 || p.strings > 0.54
-    const quick = h.rate > 0.62 && count !== 3
+    const quick = h.rate > 0.62 && count !== 3 && (!habits || (bar % 2 === 1 && bar < bars - 1))
     const length = quick ? count / 2 : count
     const cadence =
       bar === bars - 1 || (spanAt(bar + 1) ?? form[Math.floor(((bar + 1) * 8) / bars)])?.role === 'rest'
     const held = h.rate === 0 && (h.confidence > 0.45 || (h.sus2 ?? 0) + (h.sus4 ?? 0) > 0.65)
     const accent = (beat: number) => 0.78 + 0.22 * r.accents[beat % 4]
+    // Let a returning section recall its own motif, keeping new chords and local register.
+    const themeBar =
+      span && section.repeat >= 0
+        ? Math.max(0, Math.ceil(spans![section.repeat].start * bars - 0.5) + inSection)
+        : bar
+    const plan =
+      habits &&
+      phrasePlan(habits, themeBar, count, rand, density, style.syncopation, sparse ? -1 : driving ? 1 : 0)
     const chordNotes: number[] = []
     for (let beat = 0; beat < count; beat++) {
       const t = beat * pulse
@@ -241,7 +303,7 @@ export function arrange(
             : !seventh && qualityRoll < sus2 + sus4
               ? [0, qualityRoll < sus2 ? 2 : 5, 7]
               : (seventh ? [0, 2, 4, 6] : [0, 2, 4]).map((n) => degree(chord + n) - root)
-        if (extension) intervals.push(14)
+        if (extension) intervals.push(qualitySum > 0.14 || held ? 14 : degree(chord + 8) - root)
         const tones = intervals.map((n) => root + n)
         chordNotes.splice(0)
         for (const [j, n] of tones.entries()) {
@@ -251,13 +313,30 @@ export function arrange(
           const highest = 80 - (tones[tones.length - 1] - n)
           const tone = close(n, prev, low, highest)
           chordNotes.push(tone)
-          const gate = Math.round(length * pulse * (0.65 + 0.35 * p.sustain))
+          const sustain = backing ? 0.35 * p.sustain + 0.65 * backing.sustain : p.sustain
+          const comp =
+            backing &&
+            !solo &&
+            !sparse &&
+            !held &&
+            !cadence &&
+            (walking || soft || (voices.lead === 'guitar' && sustain < 0.55))
+          const gate = Math.round(length * pulse * (comp ? 0.19 + 0.26 * sustain : 0.65 + 0.35 * sustain))
+          // Leave space for the solo and bring inner voices back on a weak subdivision.
+          if (comp && j > 0 && length >= 2) {
+            const stab = t + pulse * (length - 2 + weak)
+            add('pad', stab, tone, Math.min(pulse * 0.85, length * pulse + t - stab), 0.25 + 0.08 * energy)
+          }
           if (!solo)
             add(
               'pad',
               t,
               tone,
-              held ? length * pulse : gate,
+              held
+                ? length * pulse
+                : comp && j > 0
+                  ? Math.min(gate, pulse * (length - 2 + weak) - 0.08)
+                  : gate,
               (0.41 - j * 0.025) * (0.86 + 0.14 * section.chords),
             )
         }
@@ -275,14 +354,21 @@ export function arrange(
       }
       const swing = t + pulse * weak
       if (drums) {
-        if (
-          (electronic && density > 0.45) ||
+        // Keep the pulse audible without overwhelming references with little
+        // low end. Lift weak subdivisions on swung and compound grids.
+        const weight = backing ? 0.58 + 0.42 * bound(style.bass / 0.36) : 1
+        const lift = backing ? (ternary ? 0.18 : r.swing > 0.55 ? 0.21 : style.bright * 0.1) : 0
+        if (broken) {
+          if (!beat || beat === 2) add('drums', beat === 2 && !sparse ? swing : t, 36, 1, 0.89 * accent(beat))
+          if (!sparse && !cadence && beat === 1) add('drums', t + pulse * 0.75, 38, 0.65, 0.25)
+        } else if (
+          (electronic && density > (habits && !driving ? 0.78 : 0.45)) ||
           !beat ||
           (beat === 2 && count > 2) ||
           (driving && beat % 2 === 0) ||
           (density > 0.7 && (detail.tone?.sub ?? mix.sub) > 0.14)
         )
-          add('drums', t, 36, 1, 0.91 * accent(beat))
+          add('drums', t, 36, 1, 0.91 * weight * accent(beat))
         if (beat === 1 || beat === 3)
           add('drums', t, 38, 1, (orchestral ? 0.34 : soft ? 0.47 : 0.69) * accent(beat))
         for (const [j, fraction] of rhythm.entries()) {
@@ -297,9 +383,11 @@ export function arrange(
               t + pulse * (fraction + (feel?.offsets[j] ?? 0)),
               42,
               1,
-              touch * (fraction ? 0.24 + 0.3 * style.syncopation : 0.32 * accent(beat)),
+              touch * (fraction ? 0.24 + lift + 0.3 * style.syncopation : (0.32 + lift * 0.5) * accent(beat)),
             )
         }
+        if (habits && electronic && !broken && !sparse && beat === 1 && bar % 4 !== 3 && !cadence)
+          add('drums', swing, 36, 1, 0.64)
         if (drum() < style.syncopation * 0.68) add('drums', swing, 36, 1, 0.46 + 0.18 * style.syncopation)
         if (!sparse && (!soft || build) && !orchestral && density > 0.63 && rich && (beat % 2 || build))
           add('percussion', swing, 46, 1, 0.32)
@@ -307,19 +395,146 @@ export function arrange(
           add('drums', t + pulse - 1, 38, 1, 0.35)
       }
       if (bass && (!beat || beat % length === 0 || density > 0.41 || beat === 2 || r.swing > 0.57)) {
-        const offbeat = beat !== 0 && beat % length !== 0 && drum() < style.syncopation * 0.59
-        const d = chord + (beat % length === 0 ? 0 : walking ? [0, 2, 4, 5][beat] : beat % 2 ? 4 : 2)
+        const offbeat =
+          beat !== 0 &&
+          beat % length !== 0 &&
+          drum() < Math.max(style.syncopation * 0.59, (backing?.offbeat ?? 0) * 0.91)
+        const d =
+          chord +
+          (beat % length === 0
+            ? 0
+            : walking
+              ? [0, 2, 4, 5][beat]
+              : beat % 2
+                ? 4
+                : habits && electronic
+                  ? 0
+                  : 2)
         add(
           'bass',
           Math.max(0, (offbeat ? swing : t) + pulse * (r.feel?.bassDelay ?? 0)),
-          32 + wrap(degree(d) - 32, 12),
-          offbeat ? pulse * (1 - weak) : Math.round(pulse * (density > 0.52 ? 0.7 : 1)),
+          32 +
+            wrap(
+              (walking && beat % length !== 0 && beat < 3
+                ? chordNotes[beat % chordNotes.length]
+                : degree(d)) - 32,
+              12,
+            ),
+          offbeat
+            ? pulse * (1 - weak)
+            : backing
+              ? pulse * (1 - 0.34 * backing.bassMotion - 0.21 * backing.pulse)
+              : Math.round(pulse * (density > 0.52 ? 0.7 : 1)),
           0.72 * accent(beat),
         )
       }
       const lead = span
         ? !leadEvidence || span.melody > 0.16 || (!drums && !bass) || !!solo
         : !breathe || section.melody > 0.16 || !drums
+      const cell = plan?.[beat]
+      if (cell && habits) {
+        // Backing has its own entrances. A rest in the lead must not cut
+        // the underlying pulse or prevent a counterline from answering it.
+        if (
+          backing &&
+          !solo &&
+          !free &&
+          !sparse &&
+          !breathe &&
+          !cadence &&
+          rich &&
+          (backing.layers > 0.29 || build || electronic) &&
+          (cell.space || (!cell.split && !cell.offset && (electronic || beat % 2 === 1)))
+        ) {
+          const rising = bar % 4 < 2
+          const pos = (rising ? beat + 1 : count - beat) % chordNotes.length
+          const voice = close(chordNotes[pos], orchestral ? 67 : 61, 52, 74)
+          add(
+            'texture',
+            swing,
+            voice,
+            pulse * (1 - weak) * (0.54 + 0.4 * backing.sustain),
+            0.26 + 0.16 * backing.layers,
+          )
+        }
+        if (!lead) continue
+        if (cadence && beat > 0) continue
+        if (cell.space) {
+          // Hand the end of a phrase to a fresh counterline. No parallel loop.
+          if (!solo && !sparse && !cadence && rich && beat >= count - 2 && bar % 2 === 1) {
+            const response = close(degree(chord + (beat === count - 1 ? 2 : 4)), last - 3, 60, 76)
+            if (beat === count - 2) {
+              add('answer', t, response, pulse * weak * 0.78, 0.6)
+              add('answer', swing, close(degree(chord + 3), response, 59, 77), pulse * (1 - weak) * 0.8, 0.49)
+            } else add('answer', t, response, pulse * 0.81, 0.69)
+          }
+          continue
+        }
+        const on = cell.offset ? swing : t,
+          gap = t + pulse - on
+        const target = beat === 0 ? (cell.low + cell.high) * 0.5 + cell.anchor * 2 : last + cell.jump
+        const stepTone = (from: number, direction: number) => {
+          const pitches = Array.from({ length: cell.high - cell.low + 1 }, (_, i) => cell.low + i).filter(
+            (x) =>
+              (chordNotes.some((n) => wrap(x - n, 12) === 0) ||
+                (scale.includes(wrap(x - tonic - pivot, 12)) &&
+                  chordNotes.every((n) => wrap(x - n, 12) !== 1))) &&
+              x !== from,
+          )
+          return pitches.sort((a, b) => Math.abs(a - from - direction) - Math.abs(b - from - direction))[0]
+        }
+        const allowed = cadence ? [degree(0)] : chordNotes
+        const tones = allowed.flatMap((n) =>
+          Array.from({ length: cell.high - cell.low + 1 }, (_, i) => cell.low + i).filter(
+            (q) => wrap(q - n, 12) === 0,
+          ),
+        )
+        const priority = (x: number) => Math.abs(x - target) + (x === last && !cadence ? 2.3 : 0)
+        const first =
+          tones.sort((a, b) => priority(a) - priority(b))[0] ??
+          close(degree(chord), last, cell.low, cell.high + 3)
+        const pitch = beat % 2 && !cadence && melody() < 0.48 ? stepTone(last, cell.jump) : first
+        const pickup = voices.lead === 'guzheng' && habits.burst > 0.23 && bar % 4 === 0 && beat === 0
+        const split =
+            !cell.offset &&
+            (cell.split ||
+              (free && beat === 1 && habits.burst > 0.26) ||
+              (voices.lead === 'lead' && beat % 2 === 0 && habits.motion > 0.68 && !sparse)) &&
+            !cadence,
+          grace =
+            (cell.grace || pickup || (beat === 0 && bar % 4 === 0 && habits.burst > 0.34)) &&
+            !cadence &&
+            (voices.lead === 'guzheng' || voices.lead === 'harp')
+        const flourish = grace && beat === 0 && (pickup || habits.burst > 0.31)
+        const entry = grace ? (flourish ? 0.81 : Math.min(0.46, gap * 0.2)) : 0
+        if (grace) {
+          const lower = stepTone(pitch, -3)
+          if (flourish) {
+            add('lead', on, stepTone(pitch, -9), 1.86, 0.36)
+            add('lead', on + 0.26, stepTone(pitch, -6), 1.48, 0.45)
+          }
+          add('lead', on + (flourish ? 0.54 : 0), lower, Math.max(0.41, entry), 0.46)
+        }
+        const noteLength = split
+          ? pulse * weak
+          : gap +
+            (plan?.[beat + 1]?.space && (free || sparse || (orchestral && habits.short < 0.5))
+              ? pulse * 0.7
+              : 0)
+        add(
+          'lead',
+          on + entry,
+          pitch,
+          cadence ? steps * 0.8 : (noteLength - entry) * cell.gate,
+          0.69 - (beat % 2) * 0.09,
+        )
+        last = pitch
+        if (split) {
+          last = stepTone(pitch, -cell.jump * 0.68)
+          add('lead', swing, last, Math.min(pulse * (1 - weak) * cell.gate, steps - swing), 0.51)
+        }
+        continue
+      }
       if (lead && (!beat || melody() < density * 0.8 + 0.23) && (!cadence || beat === 0)) {
         const on = t + (beat && melody() < style.syncopation * 0.7 ? pulse * weak : 0)
         const choice = motif[(beat + inSection) % motif.length] % chordNotes.length
@@ -377,6 +592,7 @@ export function arrange(
     }
     notesByBar.push(chord)
   }
+  for (const part of parts) for (const notes of Object.values(part)) notes.sort((a, b) => a.step - b.step)
   const edits: Edit[] = [{ op: 'project', bpm: Math.min(180, bpm), key }]
   const phrases = parts.map(
     (part) =>
@@ -400,6 +616,7 @@ export function arrange(
       ) as Record<TrackId, Note[]>,
   )
   const notes = phrases[0]
+  const habits = detail.phrasing
   const lanes: Lane[] = []
   const names = {
     drums: 'Drums',
@@ -414,8 +631,36 @@ export function arrange(
   for (const role of Object.keys(names) as Part[]) {
     const main = IDS.find((id) => id === role)
     if (main) {
+      const synth =
+        main === 'lead' && voices.lead === 'lead'
+          ? {
+              wave: 'square' as const,
+              acoustic: 0,
+              volume: 0.53,
+              attack: 0.003,
+              release: 0.06,
+              cutoff: 2850,
+              resonance: 1.1,
+              delay: 0.07,
+              lfoDepth: 0,
+            }
+          : main === 'drums' && voices.drums === 'drums'
+            ? { drumKit: 3, volume: 0.75 }
+            : main === 'bass' && voices.bass === 'bass'
+              ? {
+                  wave: 'sawtooth' as const,
+                  acoustic: 0,
+                  volume: 0.62,
+                  attack: 0.003,
+                  release: 0.08,
+                  cutoff: 520,
+                  resonance: 1.5,
+                  delay: 0,
+                  lfoDepth: 0,
+                }
+              : {}
       edits.push(
-        { op: 'track', track: main, set: { muted: false, solo: false } },
+        { op: 'track', track: main, set: { muted: false, solo: false, ...synth } },
         { op: 'replace', track: main, from: 0, to: 128, notes: notes[main] },
       )
     } else if (!parts.some((q) => q[role].length)) continue
@@ -449,12 +694,30 @@ export function arrange(
             : role === 'pad'
               ? 0.29
               : 0.22
+    if (habits && role === 'lead')
+      lane.volume =
+        voices.lead === 'lead'
+          ? 0.36
+          : voices.lead === 'trumpet'
+            ? 0.609
+            : voices.lead === 'guzheng'
+              ? 0.517
+              : 0.54
+    if (habits && role === 'bass') lane.volume = 0.51
+    if (detail.backing && role === 'bass') lane.volume *= 0.52 + 0.48 * bound(style.bass / 0.34)
+    if (role === 'lead' && voices.lead === 'guzheng') {
+      lane.pickPoint = 0.28
+      lane.touch = 0.46
+    }
+    if (habits && role === 'drums' && electronic) lane.volume = 0.636
+    if (habits && role === 'answer') lane.volume = 0.524
+    if (detail.backing && role === 'pad' && (walking || soft)) lane.volume = 0.38
+    if (detail.backing && role === 'texture' && (walking || soft || electronic)) lane.volume = 0.31
     lane.pan = foundation
       ? 0
       : ({ lead: -0.16, pad: 0.29, texture: -0.46, answer: 0.55, strings: -0.25 } as Record<string, number>)[
           role
-        ] *
-        (0.4 + style.width)
+        ] * (detail.backing ? 0.14 + style.width * 1.16 : 0.4 + style.width)
     lane.room = foundation ? 0.025 : 0.04 + 0.31 * mix.space
     lane.noise = 0.025 + 0.065 * mix.drive + (soft ? 0.055 : 0)
     lane.pedal = 0.12 + 0.31 * p.sustain
@@ -487,8 +750,14 @@ export function arrange(
   }
   const master: Production['master'] = [
     { kind: style.bright < 0.27 ? 'tapeDeck' : 'saturation', amount: 0.035 + 0.14 * mix.drive },
-    { kind: 'midSide', amount: 0.4, gain: style.width * 6 - 3 },
+    {
+      kind: 'midSide',
+      amount: detail.backing ? 0.69 : 0.4,
+      gain: detail.backing ? Math.min(2, 12 * style.width - 8) : style.width * 6 - 3,
+    },
   ]
+  if (detail.backing && style.bright > 0.43)
+    master.push({ kind: 'equalizer', frequency: 3600, q: 0.64, amount: 0.82, gain: 3.7 * style.bright })
   edits.push({ op: 'production', value: { master, timeline: { bars, lanes, changes: moves } } })
   return { edits, instruments: lanes.map((l) => l.source), bpm, key, direction, notes, bars, phrases, seed }
 }

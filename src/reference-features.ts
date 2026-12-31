@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { phrasingSchema, colorSchema, backingSchema } from './reference-phrasing.ts'
 import { ratio, mean } from './reference-rhythm.ts'
 import type { Fingerprint } from './mix-analysis.ts'
 import type { evidence } from './music-critic.ts'
@@ -67,6 +68,10 @@ export const detailSchema = z
   .object({
     sections: z.array(passage).min(1).max(16).optional(),
     palette,
+    phrasing: phrasingSchema.optional(),
+    lines: z.array(phrasingSchema).length(8).optional(),
+    backing: z.array(backingSchema).length(8).optional(),
+    color: colorSchema.optional(),
     tone: toneIdentity.optional(),
     mix,
     harmony,
