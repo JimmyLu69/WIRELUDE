@@ -1,3 +1,4 @@
+import { loadTake, hasTakes, requestSample, type SampleSession } from './sample-stream.ts'
 import catalog from './recorded.json'
 import type { Lane } from './production.ts'
 import type { phrased } from './players.ts'
@@ -6,7 +7,7 @@ type Bank = keyof typeof catalog
 type Zone = [number, number, number, string, number, number]
 const decoded = new Map<Bank, Promise<AudioBuffer>>()
 const sr = 44100
-async function load(id: Bank) {
+async function load(id: Bank, session?: SampleSession) {
   const data = document.getElementById('instrument-' + id)?.textContent
   let bytes: ArrayBuffer
   if (data) {
@@ -14,6 +15,8 @@ async function load(id: Bank) {
       x = new Uint8Array(raw.length)
     for (let i = 0; i < x.length; i++) x[i] = raw.charCodeAt(i)
     bytes = x.buffer
+  } else if (session) {
+    bytes = await requestSample('/instruments/' + id + '.ogg', session)
   } else {
     const r = await fetch('/instruments/' + id + '.ogg')
     if (!r.ok) throw Error('Missing recordings for ' + id)
@@ -24,20 +27,35 @@ async function load(id: Bank) {
     throw Error('Incomplete recording')
   return all
 }
-export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, destination: AudioNode) {
+export async function recordedPlayer(
+  ctx: OfflineAudioContext,
+  lane: Lane,
+  destination: AudioNode,
+  session?: SampleSession,
+  events?: ReturnType<typeof phrased>,
+) {
   if (lane.bank || !Object.hasOwn(catalog, lane.source)) return
   const id = lane.source as Bank,
     kit = id === 'rustykit',
     piano = id === 'feltkeys'
-  if (!decoded.has(id))
-    decoded.set(
-      id,
-      load(id).catch((e) => {
-        decoded.delete(id)
-        throw e
-      }),
-    )
-  const buffer = (await decoded.get(id))!
+  const full = async () => {
+    if (!decoded.has(id) && session) {
+      const audio = await load(id, session)
+      decoded.set(id, Promise.resolve(audio))
+    }
+    if (!decoded.has(id))
+      decoded.set(
+        id,
+        load(id).catch((e) => {
+          decoded.delete(id)
+          throw e
+        }),
+      )
+    return (await decoded.get(id))!
+  }
+  let buffer: AudioBuffer | undefined, slices: Map<number, AudioBuffer> | undefined
+  let collecting = false
+  const requested = new Set<number>()
   const rows = catalog[id] as Zone[]
   const zones = new Map<string, Zone[]>()
   for (const row of rows) {
@@ -48,7 +66,7 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
   const counters = new Map<string, number>()
   const roots = Array.from(new Set(rows.map((r) => r[0])))
   const hats: GainNode[] = []
-  return (h: ReturnType<typeof phrased>[number], previous: number, elapsed = 0) => {
+  const playNote = (h: ReturnType<typeof phrased>[number], previous: number, elapsed = 0) => {
     const { t, pitch, style, v, length } = h
     const target =
       kit && pitch === 46 && lane.openness != null
@@ -89,9 +107,14 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
       // sample at its original time, even if the main take already ended.
       const skipped = off ? 0 : elapsed * speed
       if (skipped >= count / sr) return
+      const slot = rows.indexOf(matches[seq % matches.length])
+      if (collecting) {
+        requested.add(slot)
+        return
+      }
       const src = ctx.createBufferSource(),
         amp = ctx.createGain()
-      src.buffer = buffer
+      src.buffer = slices ? slices.get(slot)! : buffer!
       const when =
         t + (off ? gate : elapsed) + (kit && mic === 'overhead' ? 0.002 * (1 - (lane.micAlign ?? 1)) : 0)
       src.playbackRate.value =
@@ -186,7 +209,7 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
         amp.connect(color).connect(pressure).connect(destination)
       } else amp.connect(destination)
       // Duration is in source frames, even while a slide changes playback speed.
-      src.start(when, start / sr + skipped, count / sr - skipped)
+      src.start(when, (slices ? 0 : start / sr) + skipped, count / sr - skipped)
       if (ctx.length > ctx.sampleRate * 10 && !h.expression?.length) src.onended = () => amp.disconnect()
     }
     const layer = 1 + Math.min(layers - 1, vel * layers - 0.5)
@@ -214,4 +237,23 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
       play('electric', Math.sqrt(lane.position))
     } else play('direct', 1)
   }
+  if (session && events && !decoded.has(id) && hasTakes(id)) {
+    collecting = true
+    for (const h of events)
+      if (h.t < ctx.length / ctx.sampleRate)
+        playNote(h, 0, h.t < 0 && h.t + h.length + (h.damper ?? 0) > 0 ? -h.t : 0)
+    counters.clear()
+    collecting = false
+    try {
+      slices = new Map(
+        await Promise.all(
+          Array.from(requested, async (slot) => [slot, await loadTake(id, slot, session)] as const),
+        ),
+      )
+    } catch {
+      session.signal?.throwIfAborted()
+      buffer = await full()
+    }
+  } else buffer = await full()
+  return playNote
 }

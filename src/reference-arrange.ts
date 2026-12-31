@@ -27,10 +27,15 @@ function close(note: number, previous: number, low: number, high: number) {
 function chooseVoices(style: Style, detail: Details, direction: Direction, r: Rhythm) {
   const p = detail.palette,
     h = detail.harmony
-  const chamber = p.strings > 0.5 && p.sustain > 0.36 && style.width > 0.36
-  const mellow = detail.mix.body > 0.55 && style.bright < 0.26 && r.swing > 0.53
+  const { width, body, sub } = detail.tone ?? {
+    width: style.width,
+    body: detail.mix.body,
+    sub: detail.mix.sub,
+  }
+  const chamber = p.strings > 0.5 && p.sustain > 0.36 && width > 0.36
+  const mellow = body > 0.55 && style.bright < 0.26 && r.swing > 0.53
   const jazz = r.swing > 0.57 && h.seventh > 0.18 && !mellow
-  const electric = p.synth > 0.56 && (p.synth > p.guitar || detail.mix.sub > 0.12)
+  const electric = p.synth > 0.56 && (p.synth > p.guitar || sub > 0.12)
   const plucked = p.guitar > 0.52 && p.guitar > p.keys * 0.73
   const sparse = direction === 'sparse'
   const voices: Record<Part, Voice> = {
@@ -53,7 +58,7 @@ function chooseVoices(style: Style, detail: Details, direction: Direction, r: Rh
       ? 'modalKeys'
       : jazz
         ? 'piano'
-        : chamber || style.width > 0.5
+        : chamber || width > 0.5
           ? 'strings'
           : electric
             ? 'modalKeys'
@@ -77,14 +82,32 @@ export function arrange(
   bars: SketchLength,
 ) {
   const { palette: p, harmony: h, mix, form } = detail
-  const bpm = tempo(style)
   const compound = r.meter === '6/8'
+  const bpm = Math.min(compound ? 160 : 200, tempo(style))
+  const spans = detail.sections && detail.sections.length > 1 ? detail.sections : undefined
+  const spanAt = (bar: number) => {
+    if (!spans || bar >= bars) return
+    const center = spans.findLast((s) => s.start <= (bar + 0.5) / bars)
+    if (center?.role !== 'rest') return center
+    // A short pickup can be shorter than half a destination bar. Preserve
+    // any sounding overlap instead of quantizing the whole piece to silence.
+    return (
+      spans.find(
+        (s, i) => s.role !== 'rest' && s.start < (bar + 1) / bars && (spans[i + 1]?.start ?? 1) > bar / bars,
+      ) ?? center
+    )
+  }
+  const leadEvidence = spans?.some((s) => s.melody > 0.16)
+  const colors = spans?.map((s) => s.color) ?? []
   const pulse = compound ? 6 : 4
   const count = compound ? 2 : r.meter === '3/4' ? 3 : 4
   const steps = count * pulse
   const sparse = direction === 'sparse',
     driving = direction === 'driving'
   const voices = chooseVoices(style, detail, direction, r)
+  if (colors.includes('guitar')) voices.texture = 'guitar'
+  if (colors.includes('winds')) voices.answer = 'winds'
+  if (colors.includes('synth') && !colors.includes('guitar')) voices.texture = 'modalKeys'
   const walking = voices.lead === 'archtop'
   const electronic = voices.drums === 'membrane'
   const soft = voices.lead === 'feltkeys'
@@ -121,10 +144,11 @@ export function arrange(
   const moves: NonNullable<NonNullable<Production['timeline']>['changes']> = []
   const notesByBar: number[] = []
   for (let bar = 0; bar < bars; bar++) {
-    const index = Math.floor((bar * 8) / bars),
-      section = form[index]
-    const ref = section.repeat >= 0 ? section.repeat : index
-    const inSection = bar % (bars / 8)
+    const index = Math.floor((bar * 8) / bars)
+    const span = spanAt(bar)
+    const section = span ?? form[index]
+    const ref = section.repeat >= 0 ? section.repeat : span ? spans!.indexOf(span) : index
+    const inSection = span ? bar - Math.max(0, Math.ceil(span.start * bars - 0.5)) : bar % (bars / 8)
     const motif = themes[ref % 4]
     const random = rand(ref * 4 + inSection, 2),
       drum = rand(bar, 3),
@@ -134,11 +158,11 @@ export function arrange(
       moves.push({ bar, bpm: speed, beats: compound ? 6 : count, unit: compound ? 8 : 4 })
     const start = (bar % 8) * steps,
       phrase = parts[Math.floor(bar / 8)]
-    if (section.role === 'rest' || style.energy[index] < 0.023) {
+    if (section.role === 'rest' || (span?.energy ?? style.energy[index]) < 0.023) {
       notesByBar.push(0)
       continue
     }
-    const energy = style.energy[index]
+    const energy = span?.energy ?? style.energy[index]
     const build = section.role === 'peak' || section.role === 'build'
     const density = bound(
       0.34 * style.activity +
@@ -164,68 +188,118 @@ export function arrange(
         velocity: Math.max(0.03, bound(velocity * force)),
       })
     }
-    const rhythm = r.triplet > 0.5 || compound ? [0, 1 / 3, 2 / 3] : [0, r.swing]
+    const ternary = r.triplet > 0.5 || compound
+    const fast = r.division === 4 && !sparse && !ternary
+    const rhythm = ternary ? [0, 1 / 3, 2 / 3] : fast ? [0, 0.25, 0.5, 0.75] : [0, r.swing]
+    const weak = ternary ? 2 / 3 : r.swing
     const breathe = section.role === 'break' || (section.role === 'opening' && energy < 0.45)
-    const drums = section.drums > 0.09 || (driving && !breathe) || (p.drums > 0.23 && energy > 0.63)
-    const bass = section.bass > 0.012 || (!breathe && p.bass > 0.07) || section.drums > 0.17
+    const solo = span && span.melody > 0.45 && span.chords < 0.18 && span.drums < 0.19
+    const drums = span
+      ? span.drums > 0.12 || (driving && span.drums > 0.05)
+      : section.drums > 0.09 || (driving && !breathe) || (p.drums > 0.23 && energy > 0.63)
+    const bass = span
+      ? span.bass > 0.015 || span.drums > 0.33
+      : section.bass > 0.012 || (!breathe && p.bass > 0.07) || section.drums > 0.17
     const rich = h.confidence > 0.18 || p.keys > 0.5 || p.strings > 0.54
     const quick = h.rate > 0.62 && count !== 3
     const length = quick ? count / 2 : count
-    const cadence = bar === bars - 1 || form[Math.floor(((bar + 1) * 8) / bars)]?.role === 'rest'
+    const cadence =
+      bar === bars - 1 || (spanAt(bar + 1) ?? form[Math.floor(((bar + 1) * 8) / bars)])?.role === 'rest'
+    const held = h.rate === 0 && (h.confidence > 0.45 || (h.sus2 ?? 0) + (h.sus4 ?? 0) > 0.65)
     const accent = (beat: number) => 0.78 + 0.22 * r.accents[beat % 4]
     const chordNotes: number[] = []
     for (let beat = 0; beat < count; beat++) {
       const t = beat * pulse
       if (beat % length === 0) {
         const choices = chordSteps[chord]
-        if (cadence) chord = 0
+        if (held || cadence) chord = 0
         else if (bar === bars - 2 && random() < 0.4 + h.cadence * 0.6) chord = 4
-        else if (bar && (!breathe || bar % 2 || h.rate > 0.26) && random() < 0.47 + 0.53 * h.rate)
+        else if (
+          bar &&
+          (!breathe || bar % 2 || h.rate > 0.26) &&
+          random() < Math.min(1, 0.26 + 0.8 * h.rate + 0.25 * (1 - (h.hold ?? 0.25)))
+        )
           chord = choices[Math.floor(random() * choices.length)]
-        if (section.repeat >= 0 && !inSection && !beat) chord = notesByBar[(ref * bars) / 8] ?? 0
+        if (section.repeat >= 0 && !inSection && !beat)
+          chord =
+            notesByBar[spans ? Math.max(0, Math.ceil(spans[ref].start * bars - 0.5)) : (ref * bars) / 8] ?? 0
         const seventh = random() < h.seventh || h.extension > 0.28
-        const tones = seventh ? (random() < h.extension ? [0, 2, 4, 6, 8] : [0, 2, 4, 6]) : [0, 2, 4]
+        const extension = seventh && random() < Math.max(h.extension, h.ninth ?? 0)
+        const root = degree(chord)
+        const qualityRoll = rand(held ? 0 : bar, 12 + beat)()
+        const qualitySum = (h.major7 ?? 0) + (h.minor7 ?? 0) + (h.dominant7 ?? 0)
+        const q = qualityRoll * qualitySum
+        const sus2 = h.sus2 ?? 0,
+          sus4 = h.sus4 ?? 0
+        const intervals =
+          seventh && qualitySum > 0.14
+            ? q < (h.major7 ?? 0)
+              ? [0, 4, 7, 11]
+              : q < (h.major7 ?? 0) + (h.minor7 ?? 0)
+                ? [0, 3, 7, 10]
+                : [0, 4, 7, 10]
+            : !seventh && qualityRoll < sus2 + sus4
+              ? [0, qualityRoll < sus2 ? 2 : 5, 7]
+              : (seventh ? [0, 2, 4, 6] : [0, 2, 4]).map((n) => degree(chord + n) - root)
+        if (extension) intervals.push(14)
+        const tones = intervals.map((n) => root + n)
         chordNotes.splice(0)
         for (const [j, n] of tones.entries()) {
           const prev = previous[j] ?? 52 + j * 4
           // Reserve the remaining upper extensions before minimizing voice motion.
           const low = j ? chordNotes[j - 1] + 1 : 46
-          const highest = 80 - (degree(chord + tones[tones.length - 1]) - degree(chord + n))
-          const tone = close(degree(chord + n), prev, low, highest)
+          const highest = 80 - (tones[tones.length - 1] - n)
+          const tone = close(n, prev, low, highest)
           chordNotes.push(tone)
           const gate = Math.round(length * pulse * (0.65 + 0.35 * p.sustain))
-          add('pad', t, tone, gate, (0.41 - j * 0.025) * (0.86 + 0.14 * section.chords))
+          if (!solo)
+            add(
+              'pad',
+              t,
+              tone,
+              held ? length * pulse : gate,
+              (0.41 - j * 0.025) * (0.86 + 0.14 * section.chords),
+            )
         }
         previous = [...chordNotes]
         if (
           !sparse &&
           rich &&
           !breathe &&
-          (orchestral || section.space > 0.42 || (p.strings > 0.63 && build))
+          !solo &&
+          (span
+            ? span.color === 'strings'
+            : orchestral || section.space > 0.42 || (p.strings > 0.63 && build))
         )
           add('strings', t, chordNotes[0] - 12, length * pulse, 0.37)
       }
-      const swing = t + pulse * r.swing
+      const swing = t + pulse * weak
       if (drums) {
         if (
           (electronic && density > 0.45) ||
           !beat ||
           (beat === 2 && count > 2) ||
           (driving && beat % 2 === 0) ||
-          (density > 0.7 && mix.sub > 0.14)
+          (density > 0.7 && (detail.tone?.sub ?? mix.sub) > 0.14)
         )
           add('drums', t, 36, 1, 0.91 * accent(beat))
         if (beat === 1 || beat === 3)
           add('drums', t, 38, 1, (orchestral ? 0.34 : soft ? 0.47 : 0.69) * accent(beat))
-        for (const fraction of rhythm)
-          if (!fraction || density > 0.35 || r.swing > 0.55 || compound)
+        for (const [j, fraction] of rhythm.entries()) {
+          const feel = rhythm.length === r.division ? r.feel : undefined
+          const touch = feel && feel.weights.some(Boolean) ? 0.52 + 0.76 * feel.weights[j] : 1
+          if (
+            !fraction ||
+            ((!sparse || beat % 2 === 1) && (density > 0.35 || r.swing > 0.55 || ternary || fast))
+          )
             add(
               'drums',
-              t + pulse * fraction,
+              t + pulse * (fraction + (feel?.offsets[j] ?? 0)),
               42,
               1,
-              fraction ? 0.24 + 0.3 * style.syncopation : 0.32 * accent(beat),
+              touch * (fraction ? 0.24 + 0.3 * style.syncopation : 0.32 * accent(beat)),
             )
+        }
         if (drum() < style.syncopation * 0.68) add('drums', swing, 36, 1, 0.46 + 0.18 * style.syncopation)
         if (!sparse && (!soft || build) && !orchestral && density > 0.63 && rich && (beat % 2 || build))
           add('percussion', swing, 46, 1, 0.32)
@@ -237,18 +311,25 @@ export function arrange(
         const d = chord + (beat % length === 0 ? 0 : walking ? [0, 2, 4, 5][beat] : beat % 2 ? 4 : 2)
         add(
           'bass',
-          offbeat ? swing : t,
+          Math.max(0, (offbeat ? swing : t) + pulse * (r.feel?.bassDelay ?? 0)),
           32 + wrap(degree(d) - 32, 12),
-          offbeat ? pulse * (1 - r.swing) : Math.round(pulse * (density > 0.52 ? 0.7 : 1)),
+          offbeat ? pulse * (1 - weak) : Math.round(pulse * (density > 0.52 ? 0.7 : 1)),
           0.72 * accent(beat),
         )
       }
-      const lead = !breathe || section.melody > 0.16 || !drums
+      const lead = span
+        ? !leadEvidence || span.melody > 0.16 || (!drums && !bass) || !!solo
+        : !breathe || section.melody > 0.16 || !drums
       if (lead && (!beat || melody() < density * 0.8 + 0.23) && (!cadence || beat === 0)) {
-        const on = t + (beat && melody() < style.syncopation * 0.7 ? pulse * r.swing : 0)
+        const on = t + (beat && melody() < style.syncopation * 0.7 ? pulse * weak : 0)
         const choice = motif[(beat + inSection) % motif.length] % chordNotes.length
         const d = cadence ? chord : chord + 2 * choice
-        const pitch = close(degree(d), last, 56 + Math.round(section.register * 7), 80)
+        const pitch = close(
+          !cadence ? chordNotes[choice] : degree(d),
+          last,
+          56 + Math.round(section.register * 7),
+          80,
+        )
         const gap = t + pulse - on
         const short = density > 0.62 && melody() < 0.46 && on === t && !cadence
         add(
@@ -258,7 +339,7 @@ export function arrange(
           cadence
             ? steps - 1
             : short
-              ? pulse * r.swing
+              ? pulse * weak
               : Math.min(gap, Math.round(pulse * (0.72 + 0.28 * p.sustain))),
           (0.54 + 0.15 * accent(beat)) * (1 - 0.1 * shade),
         )
@@ -268,20 +349,31 @@ export function arrange(
             'lead',
             swing,
             close(degree(d + (melody() < shade ? -1 : 1)), last, 58, 81),
-            pulse * (1 - r.swing),
+            pulse * (1 - weak),
             0.46,
           )
-      } else if (rich && !sparse && !breathe && !soft && !electronic && beat % 2)
+      } else if (
+        !solo &&
+        (!span || span.color === 'winds' || span.role === 'return') &&
+        rich &&
+        !sparse &&
+        !breathe &&
+        !soft &&
+        !electronic &&
+        beat % 2
+      )
         add('answer', t, close(degree(chord + 4), 65, 58, 76), pulse, 0.4)
       if (
         !sparse &&
         !breathe &&
         rich &&
+        !solo &&
+        (!span || ['guitar', 'synth'].includes(span.color) || build) &&
         ((!walking && !soft) || build) &&
         (density > 0.42 || p.guitar > 0.38 || build) &&
         !cadence
       )
-        add('texture', swing, chordNotes[(beat + 1) % chordNotes.length] + 12, pulse * (1 - r.swing), 0.34)
+        add('texture', swing, chordNotes[(beat + 1) % chordNotes.length] + 12, pulse * (1 - weak), 0.34)
     }
     notesByBar.push(chord)
   }

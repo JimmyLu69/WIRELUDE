@@ -156,7 +156,12 @@ export function describeReference(audio: AudioBuffer, region: ReferenceRegion = 
     key && key.coverage >= 0.66
       ? (key.name.endsWith('minor') ? 1 : -1) * Math.min(0.5, 0.18 + 3 * key.margin)
       : 0
-  const { bpm, confidence, sync, rhythm } = beatMap(view, data.onsets, duration > 32)
+  const { bpm, confidence, sync, rhythm } = beatMap(
+    view,
+    data.onsets,
+    duration > 32,
+    duration > 32 ? planar([x, y], sampleRate) : undefined,
+  )
   const profile: Style = {
     bpm,
     confidence: bound(confidence),
@@ -172,7 +177,16 @@ export function describeReference(audio: AudioBuffer, region: ReferenceRegion = 
       bound(Math.sqrt(levels.slice(i * 8, i * 8 + 8).reduce((a, v) => a + v * v, 0) / 8) / max),
     ),
   }
-  profile.detail = analyzeDetails(view, duration, profile.energy, data, fp, spectrum, bpm)
+  profile.detail = analyzeDetails(
+    view,
+    duration,
+    profile.energy,
+    data,
+    fp,
+    spectrum,
+    bpm,
+    levels.map((v) => v / max),
+  )
   const previewLength = Math.min(length, 12 * sampleRate)
   const cue = Math.max(
     0,
@@ -234,21 +248,25 @@ export function blendReferences(refs: Reference[], sources: Sources = automatic,
     structure = channel('structure'),
     mix = channel('mix')
   type Group = ReturnType<typeof channel>
-  function blendBlock<T extends Record<string, number>>(
+  function blendBlock<T extends Record<string, number | undefined>>(
     group: Group,
     select: (d: Details) => T,
   ): T | undefined {
     const subset = group.list.filter((r) => r.profile.detail)
     if (!subset.length) return
-    const first = select(subset[0].profile.detail!)
+    const keys = new Set(subset.flatMap((r) => Object.keys(select(r.profile.detail!))))
     return Object.fromEntries(
-      Object.keys(first).map((k) => [k, bound(group.mean((p) => select(p.detail!)[k], subset))]),
+      [...keys].flatMap((k) => {
+        const available = subset.filter((r) => select(r.profile.detail!)[k] != null)
+        return available.length ? [[k, bound(group.mean((p) => select(p.detail!)[k]!, available))]] : []
+      }),
     ) as T
   }
-  const first = refs.find((r) => r.weight > 0 && r.profile.detail)?.profile.detail
+  // Only selected groups participate. Unused files must not silently upgrade v1 recipes.
+  const participants = [groove, tone, mood, drums, bass, harmonic, structure, mix].flatMap((g) => g.list)
+  const defaults = participants.find((r) => r.profile.detail)?.profile.detail
   let detail: Details | undefined
-  if (first || Object.values(sources).some((id) => refs.find((r) => r.id === id)?.profile.detail)) {
-    const defaults = first ?? refs.find((r) => r.profile.detail)!.profile.detail!
+  if (defaults) {
     const palette = blendBlock(tone, (d) => d.palette) ?? { ...defaults.palette }
     palette.bass = blendBlock(bass, (d) => d.palette)?.bass ?? palette.bass
     palette.drums = blendBlock(drums, (d) => d.palette)?.drums ?? palette.drums
@@ -269,8 +287,40 @@ export function blendReferences(refs: Reference[], sources: Sources = automatic,
         repeat,
       }
     })
+    // Use the structure leader's boundaries and map each other source by
+    // normalized position, so unequal section counts remain interoperable.
+    const sections = structure.leader.detail?.sections?.map((span, j, all) => {
+      const t = (span.start + (all[j + 1]?.start ?? 1)) / 2
+      const offset = Math.min(7, Math.floor(t * 8))
+      const here = (p: Style) => p.detail?.sections?.findLast((s) => s.start <= t)
+      const avg = (
+        g: Group,
+        key: 'drums' | 'bass' | 'chords' | 'density' | 'space' | 'register' | 'melody' | 'bright',
+      ) => bound(g.mean((p) => here(p)?.[key] ?? p.detail?.form[offset][key] ?? 0.25))
+      const energy = bound(structure.mean((p) => here(p)?.energy ?? p.energy[offset]))
+      return {
+        ...span,
+        energy,
+        color: here(tone.leader)?.color ?? ('keys' as const),
+        role: energy < 0.023 ? ('rest' as const) : span.role === 'rest' ? ('flow' as const) : span.role,
+        drums: avg(drums, 'drums'),
+        density: avg(drums, 'density'),
+        bass: avg(bass, 'bass'),
+        chords: avg(harmonic, 'chords'),
+        register: avg(tone, 'register'),
+        space: avg(tone, 'space'),
+        melody: avg(tone, 'melody'),
+        bright: avg(tone, 'bright'),
+      }
+    })
     detail = {
+      sections,
       palette,
+      tone: {
+        width: bound(tone.mean((p) => p.detail?.tone?.width ?? p.width)),
+        body: bound(tone.mean((p) => p.detail?.tone?.body ?? p.detail?.mix.body ?? 0.25)),
+        sub: bound(tone.mean((p) => p.detail?.tone?.sub ?? p.detail?.mix.sub ?? 0)),
+      },
       harmony: blendBlock(harmonic, (d) => d.harmony) ?? defaults.harmony,
       mix: blendBlock(mix, (d) => d.mix) ?? defaults.mix,
       form,
@@ -294,6 +344,14 @@ export function blendReferences(refs: Reference[], sources: Sources = automatic,
       : undefined)
   const rhythm = pulse && {
     ...pulse,
+    division: drums.leader.rhythm?.division,
+    feel: drums.leader.rhythm?.feel
+      ? {
+          offsets: pulse.accents.map((_, i) => drums.mean((p) => p.rhythm?.feel?.offsets[i] ?? 0)),
+          weights: pulse.accents.map((_, i) => bound(drums.mean((p) => p.rhythm?.feel?.weights[i] ?? 0))),
+          bassDelay: bass.mean((p) => p.rhythm?.feel?.bassDelay ?? 0),
+        }
+      : undefined,
     swing: Math.min(
       0.75,
       Math.max(

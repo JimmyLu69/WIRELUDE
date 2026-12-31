@@ -170,6 +170,7 @@ export class PatternCache {
 }
 const windowCaches = new WeakMap<Project, PatternCache>()
 export type RenderOptions = {
+  samples?: import('./sample-stream.ts').SampleSession
   seekStates?: SeekStates
   tailSeconds?: number
   progress?: (done: number, total: number) => void
@@ -498,11 +499,11 @@ async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
   // Run independent strips on separate Web Audio render threads. Keep the
   // summation order fixed and cap in-flight PCM even on memory-limited devices.
   if (
-    !opts.window &&
+    (!opts.window || (opts.samples && opts.window.mix && !overlap)) &&
     !opts.lane &&
     !opts.inspect &&
     !opts.seekStates &&
-    frames > rate * 10 &&
+    (frames > rate * 10 || opts.samples) &&
     renderLanes.length > 1 &&
     !prod?.master.some((f) => f.key) &&
     renderLanes.every(
@@ -602,12 +603,12 @@ async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
         const start = Math.floor((Math.max(0, origin) * dt * rate) / 128) * 128
         const sliceFrames = Math.max(1, Math.min(length, Math.ceil(hi * dt * rate)) - start)
         opts.onVoice?.(sliceFrames)
-        const source = await cachedVoice(lane, notes, dt, sliceFrames, rate, start, keys)
+        const source = await cachedVoice(lane, notes, dt, sliceFrames, rate, start, keys, opts.samples)
         placeClip(target, source, c, dt, clock, offsetFrame, start)
         return
       }
       opts.onVoice?.(length)
-      const full = await cachedVoice(lane, notes, dt, length, rate, 0, keys)
+      const full = await cachedVoice(lane, notes, dt, length, rate, 0, keys, opts.samples)
       placeClip(target, full, c, dt, clock, offsetFrame)
     }
     if (lane.frozen) {
@@ -723,6 +724,7 @@ async function cachedVoice(
   rate: number,
   origin = 0,
   keys?: number[],
+  samples?: RenderOptions['samples'],
 ) {
   if (l.bank || l.pack || l.releaseSample || length * 8 > 192 * 1024 * 1024)
     return renderPlayer(l, notes, dt, length, rate, origin, keys)
@@ -755,15 +757,15 @@ async function cachedVoice(
     return audio
   }
   const existing = pendingVoices.get(key)
-  if (existing) return existing
-  const work = renderPlayer(l, notes, dt, length, rate, origin, keys)
-  pendingVoices.set(key, work)
+  if (existing && !samples) return existing
+  const work = renderPlayer(l, notes, dt, length, rate, origin, keys, samples)
+  if (!samples) pendingVoices.set(key, work)
   let current = false
   try {
     audio = await work
   } finally {
-    current = pendingVoices.get(key) === work
-    if (current) pendingVoices.delete(key)
+    current = samples ? !samples.signal?.aborted : pendingVoices.get(key) === work
+    if (current && !samples) pendingVoices.delete(key)
   }
   if (current && !memo.has(key)) {
     memo.set(key, audio)

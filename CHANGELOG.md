@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## [2.8.1] - 2027-01-01
+
+**Reference Studio** · [Release guide](docs/2.8.1.md) · [中文操作指南](docs/reference-studio.md) · [Try it](https://wirelude.vercel.app/#reference)
+
+- Web previews request the exact instrument takes they play. Downloads share a bounded queue, support cancellation and reuse hashed audio across reloads. A controlled 16-bar example used 2.03 MB of instrument data, down from 13.40 MB.
+- Fixed tempo doubling, slow triple meter on long tracks, 4/4 triplets mistaken for 6/8, mix pins changing the ensemble and unused references influencing fully pinned legacy styles.
+- Preserve subdivision accents, timing offsets, bass placement, chord qualities and sustained harmonies. Unequal sections guide layer changes and returns. The 6/8 control shows the effective dotted-quarter tempo.
+- Listen & refine inspects every bar and measures up to two excerpts within a six-second audio budget per pass. Compare arrangement and mix scores, review edits to parts or production, and switch back to the original.
+- Added 120 synthetic cases across 12 style families, 132 mix swaps and browser checks for waveform parity, reloads and cancellation. These are engineering checks. Listening preferences still need human review.
+
 ## [2.8.0] - 2026-12-31
 
 **Reference Studio** · [Release guide](docs/2.8.0.md) · [中文操作指南](docs/reference-studio.md)
@@ -405,6 +415,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.8.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.8.1
 [2.8.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.8.0
 [2.7.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.7.1
 [2.7.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.7.0

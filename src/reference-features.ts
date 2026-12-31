@@ -4,6 +4,7 @@ import type { Fingerprint } from './mix-analysis.ts'
 import type { evidence } from './music-critic.ts'
 import type { Profile } from './hearing.ts'
 
+const toneIdentity = z.object({ width: ratio, body: ratio, sub: ratio }).strict()
 const palette = z
   .object({
     drums: ratio,
@@ -22,6 +23,13 @@ const mix = z
   .strict()
 const harmony = z
   .object({
+    major7: ratio.optional(),
+    dominant7: ratio.optional(),
+    minor7: ratio.optional(),
+    sus2: ratio.optional(),
+    sus4: ratio.optional(),
+    ninth: ratio.optional(),
+    hold: ratio.optional(),
     seventh: ratio,
     extension: ratio,
     minor: ratio,
@@ -46,10 +54,33 @@ const section = z
     role: z.enum(['rest', 'opening', 'build', 'peak', 'break', 'return', 'flow', 'outro']),
   })
   .strict()
-export const detailSchema = z
-  .object({ palette, mix, harmony, form: z.array(section).length(8) })
+const passage = section
+  .extend({
+    start: ratio,
+    energy: ratio,
+    repeat: z.number().int().min(-1).max(14),
+    color: z.enum(['strings', 'guitar', 'keys', 'synth', 'winds']),
+  })
   .strict()
-  .refine((s) => s.form.every((v, i) => v.repeat < i))
+export type Passage = z.infer<typeof passage>
+export const detailSchema = z
+  .object({
+    sections: z.array(passage).min(1).max(16).optional(),
+    palette,
+    tone: toneIdentity.optional(),
+    mix,
+    harmony,
+    form: z.array(section).length(8),
+  })
+  .strict()
+  .refine(
+    (s) =>
+      s.form.every((v, i) => v.repeat < i) &&
+      (!s.sections ||
+        s.sections.every(
+          (p, i) => p.repeat < i && p.start < 1 && (i ? p.start > s.sections![i - 1].start : p.start === 0),
+        )),
+  )
 export type Details = z.infer<typeof detailSchema>
 type Data = ReturnType<typeof evidence>
 const clamp = (x: number) => Math.min(1, Math.max(0, x))
@@ -58,6 +89,31 @@ const share = <T>(arr: T[], test: (x: T) => boolean) =>
 function harmonyStats(data: Data, duration: number, bpm: number | null) {
   const voiced = data.frames.filter((f) => f.pitches.length >= 3)
   const chords = voiced.filter((f) => f.chord)
+  // Infer chord qualities before reducing frames to order-free statistics.
+  // Prefer a complete quality over a subset and break inversions with the bass.
+  const colors = voiced.map((f) => {
+    const pcs = [...new Set([...f.pitches].sort((a, b) => a - b).map((n) => n % 12))]
+    const matches = pcs.map((root) => {
+      const has = (d: number) => pcs.includes((root + d) % 12)
+      const seventh = has(7) && (has(3) || has(4)) && (has(10) || has(11))
+      const quality = seventh
+        ? has(3) && has(10)
+          ? 'minor7'
+          : has(11)
+            ? 'major7'
+            : 'dominant7'
+        : !has(3) && !has(4) && has(7)
+          ? has(2)
+            ? 'sus2'
+            : has(5)
+              ? 'sus4'
+              : null
+          : null
+      return { quality, ninth: seventh && has(2), score: seventh ? 4 + +has(2) : quality ? 3 : 0 }
+    })
+    return matches.sort((a, b) => b.score - a.score)[0]
+  })
+  const amount = (key: string) => share(colors, (c) => c.quality === key)
   const seventh = share(voiced, (f) => {
     if (f.chord?.endsWith('7')) return true
     const pcs = new Set(f.pitches.map((n) => n % 12))
@@ -92,6 +148,13 @@ function harmonyStats(data: Data, duration: number, bpm: number | null) {
     return norm ? 1 - a.reduce((v, p, j) => v + p * b[j], 0) / norm : 0
   })
   return {
+    major7: amount('major7'),
+    dominant7: amount('dominant7'),
+    minor7: amount('minor7'),
+    sus2: amount('sus2'),
+    sus4: amount('sus4'),
+    ninth: share(colors, (c) => c.ninth),
+    hold: clamp((Math.min(32, duration) * (bpm ?? 100)) / (60 * 16 * (1 + edges.length))),
     confidence: clamp(chords.length / Math.max(3, data.frames.length)),
     seventh,
     extension: share(voiced, (f) => new Set(f.pitches.map((p) => p % 12)).size >= 5),
@@ -110,6 +173,7 @@ export function analyzeDetails(
   fp: Fingerprint,
   profile: Profile,
   bpm: number | null,
+  levels: number[],
 ): Details {
   const harmony = harmonyStats(data, duration, bpm)
   const [sub, low, body] = fp.bands.map((b) => b.percent / 100)
@@ -225,5 +289,85 @@ export function analyzeDetails(
                     : 'flow',
     }
   })
-  return { harmony, palette, mix, form }
+  // Locate changes at 1/64 resolution. Smooth over attacks, then suppress
+  // adjacent peaks before assigning texture and return links to real spans.
+  const rms = (a: number[]) => Math.sqrt(mean(a.map((x) => x * x)))
+  const novelty = levels.map((_, i) => {
+    const a = rms(levels.slice(Math.max(0, i - 4), i)),
+      b = rms(levels.slice(i, i + 4))
+    const spectral = i % 8 === 0 ? form[i / 8].change : 0
+    return { i, value: Math.abs(a - b) + 0.42 * spectral + (a < 0.023 !== b < 0.023 ? 0.48 : 0) }
+  })
+  const cuts = [0, 64]
+  for (const { i, value } of novelty.sort((a, b) => b.value - a.value)) {
+    if (cuts.length >= 17 || value < 0.28) break
+    if (cuts.every((k) => Math.abs(k - i) >= 3)) cuts.push(i)
+  }
+  cuts.sort((a, b) => a - b)
+  const sections: Passage[] = []
+  for (let k = 0; k < cuts.length - 1; k++) {
+    const a = cuts[k],
+      b = cuts[k + 1],
+      energy = clamp(rms(levels.slice(a, b)))
+    const group = levels.slice(a, b).map((_, j) => raw[Math.floor((a + j) / 8)])
+    const avg = (key: keyof (typeof raw)[number]) => clamp(mean(group.map((f) => Number(f[key]))))
+    const features = {
+      density: avg('density'),
+      drums: avg('drums'),
+      bass: avg('bass'),
+      register: avg('register'),
+      melody: avg('melody'),
+      chords: avg('chords'),
+      space: avg('space'),
+      bright: avg('bright'),
+    }
+    const row = { ...features, active: energy >= 0.023, energy }
+    const last = sections[k - 1]
+    const delta = energy - (last?.energy ?? 0)
+    const repeat =
+      energy >= 0.023
+        ? sections.findIndex(
+            (other, j) =>
+              j + 1 < k && other.energy >= 0.023 && distance(row, { ...other, active: true }) < 0.08,
+          )
+        : -1
+    const color =
+      sub > 0.2 && features.drums > 0.25
+        ? 'synth'
+        : features.chords > 0.46 && features.space > 0.36
+          ? 'strings'
+          : features.bright > 0.5 && features.drums > 0.28
+            ? 'guitar'
+            : features.melody > 0.52 && features.chords < 0.18
+              ? 'winds'
+              : features.bass > 0.48 && features.drums > 0.28
+                ? 'synth'
+                : 'keys'
+    const role =
+      energy < 0.023
+        ? 'rest'
+        : !k
+          ? 'opening'
+          : repeat >= 0
+            ? 'return'
+            : energy > 0.86
+              ? 'peak'
+              : delta > 0.16
+                ? 'build'
+                : delta < -0.19
+                  ? 'break'
+                  : k === cuts.length - 2
+                    ? 'outro'
+                    : 'flow'
+    sections.push({
+      ...features,
+      start: a / 64,
+      energy,
+      role,
+      color,
+      repeat,
+      change: last ? clamp(3 * distance(row, { ...last, active: true })) : 0,
+    })
+  }
+  return { harmony, palette, mix, form, sections, tone: { width: clamp(profile.width * 2), body, sub } }
 }

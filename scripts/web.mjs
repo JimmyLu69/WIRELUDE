@@ -1,5 +1,6 @@
 // Package only the public browser player in a fresh directory outside the checkout.
 // "vercel deploy" should never see a local session, agent configuration or a test artifact.
+import { sampleParts } from './sample-parts.mjs'
 import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -29,7 +30,13 @@ for (const folder of ['assets', 'instruments', 'isolated']) {
     copy(folder + '/' + name)
   }
 }
-const index = read('dist/index.html').toString()
+const manifest = sampleParts(target, read)
+const index = read('dist/index.html')
+  .toString()
+  .replace(
+    '<head>',
+    '<head><script type="application/json" id="wl-takes">' + JSON.stringify(manifest) + '</script>',
+  )
 const worker = read('scripts/web-worker.js').toString().replace('__SHELL__', JSON.stringify(shell))
 const template = gzipSync(read('dist/Wirelude.html'), { level: 4 })
 const hash = createHash('sha256').update(template).digest('hex')
@@ -61,6 +68,8 @@ const sources = [
   'scripts/doctor.mjs',
   'scripts/web-worker.js',
   'scripts/web.mjs',
+  'scripts/sample-parts.mjs',
+  'src/sample-stream.ts',
   'server/api.ts',
   'server/cli.ts',
   'server/index.ts',
@@ -156,6 +165,10 @@ write(
           source,
           headers: [{ key: 'Cache-Control', value: 'no-store' }],
         })),
+        {
+          source: '/takes/(.*)',
+          headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
+        },
         {
           source: '/assets/(.*)',
           headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],

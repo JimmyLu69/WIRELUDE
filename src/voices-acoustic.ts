@@ -1,3 +1,4 @@
+import { loadTake, hasTakes, requestSample, type SampleSession } from './sample-stream.ts'
 import extra from './articulations.json'
 import { sustainOffset, takeOrdinal } from './types.ts'
 import { catalog } from './acoustic-catalog.ts'
@@ -114,7 +115,7 @@ type SetOfNotes = Map<number, Zone[]>
 const prepared = new WeakMap<BaseAudioContext, Map<number, SetOfNotes>>()
 const cache = new Map<number, SetOfNotes>()
 const pending = new Map<number, Promise<SetOfNotes>>()
-async function load(index: number) {
+async function load(index: number, session?: SampleSession) {
   const entry = entries[index]
   if (!entry) throw Error('Invalid instrument')
   const data = document.getElementById('instrument-' + entry.id)?.textContent
@@ -124,6 +125,8 @@ async function load(index: number) {
     const array = new Uint8Array(raw.length)
     for (let i = 0; i < raw.length; i++) array[i] = raw.charCodeAt(i)
     bytes = array.buffer
+  } else if (session) {
+    bytes = await requestSample('/instruments/' + entry.id + '.ogg', session)
   } else {
     const response = await fetch('/instruments/' + entry.id + '.ogg')
     if (!response.ok) throw Error('Recording unavailable')
@@ -147,13 +150,45 @@ async function load(index: number) {
   return notes
 }
 
-export async function prepareAcoustic(ctx: BaseAudioContext, index: number) {
+// A partial bank belongs only to this render. Keep original zone indexes so that
+// the playback and trace selectors use the same layers and alternates.
+export async function prepareSelected(
+  ctx: BaseAudioContext,
+  index: number,
+  slots: Set<number>,
+  session: SampleSession,
+) {
+  const { id, zones } = entries[index]
+  if (cache.has(index) || !hasTakes(id)) return prepareAcoustic(ctx, index, session)
+  const notes: SetOfNotes = new Map()
+  try {
+    await Promise.all(
+      Array.from(slots, async (slot) => {
+        const [root, layer, take, , , from, to] = zones[slot]
+        const buffer = await loadTake(id, slot, session)
+        const local = sources[index].byKey.get(root)!.findIndex((x) => x.slot === slot)
+        const group = notes.get(root) ?? []
+        group[local] = { root, layer, take, buffer, loopStart: from / 44100, loopEnd: to / 44100 }
+        notes.set(root, group)
+      }),
+    )
+  } catch {
+    session.signal?.throwIfAborted()
+    return prepareAcoustic(ctx, index, session)
+  }
+  const map = prepared.get(ctx) ?? new Map()
+  map.set(index, notes)
+  prepared.set(ctx, map)
+}
+export async function prepareAcoustic(ctx: BaseAudioContext, index: number, session?: SampleSession) {
   let map = prepared.get(ctx)
   if (!map) {
     map = new Map()
     prepared.set(ctx, map)
   }
-  let loaded = map.get(index) ?? cache.get(index)
+  if (map.has(index)) return map.get(index)!
+  let loaded = cache.get(index)
+  if (!loaded && session) loaded = await load(index, session)
   if (!loaded) {
     let promise = pending.get(index)
     if (!promise) {

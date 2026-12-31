@@ -4,6 +4,15 @@ export const ratio = z.number().finite().min(0).max(1)
 export const meters = ['4/4', '3/4', '6/8'] as const
 export const rhythmSchema = z
   .object({
+    division: z.number().int().min(1).max(4).optional(),
+    feel: z
+      .object({
+        offsets: z.array(z.number().min(-0.1).max(0.1)).length(4),
+        weights: z.array(ratio).length(4),
+        bassDelay: z.number().min(-0.1).max(0.1),
+      })
+      .strict()
+      .optional(),
     swing: z.number().min(0.5).max(0.75),
     triplet: ratio,
     meter: z.enum(meters),
@@ -36,13 +45,19 @@ function grid(hits: Hit[]) {
     right = mean(power.filter(odd))
   const ratio = Math.max(a, b) / (a + b)
   // Fast ternary or sixteenth grids need periodic accent evidence.
-  const accent = (count: number) => {
-    const bins = Array.from({ length: count }, (_, i) => mean(power.filter((_, j) => j % count === i)))
-    return Math.max(...bins) / (mean(bins) || 1)
+  // A four-way candidate must explain accents that a two-way grid cannot.
+  // Compare phase means over complete cycles, independently of starting phase.
+  const accent = (n: number) => {
+    const full = power.slice(0, Math.floor(power.length / n) * n)
+    const ranked = Array.from({ length: n }, (_, i) => mean(full.filter((_, j) => j % n === i))).sort(
+      (a, b) => b - a,
+    )
+    return (ranked[0] - ranked[1]) / (ranked[0] || 1)
   }
   if (single.fit > 0.72 && single.center < 0.295 && hits.length >= 9) {
-    const division =
-      accent(3) > Math.max(1.22, accent(2)) ? 3 : single.center < 0.147 && accent(4) > 1.2 ? 4 : 0
+    const candidates = [2, 3, 4].filter((d) => d * single.center >= 0.295 && d * single.center <= 1.005)
+    const best = candidates.sort((a, b) => accent(b) - accent(a))[0]
+    const division = best && best > 2 && accent(best) > 0.27 ? best : 0
     if (division && division * single.center >= 0.295 && division * single.center <= 1) {
       const strengths = Array.from({ length: division }, (_, i) =>
         mean(power.filter((_, j) => j % division === i)),
@@ -55,6 +70,7 @@ function grid(hits: Hit[]) {
         sync: 0,
         main: power.filter((_, i) => i % division === offset),
         division,
+        phase: offset,
       }
     }
   }
@@ -81,6 +97,7 @@ function grid(hits: Hit[]) {
     sync,
     main,
     division: paired ? 2 : 1,
+    phase,
   }
 }
 
@@ -110,7 +127,11 @@ function subdivisions(audio: AudioBuffer, events: number[], spliced: boolean) {
   const all = events
     .concat(detected.filter((t) => events.every((e) => Math.abs(e - t) > 0.068)))
     .sort((a, b) => a - b)
-  const assess = (times: number[]) => grid(times.map((time) => ({ time, strength: 1 })))
+  const assess = (times: number[]) =>
+    times.length >= 4 &&
+    (regular(times.slice(1).map((v, i) => v - times[i])).fit > 0.72 ||
+      regular(times.slice(2).map((v, i) => v - times[i])).fit > 0.83 ||
+      grid(times.map((time) => ({ time, strength: 1 }))))
   if (spliced)
     return Array.from({ length: 8 }, (_, i) => {
       const group = all.filter((t) => Math.floor(t / 4) === i)
@@ -119,7 +140,84 @@ function subdivisions(audio: AudioBuffer, events: number[], spliced: boolean) {
   return assess(all) ? all : events
 }
 
-export function beatMap(audio: AudioBuffer, onsets: number[], spliced: boolean) {
+// Low-resolution envelope of the original waveform keeps long accent cycles
+// continuous while the expensive pitch analysis stays under 32 seconds.
+function continuousCycles(audio: AudioBuffer) {
+  const x = audio.getChannelData(0),
+    y = audio.getChannelData(1)
+  const hits: Hit[] = []
+  const hop = Math.round(0.01 * audio.sampleRate)
+  let previous = 0
+  for (let i = 0; i < x.length; i += hop) {
+    let peak = 0
+    for (let j = i; j < Math.min(x.length, i + hop); j += 4)
+      peak = Math.max(peak, Math.abs(x[j]), Math.abs(y[j]))
+    const time = i / audio.sampleRate
+    if (peak > Math.max(0.0005, previous * 2.3) && time - (hits.at(-1)?.time ?? -1) > 0.068)
+      hits.push({ time, strength: peak })
+    else if (hits.length && time - hits.at(-1)!.time < 0.026)
+      hits.at(-1)!.strength = Math.max(hits.at(-1)!.strength, peak)
+    previous = Math.max(peak, previous * 0.65)
+  }
+  return Array.from({ length: Math.ceil(audio.duration / 18) }, (_, i) =>
+    grid(hits.filter((h) => Math.floor(h.time / 18) === i)),
+  )
+    .filter((g) => g != null)
+    .filter((g) => g.main.length >= 8)
+}
+// Align each subdivision to its two adjacent beats. This removes tempo drift
+// from timing residuals and keeps the stored profile independent of note order.
+function feelMap(groups: Hit[][], division: number, audio: AudioBuffer) {
+  const offsets = Array.from({ length: 4 }, () => [] as number[])
+  const weights = offsets.map(() => [] as number[])
+  const lag: number[] = []
+  const x = audio.getChannelData(0),
+    y = audio.getChannelData(1)
+  for (const hits of groups) {
+    const g = grid(hits)
+    if (!g || g.division !== division) continue
+    for (let i = g.phase; i + division < hits.length; i += division) {
+      const duration = hits[i + division].time - hits[i].time
+      if (Math.abs((duration * g.bpm) / 60 - 1) > 0.15) continue
+      for (let j = 0; j < division; j++) {
+        const h = hits[i + j]
+        const residual = (h.time - hits[i].time) / duration - (division === 2 && j ? g.swing : j / division)
+        offsets[j].push(Math.max(-0.1, Math.min(0.1, residual)))
+        weights[j].push(h.strength)
+      }
+      // Compare bass onsets with broadband attacks over +/- 10% of a beat.
+      const step = Math.max(1, Math.floor(0.005 * audio.sampleRate))
+      const center = Math.round(hits[i].time * audio.sampleRate)
+      const half = Math.round((0.1 * duration * audio.sampleRate) / step) * step
+      let prior = 0,
+        peak = 0,
+        at = 0,
+        low = 0
+      for (let k = center - half; k <= center + half; k += step) {
+        let energy = 0
+        for (let j = Math.max(0, k); j < Math.min(x.length, k + step); j++) {
+          low += (1 - Math.exp(-1100 / audio.sampleRate)) * ((x[j] + y[j]) * 0.5 - low)
+          energy += low ** 2
+        }
+        if (energy - prior > peak) {
+          peak = energy - prior
+          at = k
+        }
+        prior = energy
+      }
+      if (peak > step * (hits[i].strength * 0.12) ** 2) lag.push((at - center) / audio.sampleRate / duration)
+    }
+  }
+  const levels = weights.map(mean),
+    max = Math.max(...levels, 1e-8)
+  const trim = (v: number) => (Math.abs(v) < 0.015 ? 0 : Math.max(-0.1, Math.min(0.1, v)))
+  return {
+    offsets: offsets.map((a) => (a.length >= 3 ? trim(mean(a)) : 0)),
+    weights: levels.map((v) => limit(v / max)),
+    bassDelay: lag.length >= 4 ? trim(lag.sort((a, b) => a - b)[Math.floor(lag.length / 2)]) : 0,
+  }
+}
+export function beatMap(audio: AudioBuffer, onsets: number[], spliced: boolean, whole?: AudioBuffer) {
   const x = audio.getChannelData(0),
     y = audio.getChannelData(1)
   onsets = subdivisions(audio, onsets, spliced)
@@ -144,6 +242,7 @@ export function beatMap(audio: AudioBuffer, onsets: number[], spliced: boolean) 
   const measured = local.filter((g) => g != null)
   // Preserve sustained tempo changes. Short ambiguous bins default to the global grid.
   const variable =
+    !(grids.length === 1 && !spliced && grids[0].confidence > 0.86) &&
     measured.length >= 4 &&
     Math.max(...measured.map((g) => g.bpm)) / Math.min(...measured.map((g) => g.bpm)) > 1.06
   const primary = variable ? measured : grids
@@ -165,25 +264,46 @@ export function beatMap(audio: AudioBuffer, onsets: number[], spliced: boolean) 
       )
   const speed = local.map((g) => (variable && g && bpm ? Math.min(2, Math.max(0.5, g.bpm / bpm)) : 1))
   const triplet = mean(primary.map((g) => +(g.division === 3)))
-  const main = primary.flatMap((g) => g.main)
+  const continuous = whole
+    ? continuousCycles(whole).filter((g) => !bpm || Math.abs(g.bpm - bpm) / bpm < 0.09)
+    : []
+  const meterGroups = continuous.length ? continuous : primary
+  const main = meterGroups.flatMap((g) => g.main)
   const peak = Math.max(1e-9, ...main)
   const accents = Array.from({ length: 4 }, (_, i) => limit(mean(main.filter((_, j) => i === j % 4)) / peak))
   // Compare accent cycles within a continuous passage, independent of starting phase.
   const cycles = [2, 3, 4].map((n) =>
     mean(
-      primary.map(({ main }) => {
+      meterGroups.map(({ main }) => {
         if (main.length < 2 * n) return 0
         const bins = Array.from({ length: n }, (_, i) => mean(main.filter((_, j) => j % n === i)))
         return (Math.max(...bins) - mean(bins)) / (mean(main) || 1)
       }),
     ),
   )
-  const compound = triplet > 0.5 && cycles[0] > 0.11 && cycles[0] >= cycles[1]
+  // Alternating strong/weak beats survive phrase-wide fades.
+  const alternating = mean(
+    meterGroups.map(({ main }) => {
+      const pairs = main.slice(1).map((b, i) => (main[i] - b) * (-1) ** i)
+      const threshold = mean(main) * 0.18
+      return Math.max(mean(pairs.map((x) => +(x > threshold))), mean(pairs.map((x) => +(x < -threshold))))
+    }),
+  )
+  const compound =
+    triplet > 0.5 &&
+    cycles[0] > 0.11 &&
+    cycles[0] >= cycles[1] &&
+    (cycles[0] * 1.12 >= cycles[2] || alternating > 0.74)
   const waltz = triplet < 0.5 && cycles[1] > 0.15 && cycles[1] > cycles[2] * 1.2
   const meter = compound ? '6/8' : waltz ? '3/4' : '4/4'
   const certainty = limit(confidence * (compound ? cycles[0] * 3 : waltz ? cycles[1] * 2 : cycles[2] * 2))
   const alternative = bpm ? (bpm >= 120 ? Math.round(bpm / 2) : bpm * 2) : null
+  const division = [1, 2, 3, 4].sort(
+    (a, b) => primary.filter((g) => g.division === b).length - primary.filter((g) => g.division === a).length,
+  )[0]
   const rhythm: Rhythm = {
+    division,
+    feel: feelMap(groups, division, audio),
     swing: Math.max(0.5, swing),
     triplet,
     meter,

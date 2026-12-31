@@ -7,7 +7,7 @@
 
 WIRELUDE is an open-source, browser-based modular music workstation. You and your coding agent share one local session. Try “Keep the melody, make the drums denser, lower the bass by 3 dB.” Inspect the notes, hear the alternatives at matched loudness and keep only the changes you like.
 
-[Try it in your browser](https://wirelude.vercel.app/) · [Download the single-file editor](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html) · [Connect an agent](#quick-start) · [中文指南](#中文指南) · [Release guide](docs/2.8.0.md) · [Create from references](https://wirelude.vercel.app/#reference)
+[Try it in your browser](https://wirelude.vercel.app/) · [Download the single-file editor](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html) · [Connect an agent](#quick-start) · [中文指南](#中文指南) · [Release guide](docs/2.8.1.md) · [Create from references](https://wirelude.vercel.app/#reference)
 
 在浏览器里打开工程，让 Claude Code、Codex 或其他 MCP 客户端直接修改音符、合成器和混音。你可以锁住主旋律，等响试听不同编曲，只留下喜欢的几小节。编辑器和音频引擎都在本机运行。
 
@@ -15,6 +15,8 @@ WIRELUDE is an open-source, browser-based modular music workstation. You and you
   <source media="(prefers-color-scheme: dark)" srcset="docs/arrangement-dark.png">
   <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
 </picture>
+
+**[WIRELUDE 2.8.1](docs/2.8.1.md)** · Hear the difference between a major seventh and a dominant seventh. Keep sixteenth-note accents, reuse unequal sections and swap the mix without moving a note. The public studio fetches the individual instrument takes needed for a preview. Listen & refine now checks the full score and renders up to two contrasting passages.
 
 **[WIRELUDE 2.8.0](docs/2.8.0.md)** · Take a drum feel, a bass sound and a section shape from different references. Try swung or ternary arrangements in 4/4, 3/4 or 6/8, then measure a short render and compare two mixes. Share a style file with Claude Code or Codex to generate a proposal without sharing your recording.
 
@@ -77,6 +79,8 @@ Open [the patch canvas](http://127.0.0.1:4317/#modular) and press Play. In a sec
 ### 中文指南
 
 [在线体验](https://wirelude.vercel.app/) · 点击播放，试试右侧的快速编辑。每位访客的工程保存在自己的浏览器里。要用 Codex 或 Claude Code 控制本机工作站，请按下方步骤启动服务。[检查更新和部署](docs/web-updates.md)
+
+**[2.8.1](docs/2.8.1.md)** · [参考创作](https://wirelude.vercel.app/#reference) 能分辨大七和属七，保留十六分重音、鼓和低音的时间差，按段落安排声部进出。换混音时保留原编曲。网页测听按需加载单个采样，分开显示编曲分与混音分。
 
 **[2.8.0](docs/2.8.0.md)** · [参考创作](docs/reference-studio.md) 可以分别指定鼓组、低音、和声、曲式和混音来源。自动估算拍号、摇摆和变速，生成最多八轨的编曲。点「测听并优化」对比修正前后，或把风格文件交给 Claude Code 和 Codex 生成可审阅的方案。
 

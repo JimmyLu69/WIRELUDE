@@ -3,6 +3,7 @@ import { renderPack } from './packs.ts'
 import { recordedPlayer } from './recorded.ts'
 import {
   createAcoustic,
+  prepareSelected,
   prepareAcoustic,
   acousticRoot,
   acousticTakes,
@@ -740,6 +741,7 @@ export async function renderPlayer(
   rate: number,
   origin = 0,
   onlyKeys?: number[],
+  session?: import('./sample-stream.ts').SampleSession,
 ) {
   const hits = phrased(notes, lane, dt)
   const notesWithTime =
@@ -774,7 +776,21 @@ export async function renderPlayer(
     player.output!.connect(air)
     patches.set('bank', player)
   }
-  const live = await recordedPlayer(ctx, lane, air)
+  const live = await recordedPlayer(ctx, lane, air, session, notesWithTime)
+  if (session && !lane.bank && !live) {
+    const selected = new Map<number, Set<number>>()
+    const ordinal = new Map<number, number>()
+    for (const h of notesWithTime) {
+      const { index, turn, n, count, amplitude } = planTake(lane, h, ordinal)
+      if (index == null || h.t >= frames / rate || h.t + h.length + (h.damper ?? 0) <= 0) continue
+      const slots = selected.get(index) ?? new Set<number>()
+      for (let k = 0; k < n; k++)
+        for (let i = 0; i < count; i++)
+          for (const z of acousticTakes(index, h.pitch, amplitude(k), turn + k * count + i)) slots.add(z.slot)
+      selected.set(index, slots)
+    }
+    await Promise.all([...selected].map(([index, slots]) => prepareSelected(ctx, index, slots, session)))
+  }
   let previous = 0,
     allocated = 0
   let trim = 1
@@ -1052,7 +1068,7 @@ export async function renderPlayer(
             ? 'legato-' + index
             : index + style + (down ? 'down' : 'up') + pressure + String(h.connected)
         if (!patches.has(key)) {
-          await prepareAcoustic(ctx, index)
+          await prepareAcoustic(ctx, index, session)
           const p = makeNode('acoustic', 'player', 0, 0, {
             instrument: index < 10 ? index : 0,
             legato: +(style === 'legato' || h.connected),

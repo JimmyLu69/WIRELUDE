@@ -1,6 +1,6 @@
 {
   "name": "wirelude",
-  "version": "2.8.0",
+  "version": "2.8.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -38,8 +38,9 @@
     "bench:distinct": "node tests/soak.mjs 5 --stream --distinct --tracks=32 && node tests/soak.mjs 5 --stream --distinct --tracks=64 && node tests/soak.mjs 5 --stream --distinct --tracks=128",
     "bench:wide": "node tests/soak.mjs 4 --stream --tracks=64 && node tests/soak.mjs 5 --stream --tracks=128",
     "bench:reference:listen": "node tests/reference-quality.mjs --listen",
-    "bench:reference": "node tests/reference-quality.mjs",
-    "test:reference-audio": "node tests/reference-audio.mjs",
+    "bench:reference": "node --import tsx tests/reference-matrix.mjs && node tests/reference-quality.mjs",
+    "test:reference-loading": "node tests/takes.mjs && node tests/reference-loading.mjs",
+    "test:reference-audio": "node --import tsx --test tests/upgrade281.mjs && node tests/reference-audio.mjs",
     "test:reference-studio": "npm run test:reference-audio && node --import tsx tests/reference-studio.mjs",
     "test:workstation": "npm run test:reference-studio && node --import tsx tests/production.browser.mjs && node tests/audio21.mjs && node --import tsx tests/audio23.mjs && node --import tsx tests/audio24.mjs && node --import tsx tests/workflow24.mjs && npm run test:stage && node --import tsx tests/coach.browser.mjs",
     "test:agents": "node --import tsx tests/coach.browser.mjs --agents",

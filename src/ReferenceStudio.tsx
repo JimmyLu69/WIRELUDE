@@ -10,6 +10,7 @@ import {
   Square,
   X,
 } from 'lucide-react'
+import { sampleSession, type SampleProgress } from './sample-stream.ts'
 import { refineReference, type Correction } from './reference-review.ts'
 import { ReferenceImporter } from './reference-import.ts'
 import { meters, type Rhythm } from './reference-rhythm.ts'
@@ -68,7 +69,7 @@ function Score({
   swap: () => void
   disabled: boolean
 }) {
-  const { before, after, attempts, seconds, start } = audit.report
+  const { before, after, attempts, windows, timing } = audit.report
   const labels = {
     rhythm: w('Rhythm', '节奏'),
     harmony: w('Harmony', '和声'),
@@ -81,7 +82,10 @@ function Score({
     bass: w('Bass level', '低音音量'),
     width: w('Width', '声场'),
     bright: w('EQ', '均衡'),
-    activity: w('Drum level', '鼓组音量'),
+    activity: w('Drum density', '鼓组密度'),
+    melody: w('Melodic phrasing', '旋律疏密'),
+    harmony: w('Chord voicings', '和弦配置'),
+    orchestration: w('Instrument layers', '乐器层次'),
     contrast: w('Compression', '压缩'),
     headroom: w('Headroom', '余量'),
   }
@@ -100,8 +104,19 @@ function Score({
         )}
       </div>
       <small>
-        {w('Measured excerpt', '实测片段')} · {time(start)}–{time(start + seconds)} ·{' '}
+        {w('Measured excerpt', '实测片段')} ·{' '}
+        {windows.map(({ start, seconds }) => time(start) + '–' + time(start + seconds)).join(' / ')} ·{' '}
         {w('Heuristic, out of 100', '指标估分，满分 100')}
+      </small>
+      <small>
+        {w('Arrangement', '编曲')} {before.arrangement} → {after.arrangement} · {w('Mix', '混音')}{' '}
+        {before.mix} → {after.mix} · {after.scorecard.bars} {w('bars', '小节')} · {after.scorecard.notes}{' '}
+        {w('notes', '音符')}
+      </small>
+      <small>
+        {w('Last sample', '音源就绪')} {timing.lastSampleMs} ms · {w('Decode (sum)', '累计解码')}{' '}
+        {timing.decodeWorkMs} ms · {w('Load & render', '加载与渲染')} {timing.renderMs} ms ·{' '}
+        {w('Analysis', '分析')} {timing.analysisMs} ms · {(timing.bytes / 1e6).toFixed(2)} MB
       </small>
       <div className="ref-form">
         {(Object.keys(labels) as (keyof typeof labels)[]).map((k) => (
@@ -122,8 +137,15 @@ function clockOf(s: Sketch) {
   const production = s.edits.find((e) => e.op === 'production')
   return conductor(production?.value?.timeline ?? { bars: s.bars }, s.bpm)
 }
-async function audition(project: Project, s: Sketch, part: number, signal: AbortSignal) {
-  if (part < 0) return renderSong(project, { signal })
+async function audition(
+  project: Project,
+  s: Sketch,
+  part: number,
+  signal: AbortSignal,
+  notify: (p: SampleProgress) => void,
+) {
+  const samples = sampleSession(signal, notify)
+  if (part < 0) return renderSong(project, { signal, samples })
   const clock = clockOf(s),
     rate = 48000
   const frame = (i: number) => Math.round(clock.at(clock.markers[i * 8]?.start ?? clock.span) * rate)
@@ -134,6 +156,7 @@ async function audition(project: Project, s: Sketch, part: number, signal: Abort
     rate,
     window: { start: start - warm, frames: end - start + warm, mix: true },
     signal,
+    samples,
   })
   if (!warm) return buffer
   const out = new AudioBuffer({ length: end - start, numberOfChannels: 2, sampleRate: rate })
@@ -261,13 +284,31 @@ function FeatureReadout({ style, bpm }: { style: Style; bpm: number }) {
           .map((k) => labels[k] + ' ' + pc(p[k]))
           .join(' · ')}
       </small>
+      <small>
+        {w('Subdivisions per pulse', '每拍细分')} {r.division ?? '—'} · {w('Bass offset', '低音偏移')}{' '}
+        {Math.round(((r.feel?.bassDelay ?? 0) * 60000) / bpm)} ms
+      </small>
+      <small>
+        {(['major7', 'minor7', 'dominant7', 'sus2', 'sus4', 'ninth'] as const)
+          .map((k, i) =>
+            (h[k] ?? 0) > 0.05 ? ['maj7', 'm7', '7', 'sus2', 'sus4', '9'][i] + ' ' + pc(h[k]!) : '',
+          )
+          .filter(Boolean)
+          .join(' · ')}
+      </small>
       <div className="ref-form">
-        {form.map((s, i) => (
+        {(style.detail.sections ?? form).map((s, i) => (
           <span key={i}>
             <b>
-              {i + 1} · {tags[s.role]}
+              {'start' in s ? pc(Number(s.start)) : i + 1} · {tags[s.role]}
             </b>
-            {s.role === 'rest' ? '—' : Math.round(bpm * r.speed[i]) + ' BPM'}
+            {s.role === 'rest'
+              ? '—'
+              : Math.min(
+                  r.meter === '6/8' ? 160 : 240,
+                  Math.round(bpm * r.speed['start' in s ? Math.floor(Number(s.start) * 8) : i]),
+                ) + ' BPM'}
+            {'color' in s && s.role !== 'rest' && <small>{labels[s.color as keyof typeof labels]}</small>}
           </span>
         ))}
       </div>
@@ -363,6 +404,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
   const [loading, loadingFile] = useState('')
   const [hover, setHover] = useState(false)
   const [audits, saveAudits] = useState<Record<number, Audit>>({})
+  const [progress, reportProgress] = useState<SampleProgress>()
   const [checking, check] = useState<number>()
   const [sketches, show] = useState<Sketch[]>([])
   const [listening, mark] = useState<number | string>()
@@ -423,7 +465,8 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
       }
     : raw
   const [bars, lengthen] = useState<SketchLength>(8)
-  const bpm = offset ?? (style ? tempo(style) : 100)
+  const compound = style?.rhythm?.meter === '6/8'
+  const bpm = Math.min(compound ? 160 : 200, offset ?? (style ? tempo(style) : 100))
   const titles = [w('Balanced', '均衡'), w('Stripped back', '留白'), w('More drive', '推进')]
   function reset() {
     stopAudition()
@@ -833,14 +876,17 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                       id="ref-bpm"
                       type="range"
                       min="60"
-                      max={Math.max(180, style.bpm ?? 0)}
+                      max={compound ? 160 : Math.max(180, style.bpm ?? 0)}
                       value={bpm}
                       onChange={(e) => {
                         reset()
                         override(+e.target.value)
                       }}
                     />
-                    <output>{bpm} BPM</output>
+                    <output>
+                      {bpm} BPM
+                      {compound ? w(' · dotted quarter (max 160)', ' · 附点四分音符（上限 160）') : ''}
+                    </output>
                     {offset != null && (
                       <button
                         disabled={busy}
@@ -1074,6 +1120,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                             run(async () => {
                               stopAudition()
                               const controller = (abort.current = new AbortController())
+                              reportProgress(undefined)
                               check(i)
                               try {
                                 const result = await refineReference(
@@ -1082,6 +1129,9 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                                   s,
                                   2,
                                   controller.signal,
+                                  (step) => {
+                                    if (alive.current && !controller.signal.aborted) reportProgress(step)
+                                  },
                                 )
                                 if (!alive.current || !active.current || controller.signal.aborted) return
                                 saveAudits((a) => ({ ...a, [i]: { original: s, ...result } }))
@@ -1100,6 +1150,20 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                         </button>
                       )
                     )}
+                    {(checking === i || preparing === i) && progress && (
+                      <small role="status">
+                        {progress.done < progress.total
+                          ? w('Loading samples', '加载音源') +
+                            ' ' +
+                            progress.active +
+                            ' · ' +
+                            progress.done +
+                            '/' +
+                            progress.total
+                          : w('Measuring', '测听中')}{' '}
+                        · {(progress.bytes / 1e6).toFixed(2)} MB
+                      </small>
+                    )}
                     <div className="ref-actions">
                       <button
                         disabled={busy && preparing !== i}
@@ -1116,6 +1180,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                           run(async () => {
                             if (aud) idle()
                             const token = ++jobId.current
+                            reportProgress(undefined)
                             prepare(i)
                             try {
                               const cached = last.current
@@ -1123,7 +1188,9 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                               const audio =
                                 cached?.sketch === s && cached.p === p
                                   ? excerptOfSketch(cached.audio, s, part)
-                                  : await audition(preview(s), s, part, controller.signal)
+                                  : await audition(preview(s), s, part, controller.signal, (step) => {
+                                      if (!controller.signal.aborted && alive.current) reportProgress(step)
+                                    })
                               if (!alive.current || !active.current || token !== jobId.current) return
                               if (part < 0) last.current = { sketch: s, p, audio }
                               listen(audio, () => mark(undefined))
