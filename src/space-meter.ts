@@ -37,7 +37,7 @@ export function peakEstimator() {
 
 // K weighting, 400 ms blocks at 100 ms intervals and two-stage gating.
 // Keep block energy sums in 0.1 LU bins so memory is bounded on a live bus.
-function loudnessMeter(rate: number, estimate: (left: number, right: number) => number) {
+export function loudnessMeter(rate: number, estimate: (left: number, right: number) => number) {
   function kFilter() {
     const f = Math.tan((Math.PI * 1681.974450955533) / rate)
     const v = 10 ** (3.999843853973347 / 20)

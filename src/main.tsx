@@ -74,7 +74,8 @@ import { Agent } from './Agent.tsx'
 import { openPortable, portableCopy, readSnapshot } from './portable.ts'
 import { Rack, type Page } from './Rack.tsx'
 import { NumberField, Slider, Modal } from './Controls.tsx'
-import { Engine, exportWav } from './audio.ts'
+import { gameLayers, exportGame, defaultMatrix, type GameOptions } from './game-score.ts'
+import { Engine, exportWav, renderMaster, encodeWav } from './audio.ts'
 import { demoProject } from './demo.ts'
 import { validateProject, applyEdits } from './core.ts'
 import { sharedRoles, shareKey, tasteChanged } from './preference.ts'
@@ -257,6 +258,7 @@ function App() {
           .map((r) => ({ ...r, stage: r.stage.slice(0, 512) })),
         incidents: engine.performanceLog().incidents.slice(-8),
         frameDiscontinuities: m.frameDiscontinuities,
+        spikes: m.spikes,
         render: engine.getRenderStatus(),
         latencyMs: m.latency,
         clockResyncs: m.clockResyncs,
@@ -1299,6 +1301,7 @@ function App() {
               ) : (
                 <NumberField
                   label="Tempo"
+                  precision={4}
                   min={60}
                   max={180}
                   value={tapBpm ?? project.bpm}
@@ -1808,6 +1811,31 @@ if (portable && location.hash === '#render') {
     },
     listenWirelude(raw: unknown, options: ListenOptions) {
       return renderCheck(validateProject(raw), options)
+    },
+    async printWirelude(raw: unknown, game?: GameOptions) {
+      const p = validateProject(raw)
+      const bridge = window as unknown as {
+        printProgress: (done: number, total: number) => void
+        printChunk: (data: string) => Promise<void>
+      }
+      const progress = bridge.printProgress
+      let blob: Blob
+      let summary = {}
+      if (game) {
+        const pack = await gameLayers(p, { ...game, progress })
+        blob = await exportGame(pack, defaultMatrix, 0.25, false)
+        summary = {
+          layers: pack.layers.length,
+          loopStartFrame: pack.loopStartFrame,
+          loopEndFrameExclusive: pack.buffers[0].length,
+          tailSeconds: pack.tailSeconds,
+          signalPath: 'Before group and master processing',
+        }
+      } else blob = encodeWav(await renderMaster(p, 0.8, undefined, 48000, progress))
+      // Bound protocol messages, including large uncompressed game packs.
+      for (let i = 0; i < blob.size; i += 1048576)
+        await bridge.printChunk(await wav64(blob.slice(i, i + 1048576)))
+      return summary
     },
     async renderWirelude(raw: unknown) {
       return wav64(await exportWav(validateProject(raw)))

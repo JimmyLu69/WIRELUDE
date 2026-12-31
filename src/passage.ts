@@ -34,10 +34,14 @@ export type Passage = {
   gainDb?: number
   heldLanes?: string[]
   answer?: string
+  responseEnd?: number
   preserveCadence?: boolean
   returnHome?: boolean
   targetLane?: string
-  mixer?: Pick<import('./production.ts').MixMove, 'kind' | 'amount' | 'slot' | 'frequency'>
+  mixer?: Pick<
+    import('./production.ts').MixMove,
+    'kind' | 'amount' | 'slot' | 'frequency' | 'startHz' | 'settings'
+  >
   request?: string
   followPitch?: number
   from?: number

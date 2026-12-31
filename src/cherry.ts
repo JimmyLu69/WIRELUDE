@@ -133,6 +133,7 @@ function noteDelta(before: Note[], after: Note[]) {
 
 // Note-only timeline proposals can be cherry-picked. A concurrent topology,
 // routing or instrument change stays atomic. Never send a production snapshot per note.
+import { parametersText } from './slot-parameters.ts'
 function timelineChanges(before: Project, after: Project): Change[] | undefined {
   const a = before.production?.timeline,
     b = after.production?.timeline
@@ -156,9 +157,21 @@ function timelineChanges(before: Project, after: Project): Change[] | undefined 
   for (const [i, l] of a.lanes.entries()) {
     const x = l.moves ?? [],
       y = b.lanes[i].moves ?? []
-    if (!equal(x, y.slice(0, x.length))) return
-    for (const [j, m] of y.slice(x.length).entries()) {
-      const id = 'move:' + l.id + ':' + (x.length + j)
+    if (y.length < x.length) return
+    for (const [j, m] of y.entries()) {
+      if (equal(m, x[j])) continue
+      const old = x[j]
+      if (
+        old &&
+        (old.kind !== m.kind ||
+          old.part !== m.part ||
+          old.from !== m.from ||
+          old.to !== m.to ||
+          old.slot !== m.slot ||
+          !equal(old.keys, m.keys))
+      )
+        return
+      const id = 'move:' + l.id + ':' + j
       rows.push({
         id,
         track: m.part,
@@ -178,9 +191,15 @@ function timelineChanges(before: Project, after: Project): Change[] | undefined 
           '–' +
           (1 + clock.barAt(m.to - 0.0001)) +
           ' · ' +
-          (m.frequency ? m.frequency + ' Hz' : m.amount),
+          (m.settings
+            ? parametersText(m.settings)
+            : m.frequency
+              ? (m.startHz ? m.startHz + ' → ' : '') + m.frequency + ' Hz'
+              : m.amount),
         selectNotes: (song) => {
-          ;(song.timeline!.lanes[i].moves ??= []).push(m)
+          const dest = (song.timeline!.lanes[i].moves ??= [])
+          if (old) dest[j] = m
+          else dest.push(m)
         },
       })
     }

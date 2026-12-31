@@ -1,6 +1,9 @@
 import { chromium, type Page } from 'playwright'
 import { fileURLToPath } from 'node:url'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { open, unlink } from 'node:fs/promises'
+import { loudnessMeter, peakEstimator } from '../src/space-meter.ts'
+import { stereoAdvice } from '../src/stereo-advice.ts'
 import { mkdir, writeFile, readFile, stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { request, readSession, writeSession } from './client.ts'
@@ -142,41 +145,125 @@ export async function analyzeStudio(
   return { revision, ...result }
 }
 
-export async function bounce(revision: number, preview = false) {
+export const gameSchema = z
+  .object({
+    introBars: z.number().int().min(0).max(1023).optional(),
+    tailSeconds: z.number().min(0).max(12).optional(),
+  })
+  .strict()
+type PrintOptions = {
+  game?: z.infer<typeof gameSchema>
+  out?: string
+  progress?: (progress: number, message: string) => void
+}
+const outputFolder = () =>
+  join(process.env.WIRELUDE_DATA_DIR ? resolve(process.env.WIRELUDE_DATA_DIR) : root, 'artifacts')
+export async function bounce(revision: number, preview = false, opts: PrintOptions = {}) {
   const { p, seconds, personal } = await sessionFor(revision, preview)
   if (personal) throw Error('Export private audio in the studio')
-  return withRenderer(async (tab) => {
-    const base64 = await tab.evaluate(async (project) => {
-      const render = (window as Window & { renderWirelude?: (p: unknown) => Promise<string> }).renderWirelude!
-      return render(project)
-    }, p)
-    const bytes = Buffer.from(base64, 'base64')
-    if (bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.length < 48) throw Error('Invalid WAV output')
-    let sum = 0,
-      peak = 0
-    for (let i = 44; i < bytes.length; i += 2) {
-      const x = bytes.readInt16LE(i) / 32768
-      sum += x * x
-      peak = Math.max(peak, Math.abs(x))
-    }
-    const directory = join(root, 'artifacts')
-    await mkdir(directory, { recursive: true })
-    const file = join(
-      directory,
-      'wirelude-r' + revision + '-' + (preview ? 'draft' : 'main') + '-' + randomUUID().slice(0, 8) + '.wav',
+  const directory = opts.out ? resolve(opts.out) : outputFolder()
+  const game = opts.game ? gameSchema.parse(opts.game) : undefined
+  const file = join(
+    directory,
+    'wirelude-r' +
+      revision +
+      '-' +
+      (preview ? 'draft' : 'main') +
+      '-' +
+      randomUUID().slice(0, 8) +
+      (game ? '.zip' : '.wav'),
+  )
+  await mkdir(directory, { recursive: true })
+  const start = Date.now()
+  let done = 0,
+    total = 0,
+    finalizing = false
+  const report = () => {
+    const elapsed = Math.floor((Date.now() - start) / 1000)
+    const progress = finalizing ? 95 : total ? Math.round((90 * done) / total) : 0
+    const eta =
+      done > 0 && done < total ? ' ~' + Math.ceil((elapsed * (total - done)) / done) + 's remaining' : ''
+    opts.progress?.(
+      progress,
+      (finalizing ? 'Writing' : total ? 'Tracks ' + done + '/' + total : 'Preparing') +
+        ' · ' +
+        elapsed +
+        's' +
+        eta,
     )
-    await writeFile(file, bytes, { flag: 'wx' })
-    return {
-      revision,
-      preview,
-      file,
-      seconds,
-      sampleRate: 48000,
-      channels: 2,
-      peak,
-      rms: Math.sqrt(sum / ((bytes.length - 44) / 2)),
-    }
-  })
+  }
+  report()
+  const heartbeat = setInterval(report, 10000)
+  try {
+    return await withRenderer(async (tab) => {
+      const handle = await open(file, 'wx')
+      let complete = false
+      try {
+        let bytes = 0,
+          peak = 0,
+          ll = 0,
+          rr = 0,
+          lr = 0
+        const meter = loudnessMeter(48000, peakEstimator())
+        await tab.exposeFunction('printProgress', (n: number, max: number) => {
+          done = n
+          total = max
+          report()
+        })
+        await tab.exposeFunction('printChunk', async (base64: string) => {
+          const b = Buffer.from(base64, 'base64')
+          if (!bytes) {
+            if (game ? b.toString('ascii', 0, 2) !== 'PK' : b.toString('ascii', 0, 4) !== 'RIFF')
+              throw Error('Invalid export')
+            finalizing = true
+            report()
+          }
+          if (!game)
+            for (let i = bytes ? 0 : 44; i < b.length; i += 4) {
+              const l = b.readInt16LE(i) / 32768,
+                r = b.readInt16LE(i + 2) / 32768
+              ll += l * l
+              rr += r * r
+              lr += l * r
+              peak = Math.max(peak, Math.abs(l), Math.abs(r))
+              meter.push(l, r)
+            }
+          await handle.writeFile(b)
+          bytes += b.length
+        })
+        const summary = await tab.evaluate(
+          ({ p, game }) =>
+            (
+              window as unknown as { printWirelude: (p: Project, game?: object) => Promise<object> }
+            ).printWirelude(p, game),
+          { p, game },
+        )
+        if (bytes < 48 || (!game && Math.abs((bytes - 44) / 4 - 48000 * seconds) > 1))
+          throw Error('Incomplete export')
+        const common = { revision, preview, file, seconds, sampleRate: 48000, channels: 2 }
+        const m = meter.finish()
+        const correlation = ll && rr ? lr / Math.sqrt(ll * rr) : null
+        complete = true
+        opts.progress?.(100, 'Saved')
+        return game
+          ? { ...common, ...summary }
+          : {
+              ...common,
+              peak,
+              rms: Math.sqrt((ll + rr) / ((bytes - 44) / 2)),
+              integratedLufs: Number.isFinite(m.integrated) ? m.integrated : null,
+              truePeakDbtp: Number.isFinite(m.truePeak) ? m.truePeak : null,
+              correlation,
+              stereoAdvice: stereoAdvice(p, correlation),
+            }
+      } finally {
+        await handle.close()
+        if (!complete) await unlink(file).catch(() => {})
+      }
+    })
+  } finally {
+    clearInterval(heartbeat)
+  }
 }
 
 export async function listen(input: z.input<typeof listenSchema>, author: string) {
@@ -226,7 +313,7 @@ export async function listen(input: z.input<typeof listenSchema>, author: string
     throw Error('Session changed during mix check. Read again.')
   const files: string[] = []
   if (result.a && result.b) {
-    const directory = join(root, 'artifacts')
+    const directory = outputFolder()
     await mkdir(directory, { recursive: true })
     const prefix = 'mix-r' + revision + '-' + randomUUID().slice(0, 8)
     for (const [suffix, audio] of [

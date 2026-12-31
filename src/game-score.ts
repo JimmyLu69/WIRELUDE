@@ -1,4 +1,4 @@
-import { grid, parallelMap, rangeLoop } from './deck.ts'
+import { grid, parallelMap } from './deck.ts'
 import { renderSong, PatternCache } from './song-render.ts'
 import { initialSong, audibleLanes } from './production.ts'
 import { wave } from './stemExport.ts'
@@ -54,7 +54,40 @@ export function cuePlan(text: string, matrix: number[][]) {
   if (!cues.length) throw Error('Choose Exploration, Tension, Combat, Boss or Victory')
   return { gains, cues }
 }
-export async function gameLayers(p: Project) {
+// Overlap post-roll at the loop point in integer frames. The lead-in plays once.
+export function wrapTail(raw: AudioBuffer, end: number, start = 0) {
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start >= end || end > raw.length)
+    throw Error('Invalid loop boundary')
+  const loop = new AudioBuffer({
+    length: end,
+    sampleRate: raw.sampleRate,
+    numberOfChannels: raw.numberOfChannels,
+  })
+  for (let ch = 0; ch < raw.numberOfChannels; ch++) {
+    const src = raw.getChannelData(ch),
+      x = loop.getChannelData(ch)
+    x.set(src.subarray(0, end))
+    const taper = Math.min(Math.round(raw.sampleRate * 0.02), Math.floor((raw.length - end) / 4))
+    for (let i = end; i < raw.length; i++)
+      x[start + ((i - end) % (end - start))] +=
+        src[i] * (taper ? Math.min(1, (raw.length - i - 1) / taper) : 1)
+    // Correct a remaining hard step without fading the attack out.
+    const n = Math.min(Math.round(raw.sampleRate * 0.002), Math.floor((end - start) / 4))
+    for (const cut of start ? [end, start] : [end]) {
+      const jump = x[start] - x[cut - 1]
+      if (Math.abs(jump) > 0.002)
+        for (let j = 0; j < Math.min(cut, n); j++)
+          x[cut - 1 - j] += jump * (0.5 + 0.5 * Math.cos((Math.PI * j) / n))
+    }
+  }
+  return loop
+}
+export type GameOptions = {
+  introBars?: number
+  tailSeconds?: number
+  progress?: (done: number, total: number) => void
+}
+export async function gameLayers(p: Project, options: GameOptions = {}) {
   const timeline = p.production?.timeline ?? initialSong(p, p.patch?.bars ?? 8)
   // A single current-mix clip has no independent return taps. Split at its
   // four source inputs, retaining clip-local overrides, mute and solo state.
@@ -91,14 +124,23 @@ export async function gameLayers(p: Project) {
   const plan = grid({ ...p, production: { master: [], timeline } })
   if (!layers.length || layers.length > 16 || layers.length * plan.duration > 640)
     throw Error('Use a shorter selection or fewer layers')
+  const introBars = options.introBars ?? 0,
+    tailSeconds = options.tailSeconds ?? 4
+  if (!Number.isInteger(introBars) || introBars < 0 || introBars >= plan.bars.length)
+    throw Error('Intro must leave at least one bar for the loop')
+  if (!Number.isFinite(tailSeconds) || tailSeconds < 0 || tailSeconds > 12)
+    throw Error('Tail must be 0–12 seconds')
+  const loopStartFrame = Math.round(plan.bars[introBars] * 48000)
+  let done = 0
   const cache = new PatternCache()
   const buffers = await parallelMap(layers, async ({ lane }) => {
     const song = { ...timeline, lanes: timeline.lanes.map((x) => (x.id === lane.id ? lane : x)) }
     const raw = await renderSong(
       { ...p, production: { timeline: song, master: [] } },
-      { lane: lane.id, patternCache: cache },
+      { lane: lane.id, patternCache: cache, tailSeconds },
     )
-    return rangeLoop(raw, 0, raw.duration)
+    options.progress?.(++done, layers.length)
+    return wrapTail(raw, Math.round(plan.duration * raw.sampleRate), loopStartFrame)
   })
   // Shared attenuation bound across every reachable state, including fades.
   let max = 0
@@ -120,6 +162,9 @@ export async function gameLayers(p: Project) {
       }
   return {
     plan,
+    loopStartFrame,
+    tailSeconds,
+    introBars,
     layers: layers.map(({ name, role, split }, i) => ({ name, role, split, file: 'layer' + i + '.wav' })),
     buffers,
     gain,
@@ -142,7 +187,13 @@ export function gameFiles(
   const gains = states.map((_, i) => stateGains(pack, matrix, i))
   const edges = beat ? pack.plan.beats : pack.plan.bars
   const data = {
-    version: 1,
+    version: 2,
+    introBars: pack.introBars,
+    loopStartFrame: pack.loopStartFrame,
+    loopEndFrameExclusive: pack.buffers[0].length,
+    tailSeconds: pack.tailSeconds,
+    gain: pack.gain,
+    signalPath: 'Post track inserts and fader, before group and master processing',
     cues,
     ...pack.plan,
     rate: pack.buffers[0].sampleRate,
@@ -153,11 +204,18 @@ export function gameFiles(
     fade,
     edges,
   }
+  const intro = pack.loopStartFrame
+  if (intro)
+    pack.buffers.forEach((b, i) =>
+      files.push({ filename: 'loop' + i + '.wav', file: wave(b, 0, intro, b.length - intro, 'pcm24').file }),
+    )
   const json = JSON.stringify
   files.push({ filename: 'manifest.json', file: new Blob([json(data, null, 2)]) })
   const unity = `using UnityEngine;
 public class WireludeScore : MonoBehaviour {
  public AudioClip[] layers;
+ public AudioClip[] loops;
+ const double intro = ${intro / data.rate};
  public enum Cue { ${states.join(', ')} }
  public Cue state;
  AudioSource[] players;
@@ -168,12 +226,16 @@ public class WireludeScore : MonoBehaviour {
  const double length = ${data.frames / data.rate};
  public void SetCue(int index){ state=(Cue)Mathf.Clamp(index,0,4); }
  void Start(){
-  if(layers==null || layers.Length!=${files.length - 1}){Debug.LogError("Assign the exported layers in order."); enabled=false;return;}
-  players=new AudioSource[layers.Length];
+  if(layers==null || layers.Length!=${pack.layers.length}||(intro>0&&(loops==null||loops.Length!=layers.Length))){Debug.LogError("Assign the exported layers in order."); enabled=false;return;}
+  players=new AudioSource[layers.Length*(intro>0?2:1)];
   origin=AudioSettings.dspTime+.25;
   for(int i=0;i<players.Length;i++){
     var s=players[i]=gameObject.AddComponent<AudioSource>();
-    s.playOnAwake=false; s.clip=layers[i]; s.loop=true; s.volume=mix[0][i]; s.PlayScheduled(origin);
+    s.playOnAwake=false; s.clip=layers[i]; s.loop=intro==0; s.volume=mix[0][i]; s.PlayScheduled(origin);
+    if(intro>0){
+      var b=players[i+layers.Length]=gameObject.AddComponent<AudioSource>();
+      b.playOnAwake=false;b.clip=loops[i];b.loop=true;b.volume=mix[0][i];b.PlayScheduled(origin+length);
+    }
   }
  }
  void Update(){
@@ -181,11 +243,11 @@ public class WireludeScore : MonoBehaviour {
   if(t<0)return;
   int requested=Mathf.Clamp((int)state,0,4);
   if(requested!=pending){
-    pending=requested; double pos=t%length;due=t-pos+length;
+    pending=requested; double pos=t<length?t:intro+(t-length)%(length-intro);due=t-pos+length;
     foreach(double b in beats) if(b>pos){due=t-pos+b;break;}
   }
   if(t>=due)active=pending;
-  for(int i=0;i<players.Length;i++)players[i].volume=Mathf.MoveTowards(players[i].volume,mix[active][i],Time.unscaledDeltaTime/${fade}f);
+  for(int i=0;i<players.Length;i++)players[i].volume=Mathf.MoveTowards(players[i].volume,mix[active][i%layers.Length],Time.unscaledDeltaTime/${fade}f);
  }
  void OnDestroy(){ if(players!=null)foreach(var s in players)if(s!=null)Destroy(s); }
 }
@@ -207,7 +269,7 @@ func _ready():
         add_child(player)
         var clip := load(get_script().resource_path.get_base_dir().path_join("layer%d.wav" % i)) as AudioStreamWAV
         clip.loop_mode = AudioStreamWAV.LOOP_FORWARD
-        clip.loop_begin = 0
+        clip.loop_begin = int(round(${intro / data.rate} * clip.mix_rate))
         clip.loop_end = int(round(clip.get_length() * clip.mix_rate))
         player.stream = clip
         player.volume_db = linear_to_db(maxf(0.00001, TARGET[0][i]))
@@ -224,7 +286,7 @@ func set_cue(index: int):
 func _process(delta):
     var pos := voices[0].get_playback_position()
     if pos < last - 0.05:
-        cycle += LENGTH
+        cycle += LENGTH - ${intro / data.rate}
     last = pos
     if cycle + pos >= due:
         active = pending
@@ -232,13 +294,23 @@ func _process(delta):
         var v := move_toward(db_to_linear(voices[i].volume_db), TARGET[active][i], delta / ${fade})
         voices[i].volume_db = linear_to_db(maxf(0.00001, v))
 `
+  const unreal = [
+    'Name,LoopStartSeconds,LoopDurationSeconds,' + states.join(','),
+    ...pack.layers.map((_, i) =>
+      ['layer' + i, intro / data.rate, (data.frames - intro) / data.rate, ...gains.map((g) => g[i])].join(
+        ',',
+      ),
+    ),
+  ].join('\n')
   files.push(
+    { filename: 'UnrealCues.csv', file: new Blob([unreal]) },
     { filename: 'WireludeScore.cs', file: new Blob([unity]) },
     { filename: 'wirelude_score.gd', file: new Blob([godot]) },
     {
       filename: 'README.txt',
       file: new Blob([
-        `Unity — Attach WireludeScore.cs to a GameObject. Assign layer0.wav through layer${pack.layers.length - 1}.wav in numeric order, as PCM with preloading. Call SetCue(2) for Combat.
+        `Unity — Attach WireludeScore.cs to a GameObject. Assign layer0.wav through layer${pack.layers.length - 1}.wav in numeric order, as PCM with preloading. Call SetCue(2) for Combat. ${intro ? 'Assign loop0.wav and subsequent loop files to the loops array in matching order.' : ''}
+Unreal — Import layer WAVs as Sound Waves without trimming. Create a Data Table from UnrealCues.csv using a row struct with float fields matching the columns after Name. In a MetaSound route one On Play to all Wave Players, enable Loop, use LoopStartSeconds and LoopDurationSeconds for Loop Start and Loop Duration, multiply each output by its state gain and sum them. Load rows in the owning Blueprint and pass the values as parameters.
 Godot 4 — Import WAV as uncompressed PCM with trimming and normalization disabled. Keep WAV files next to wirelude_score.gd. Attach to a Node and call set_cue(2).
 States in order — ${states.join(', ')}. All layers share the same playback position. Transitions are quantized to the next ${beat ? 'beat' : 'bar'} and faded over ${fade} seconds. Use a shared master fader. Stems precede group and master inserts. Mix lanes use the four source tracks before patch routing.
 `,

@@ -6,6 +6,7 @@ import {
   normalizeBrief,
   partFor,
 } from './brief-rules.ts'
+import { auditWords } from './intent-check.ts'
 import { automate, needsEnvelope } from './mix-moves.ts'
 import type { Project, Edit } from './types.ts'
 import { changes, noteView } from './cherry.ts'
@@ -72,7 +73,20 @@ export function readBrief(text: string, bars: number, form?: Form): Passage {
   const nth = body.match(
     /第\s*(\d+|[一二三四五六七八九十两兩]+)\s*(?:段|次|个|個)?\s*(?:前奏|主歌|副歌|桥段|橋段|尾奏|drop)/,
   )
-  const occurrence = nth ? barCount(nth[1]) : /\bsecond\b/.test(body) ? 2 : /\bthird\b/.test(body) ? 3 : 1
+  const finalSection =
+    section &&
+    /(?:最后(?:一[次段个])?|最後(?:一[次段個])?|\b(?:final|last)\s+)(?:副歌|主歌|桥段|verse|chorus|bridge)/i.test(
+      body,
+    )
+  const occurrence = finalSection
+    ? (form?.findLast((x) => x.label === section)?.occurrence ?? 1)
+    : nth
+      ? barCount(nth[1])
+      : /\bsecond\b/.test(body)
+        ? 2
+        : /\bthird\b/.test(body)
+          ? 3
+          : 1
   const span = section && form?.find((f) => f.label === section && f.occurrence === occurrence)
   const start = span?.from ?? 1,
     end = span?.to ?? bars
@@ -225,7 +239,7 @@ export function readBrief(text: string, bars: number, form?: Form): Passage {
 function normalizeRanges(text: string) {
   return text
     .replace(
-      /(?:第\s*([\d一二三四五六七八九十两兩]+)\s*小[节節](?:之|以)前|before\s+bar\s+(\d+))/gi,
+      /(?:第\s*([\d一二三四五六七八九十两兩]+)\s*小[节節](?:之|以)前|before\s+(?:the\s+)?bar\s+(\d+|[a-z]+)\b)/gi,
       (_, a, b) => '前' + (barCount(a ?? b) - 1) + '小节 ',
     )
     .replace(
@@ -279,6 +293,8 @@ export function auditPlan(p: Project, plan: Passage[], rows: ReturnType<typeof n
             o.mixer.slot === m.slot &&
             o.mixer.amount === m.amount &&
             o.mixer.frequency === m.frequency &&
+            o.mixer.startHz === m.startHz &&
+            sameSettings(o.mixer.settings, m.settings) &&
             m.from === (o.from ?? 0) &&
             m.to === (o.to ?? clock.span) &&
             o.parts?.includes(m.part) &&
@@ -327,10 +343,30 @@ export function auditPlan(p: Project, plan: Passage[], rows: ReturnType<typeof n
   }
 }
 // Plan against the original bar map so earlier edits cannot move the scope of later clauses.
+import { sameSettings } from './slot-parameters.ts'
+import { thematicContext } from './music-context.ts'
+export function automaticBrief(text: string, score: ReturnType<typeof scoreMap>) {
+  if (!/^(?:auto|auto arrange|自动创作|自動創作)$/i.test(text.trim())) return
+  const context = thematicContext(score)
+  if (!score.parts.some((l) => l.notes > 0)) throw Error('Auto arrangement requires a scored phrase')
+  const focus =
+    context.flags.find((f) => f.code === 'repeated bars') ??
+    context.flags.find((f) => f.code === 'rigid attacks') ??
+    context.flags[0]
+  const brief =
+    score.sections.length < 2
+      ? 'more variation'
+      : focus?.code === 'rigid attacks'
+        ? 'humanize performance in the last two bars'
+        : 'more variation in the last two bars'
+  return { brief, focus: focus ?? null, partial: context.partial }
+}
 export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
+  text = automaticBrief(text, score)?.brief ?? text
   const repeat = text.match(/前\s*([\d一二三四五六七八九十两兩]+)\s*小[节節]|first\s+([\da-z]+)\s+bars?/i)
   const heldLanes = new Set<string>()
   let preserveCadence = false
+  let lastBeats = 0
   const raw = normalizeRanges(
     normalizeBrief(text, score.sections.length, barCount).replace(
       /half (?:a )?bar before bar (\d+)/gi,
@@ -361,10 +397,28 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
     holds: string[] = [],
     steps: string[] = []
   for (const phrase of clauses) {
+    const ending = phrase.match(
+      /^(?:最后|最後)([\d一二两三四五六七八]+)拍(?:留白|不动|保留)$|^(?:leave|keep) (?:the )?(?:last|final) (\w+) beats? (?:empty|clear|unchanged|free)$/i,
+    )
+    if (ending) {
+      lastBeats = barCount(ending[1] ?? ending[2])
+      if (lastBeats < 1) throw Error('Choose the number of final beats')
+      continue
+    }
+    if (/^(保留(?:原来|原本)?的?(?:旋律)?动机|preserve (?:the )?(?:original )?motif)$/i.test(phrase)) {
+      if (!/回应|应答|answer|respond/i.test(text)) throw Error('Name the source and responding instrument')
+      continue
+    }
     if (/^(?:保留|保持|保护|keep |preserve )(?:原有的?|the )?(?:终止式|終止式|cadence)$/i.test(phrase)) {
       preserveCadence = true
       continue
     }
+    if (
+      /\bno\s+(?:more\s+)?(?:saturation|distortion|filter|low[- ]?pass|reverb|delay|echo|pan|mute|compression|fx|effects?)\b/i.test(
+        phrase,
+      )
+    )
+      throw Error('No effect added. Select an existing processor to bypass it.')
     const negative =
       /(?:不要|别|別|禁止|不许|不准|不用|不改|不动|不動|不变|不變|do not\b|don['’]t\b|never\b|without\b)/i.test(
         phrase,
@@ -512,7 +566,9 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
           }
         continue
       }
-      const lane = namedTarget(p, item)
+      const call = item.match(/^(.*?)(?:回应|应答|應答|\banswer(?:s)?\s+|\brespond(?:s)?\s+to\s+)(.+)$/i)
+      const explicitSource = call && namedTarget(p, call[2])
+      const lane = namedTarget(p, explicitSource ? call![1] : item)
       if (lane && heldLanes.has(lane.id)) throw Error('Protected lane')
       const echo = /回应|應答|应答|answer|respond/i.test(item)
       const tonic =
@@ -522,16 +578,30 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
       let body = item.replace(/@\[[^\]]+\]/g, '')
       if (echo) body += ' 对位'
       if (tonic) body += ' 收束' + (/小[节節]|\bbars?\b/i.test(body) ? '' : ' 最后1小节')
+      if (/(?:插槽|效果器|\b(?:slot|insert))\s*#?\s*\d+/i.test(body))
+        body = body.replace(/[+\-−]?\s*\d+(?:\.\d+)?\s*(?:db|分贝)/gi, '')
       const o = parse(lane ? partFor(lane) + ' ' + body : body)
       if (lane && o.parts?.some((k) => k !== partFor(lane)))
         throw Error('Choose one lane and its matching part')
       if (echo) {
         if (!lane || partFor(lane) === 'drums') throw Error('Choose a melodic instrument lane to respond')
         const sources = score.music.melody.filter(
-          (x) => x.id !== lane.id && (!heldLanes.size || heldLanes.has(x.id)),
+          (x) =>
+            x.id !== lane.id &&
+            (explicitSource ? x.id === explicitSource.id : !heldLanes.size || heldLanes.has(x.id)),
         )
         if (sources.length !== 1) throw Error('Protect one theme lane and name the responding instrument')
         o.answer = sources[0].id
+        if (lastBeats) {
+          const grid = conductor(p.production!.timeline!, p.bpm)
+          const range = passage(p, score, o)
+          const end = range.to ?? grid.span
+          const bar = grid.markers[grid.barAt(end - 1e-6)]
+          const limit = end - (lastBeats * 16) / bar.unit
+          if (limit < bar.start || limit <= (range.from ?? 0))
+            throw Error('Leave fewer beats in the response')
+          o.responseEnd = limit
+        }
         heldLanes.add(o.answer)
       }
       if (tonic) {
@@ -552,6 +622,7 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
     }
   }
   if (!plan.length || plan.length > 12) throw Error('Use 1–12 instructions')
+  if (lastBeats && !plan.some((o) => o.answer)) throw Error('Specify a responding lane for the final beats')
   const result = plan.flatMap((o) => {
     const scope = passage(p, score, { ...o, from: o.from ?? 0 })
     if (!guarded.size && !guards.length) return [scope]
@@ -744,6 +815,8 @@ export function branchSet(
     if (!rows.length) {
       continue
     }
+    const issue = auditWords(project, brief, rows).violations[0]
+    if (issue) throw Error('Bar ' + issue.bar + ' · ' + issue.reason + ' · ' + issue.id)
     if (auditPlan(project, plan, rows).protectedChanges) throw Error('Candidate violates the requested scope')
     if (JSON.stringify(version) === JSON.stringify(project)) continue
     const key = JSON.stringify(version)

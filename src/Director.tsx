@@ -29,6 +29,16 @@ function Readout({ r }: { r: Listening }) {
         {r.sections.map((x) => x.name + ' ' + x.db + ' dB').join(' · ')}
       </small>
       {r.playability
+        ?.filter((v) => v.recording)
+        .map((v) => (
+          <small key={v.id}>
+            {v.source}
+            {' · Δ MIDI '}
+            {v.maxShift ?? '—'} · {w('Velocity layers', '力度层')} ×{v.recording!.layers} {'· RR '}
+            {v.recording!.alternate ? '✓' : '—'}
+          </small>
+        ))}
+      {r.playability
         ?.filter((v) => v.range + v.hands + v.breath + v.technique > 0)
         .map((v) => (
           <small key={v.id}>
@@ -67,6 +77,7 @@ function Readout({ r }: { r: Listening }) {
     </div>
   )
 }
+import { parametersText } from './slot-parameters.ts'
 export function Director({ p, idea: input, stage, run, listen }: DeskProps & { idea: string }) {
   const [target, choose] = useState('')
   useEffect(() => choose(''), [input, p])
@@ -96,7 +107,13 @@ export function Director({ p, idea: input, stage, run, listen }: DeskProps & { i
             o.protectedBars?.length ? '🔒 ' + o.protectedBars.join(', ') : '',
             o.parts?.join(' + '),
             o.mixer
-              ? o.mixer.kind + ' ' + (o.mixer.frequency ? o.mixer.frequency + ' Hz' : o.mixer.amount)
+              ? o.mixer.kind +
+                ' ' +
+                (o.mixer.settings
+                  ? parametersText(o.mixer.settings)
+                  : o.mixer.frequency
+                    ? (o.mixer.startHz ? o.mixer.startHz + ' → ' : '') + o.mixer.frequency + ' Hz'
+                    : o.mixer.amount)
               : o.direction,
             o.gainDb != null ? o.gainDb + ' dB' : '',
             o.exclude?.length ? '🔒 ' + o.exclude.join(', ') : '',
@@ -173,17 +190,17 @@ export function Director({ p, idea: input, stage, run, listen }: DeskProps & { i
       <div className="wl-row">
         <button
           className="primary"
-          disabled={!idea.trim()}
+          disabled={!idea.trim() && !!target}
           onClick={() =>
             run(async () => {
               put([])
               const request = generation.current
-              const next = await auditionPlan(p, idea, style)
+              const next = await auditionPlan(p, idea.trim() || 'auto', style)
               if (request === generation.current) put(next)
             })
           }
         >
-          {w('Measure arrangements', '测量编曲方案')}
+          {idea.trim() ? w('Measure arrangements', '测量编曲方案') : w('Auto arrange', '自动创作')}
         </button>
         <label>
           <input type="checkbox" checked={style} onChange={(e) => enable(e.target.checked)} />
@@ -255,6 +272,8 @@ export function Director({ p, idea: input, stage, run, listen }: DeskProps & { i
                     ? w('Not measured', '未测量')
                     : [
                         w('Exact notes', '原音符保留') + ' ' + pct(x.retained),
+                        '+' + x.added + ' / −' + x.removed + ' · F1 ' + pct(x.noteF1Pct),
+                        'Δ ♩ ' + x.densityChangePct + '%',
                         w('Rhythm match', '节奏保留') + ' ' + pct(x.rhythmPct),
                         w('Interval match', '音程保留') + ' ' + pct(x.intervalPct),
                       ].join(' · ')}
@@ -268,6 +287,20 @@ export function Director({ p, idea: input, stage, run, listen }: DeskProps & { i
               {t.evidence.quality.performance.checked} · A/B n=
               {t.evidence.quality.human.n}
             </small>
+            {t.automatic && (
+              <small>
+                {t.automatic.focus?.code} · {t.automatic.brief}
+              </small>
+            )}
+            <small>
+              {t.evidence.reading.context.sections
+                .map((s) => s.section + ' ' + s.occurrence + ' · ' + s.character)
+                .join(' → ')}{' '}
+              · ♫ ×{t.evidence.reading.context.repeats}
+            </small>
+            {t.report.stereoAdvice.map((h) => (
+              <small key={h.code}>{h.advice}</small>
+            ))}
             {t.evidence.clauses.map((c, j) => (
               <div className="wl-row" key={j}>
                 <small>

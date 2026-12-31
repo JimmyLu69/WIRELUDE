@@ -37,7 +37,12 @@ function origin(p: Project, l: Lane, at: number) {
 }
 // Isolate the input of a strip so a downstream compressor, key or send cannot
 // conceal a source mismatch. Use real scheduled windows with a deterministic clock.
-export async function checkBar(p: Project, id: string, bar: number) {
+export async function checkBar(
+  p: Project,
+  id: string,
+  bar: number,
+  stage: 'source' | 'strip' | 'sum' | 'master' = 'source',
+) {
   const t = p.production?.timeline
   const lane = t?.lanes.find((l) => l.id === id)
   if (!t || !lane || lane.source === 'group' || lane.frozen) throw Error('Choose an unfrozen source')
@@ -63,7 +68,18 @@ export async function checkBar(p: Project, id: string, bar: number) {
     panAutomation: [],
     moves: lane.moves?.filter((m) => m.kind !== 'insert'),
   }
-  const q = { ...p, production: { timeline: { ...t, lanes: [dry] }, master: [] } }
+  if (stage === 'strip' && (lane.chain.some((f) => f.key) || lane.vca))
+    throw Error('Use the master comparison for linked inserts or VCA control')
+  const channel =
+    stage === 'source' ? dry : { ...lane, parent: undefined, send: undefined, solo: false, mute: false }
+  const q =
+    stage === 'master'
+      ? p
+      : stage === 'sum'
+        ? { ...p, production: { timeline: t, master: [] } }
+        : { ...p, production: { timeline: { ...t, lanes: [channel] }, master: [] } }
+  if (stage !== 'source' && q.production!.timeline!.lanes.length > 64)
+    throw Error('Use a smaller submix for a processed comparison')
   const ctx = new OfflineAudioContext(2, samples + 4800, rate)
   const live = new LiveSong(ctx as unknown as AudioContext, ctx.destination)
   try {
@@ -76,12 +92,11 @@ export async function checkBar(p: Project, id: string, bar: number) {
     if (!setup) throw Error('Playback setup failed')
     const played = await ctx.startRendering()
     const zero = Math.round(setup.start * rate)
-    const full = clock.duration <= 240
+    const full = clock.duration <= (stage === 'source' ? 240 : 60)
     const refStart = full ? 0 : Math.max(0, lo - 12 * rate)
     const ref = await renderSong(q, {
-      lane: id,
-      rawLane: true,
-      window: full ? undefined : { start: refStart, frames: hi - refStart },
+      ...(stage === 'source' ? { lane: id, rawLane: true } : {}),
+      window: full ? undefined : { start: refStart, frames: hi - refStart, mix: stage !== 'source' },
     })
     let error = 0,
       energy = 0,
@@ -114,6 +129,7 @@ export async function checkBar(p: Project, id: string, bar: number) {
     return {
       bar,
       lane: id,
+      stage,
       full,
       rate,
       residual,

@@ -1,5 +1,5 @@
 import type { musicReview } from '../src/music-critic.ts'
-import { listenSchema, listen, analyzeStudio } from './render.ts'
+import { gameSchema, listenSchema, listen, analyzeStudio } from './render.ts'
 import { request } from './client.ts'
 import { designSound } from '../src/design.ts'
 import { previewPlan } from '../src/arrange.ts'
@@ -261,11 +261,29 @@ server.registerTool(
   'wirelude_render',
   {
     description:
-      'Render the current project or staged draft to a new local stereo WAV in artifacts/. Uses the built player in an offline headless browser. Returns the file path, peak and RMS. No live devices or local sample library. Maximum 90 seconds.',
-    inputSchema: { revision, preview: z.boolean().optional() },
+      'Export a local stereo WAV with integrated LUFS, true peak, peak and RMS. Set game={} for PCM layers, folded tails, Unity/Godot scripts and Unreal data. Intro in bars, tail in seconds. Game stems precede group/master. Offline built player, no live devices or private samples. WAV up to 20 minutes.',
+    inputSchema: { revision, preview: z.boolean().optional(), game: gameSchema.optional() },
     annotations: { readOnlyHint: false, openWorldHint: false, destructiveHint: false },
   },
-  async ({ revision, preview }) => reply(await (await import('./render.ts')).bounce(revision, preview)),
+  async ({ revision, preview, game }, extra) => {
+    const progressToken = extra._meta?.progressToken
+    return reply(
+      await (
+        await import('./render.ts')
+      ).bounce(revision, preview, {
+        game,
+        progress: (progress, message) => {
+          if (progressToken != null)
+            void extra
+              .sendNotification({
+                method: 'notifications/progress',
+                params: { progressToken, progress, total: 100, message },
+              })
+              .catch(() => {})
+        },
+      }),
+    )
+  },
 )
 
 const inspect = { readOnlyHint: true, openWorldHint: false }
@@ -426,7 +444,7 @@ server.registerTool(
   'wirelude_plan',
   {
     description:
-      'Inspect a bounded English or Chinese direction before rendering. Lists allowed steps, exceptions, instrument lanes, motifs, non-chord resolutions and limits. Name an existing instrument, or prefix one instruction with @[lane-id] to resolve ambiguity. Supports notes, pan, reverb, saturation and slot N wet X%. Follow with wirelude_music using director and revision. No edits.',
+      'Inspect a bounded English or Chinese direction before rendering. Lists allowed steps, exceptions, instrument lanes, motifs, non-chord resolutions and limits. Name an existing instrument, or prefix one instruction with @[lane-id] to resolve ambiguity. Use auto for diagnosis-led arrangement. Supports notes, pan, reverb, saturation, slot N wet X% or slot N frequency 2 kHz gain -3 dB Q 1.2. Follow with wirelude_music using director and revision. No edits.',
     annotations: inspect,
     inputSchema: { revision: z.number().int().nonnegative(), brief: z.string().trim().min(1).max(400) },
   },
@@ -517,7 +535,7 @@ for (const [name, description] of Object.entries({
                 .max(400)
                 .optional()
                 .describe(
-                  'English or Chinese multi-part direction. Return the plan and up to three rendered alternatives with metrics and edits. Use only revision, director and optional shape.',
+                  'English or Chinese multi-part direction or auto for score-led planning. Return the plan and up to three rendered alternatives with metrics and edits. Use only revision, director and optional shape.',
                 ),
               shape: z
                 .boolean()

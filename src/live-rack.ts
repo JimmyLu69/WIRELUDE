@@ -89,7 +89,7 @@ class WLStrip extends AudioWorkletProcessor{
  this.port.onmessage=({data})=>{if(data.stop){this.dead=true;for(const b of this.banks)b.w.release()}else if(data.eco!==undefined)this.eco=data.eco;else{
  if(data.fx!==this.prepared){
   this.prepared=data.fx
-  this.rooms=data.rooms.map(item=>({at:item.at,external:!!item.fx.key,render:(item.stage?stageFactory:roomFactory)(sampleRate,item.fx),kind:item.fx.kind}))
+  this.rooms=data.rooms.map(item=>({at:item.at,external:!!item.fx.key,render:(item.stage?stageFactory:roomFactory)(sampleRate,item.fx,item.seed),kind:item.fx.kind}))
  }
  data.rooms=this.rooms
  this.pending=data
@@ -251,7 +251,16 @@ export class LiveRack {
       .map((f) => f.kind)
       .join(' + ')
   }
-  set(chain: Processor[], clock: Conductor, time: number, offset: number, l?: Lane, vca?: Lane) {
+  set(
+    chain: Processor[],
+    clock: Conductor,
+    time: number,
+    offset: number,
+    l?: Lane,
+    vca?: Lane,
+    states?: import('./stage-dsp.ts').SeekStates,
+  ) {
+    const seeds = chain.map((f) => states?.get(f))
     this.remember(chain)
     chain = chain.map((f) => clockStage(f, clock))
     const fx = JSON.stringify(chain)
@@ -282,7 +291,7 @@ export class LiveRack {
       fx,
       rooms: chain.flatMap((f, at) =>
         (rooms.includes(f.kind) || stageKinds.includes(f.kind)) && !f.bypass && f.amount
-          ? [{ at, fx: f, stage: stageKinds.includes(f.kind) }]
+          ? [{ at, fx: f, seed: seeds[at], stage: stageKinds.includes(f.kind) }]
           : [],
       ),
       frame,

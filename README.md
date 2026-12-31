@@ -7,7 +7,7 @@
 
 WIRELUDE is an open-source, browser-based modular music workstation. You and your coding agent share one local session. Try “Keep the melody, make the drums denser, lower the bass by 3 dB.” Inspect the notes, hear the alternatives at matched loudness and keep only the changes you like.
 
-[Try it in your browser](https://wirelude.vercel.app/) · [Download the single-file editor](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html) · [Connect an agent](#quick-start) · [中文指南](#中文指南) · [Release guide](docs/2.6.4.md)
+[Try it in your browser](https://wirelude.vercel.app/) · [Download the single-file editor](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html) · [Connect an agent](#quick-start) · [中文指南](#中文指南) · [Release guide](docs/2.6.5.md)
 
 在浏览器里打开工程，让 Claude Code、Codex 或其他 MCP 客户端直接修改音符、合成器和混音。你可以锁住主旋律，等响试听不同编曲，只留下喜欢的几小节。编辑器和音频引擎都在本机运行。
 
@@ -15,6 +15,8 @@ WIRELUDE is an open-source, browser-based modular music workstation. You and you
   <source media="(prefers-color-scheme: dark)" srcset="docs/arrangement-dark.png">
   <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
 </picture>
+
+**[WIRELUDE 2.6.5](docs/2.6.5.md)** · Try “In the last two bars let the cello answer the piano, leave the last two beats empty.” Check changed notes against your wording, compare the processed signal, and keep the take you like. Export a game loop with a one-time intro and a sample-accurate loop marker from the browser, CLI or [MCP](docs/agents.md).
 
 **[WIRELUDE 2.6.4](docs/2.6.4.md)** · Try “In bars 5 through 8 make the kick denser and the hi-hat sparser.” Check exactly which notes changed, hear the result and compare the full melody’s rhythm and intervals. Set a cutoff in Hz, seek through a reverb tail, or audition a high cello tremolo. Open the project menu to [check for updates](docs/web-updates.md).
 
@@ -65,6 +67,8 @@ Open [the patch canvas](http://127.0.0.1:4317/#modular) and press Play. In a sec
 ### 中文指南
 
 [在线体验](https://wirelude.vercel.app/) · 点击播放，试试右侧的快速编辑。每位访客的工程保存在自己的浏览器里。要用 Codex 或 Claude Code 控制本机工作站，请按下方步骤启动服务。[检查更新和部署](docs/web-updates.md)
+
+**[2.6.5](docs/2.6.5.md)** · 试试“最后两小节让大提琴回应钢琴，保留原来的旋律动机，鼓不要动，最后两拍留白”。查看动机如何变化，逐级试听效果器，在等响对比后决定保留哪些修改。游戏配乐能直接导出一次性引子和循环分层，支持 Unity、Godot 和 Unreal 数据表。
 
 **[2.6.4](docs/2.6.4.md)** · 试试“第 5 到 8 小节让底鼓更密，踩镲更稀”。试听前先看修改范围，再对照整条旋律的音符、节奏和音程保留率。低通可以直接填 Hz 或 kHz，高音大提琴颤弓和跳播时的混响尾音也有改进。点击顶部工程名可[检查更新](docs/web-updates.md)。
 

@@ -1032,9 +1032,12 @@ export async function renderMaster(
   master = 0.8,
   onStats?: (stats: OutputStats) => void,
   rate = 48000,
+  progress?: (done: number, total: number) => void,
 ) {
   const printed = !!project.production?.timeline || !!project.production?.master.some((f) => !f.bypass)
-  const output = printed ? await renderSong(project, { rate }) : await renderPattern(project, master, rate)
+  const output = printed
+    ? await renderSong(project, { rate, progress })
+    : await renderPattern(project, master, rate)
   if (printed)
     for (let c = 0; c < 2; c++) {
       const x = output.getChannelData(c)

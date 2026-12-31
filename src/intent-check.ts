@@ -1,0 +1,97 @@
+import { conductor } from './conductor.ts'
+import type { noteView } from './cherry.ts'
+import type { Project } from './types.ts'
+
+// Read the user's words again, without consulting the generated plan or its
+// protectedBars. Only unambiguous constraints apply to the entire batch.
+export function auditWords(p: Project, raw: string, rows: ReturnType<typeof noteView>) {
+  const clock = conductor(p.production?.timeline ?? { bars: p.patch?.bars ?? 8 }, p.bpm)
+  const bars = clock.markers.length
+  const spoken =
+    'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen'.split(
+      ' ',
+    )
+  const toInt = (s: string) =>
+    Number(s) ||
+    (spoken.indexOf(s.toLowerCase()) > 0 && spoken.indexOf(s.toLowerCase())) ||
+    '零一二三四五六七八九十'.indexOf(s.replace(/[两兩]/, '二'))
+  const blocked = new Set<number>()
+  let expected: { first: number; last: number } | undefined
+  const clauses = raw
+    .split(/[,，。;\n；]/)
+    .map((x) => x.trim())
+    .filter(Boolean)
+  for (const s of clauses) {
+    if (
+      !/do not change anything|don't change anything|protect (?:all )?bars|不要改动|不要动|别动|不许改|不要修改/i.test(
+        s,
+      )
+    )
+      continue
+    if (/drum|kick|hat|bass|lead|melody|pad|snare|鼓|贝斯|镲|提琴|钢琴|旋律|铺底|@\[/i.test(s)) continue
+    const rel = s.match(
+      /\b(before|after)\s+bar\s+([a-z]+|\d+)\b|第\s*(\d+|[一二三四五六七八九十两兩])\s*小[节節]之?([前后後])/i,
+    )
+    if (rel) {
+      const n = toInt(rel[2] ?? rel[3])
+      if (n > 0)
+        for (let i = 1; i <= bars; i++)
+          if (/before|前/i.test(rel[1] ?? rel[4]) ? i < n : i > n) blocked.add(i)
+    }
+  }
+  const mentions = raw.match(/\bbars?\b|小[节節]/gi) ?? []
+  const m = raw
+    .trim()
+    .match(
+      /^(?:(?:in|only|the)\s+|只在|在)*(?:(first|last|final)\s+([a-z]+|\d+)\s+bars?\b|(最后|前|后)(\d+|[一二三四五六七八九十两兩])小节)/i,
+    )
+  if (
+    m &&
+    mentions.length === 1 &&
+    !/副歌|主歌|桥段|chorus|verse|bridge|then\b|然后|[。；;\n]|whole|entire|整首|全曲|保护|不动|不要|keep|protect|preserve|leave/i.test(
+      raw,
+    )
+  ) {
+    const n = toInt(m[2] ?? m[4])
+    if (n > 0 && n <= bars)
+      expected = /first|前/i.test(m[1] ?? m[3]) ? { first: 1, last: n } : { first: bars - n + 1, last: bars }
+  }
+  const violations: { id: string; bar: number; reason: string }[] = []
+  const cutoffs = Array.from(
+    raw.matchAll(/(\d+(?:\.\d+)?)\s*(k|千)?\s*(?:hz|赫兹|赫茲)/gi),
+    (m) => Number(m[1]) * (m[2] ? 1000 : 1),
+  )
+  const width = raw.match(/(?:stereo width|立体声宽度)\s*(?:to|设为|设成|调到)\s*(\d+(?:\.\d+)?)\s*%/i)
+  for (const row of rows) {
+    const move = row.mixMove
+    const a = row.step == null ? undefined : clock.barAt(row.step) + 1
+    const z = move ? clock.barAt(move.to - 1e-6) + 1 : a
+    const fault = (reason: string) => violations.push({ id: row.id, bar: a ?? 0, reason })
+    if (a != null && z != null) {
+      if (expected && (a < expected.first || z > expected.last)) fault('outside written range')
+      if (blocked.size)
+        for (let i = a; i <= z; i++)
+          if (blocked.has(i)) {
+            fault('protected by original wording')
+            break
+          }
+    } else if (expected || blocked.size) fault('unbounded change')
+    if (move?.kind === 'saturation' && /\bno\s+saturation\b|不要.*饱和/i.test(raw))
+      fault('negated saturation')
+    if (
+      move?.kind === 'width' &&
+      width &&
+      clauses.length === 1 &&
+      Math.abs(move.amount + 1 - Number(width[1]) / 100) > 0.0001
+    )
+      fault('absolute width')
+    if (
+      move?.kind === 'filter' &&
+      cutoffs.length &&
+      clauses.length === 1 &&
+      move.frequency !== cutoffs.at(-1)
+    )
+      fault('destination frequency')
+  }
+  return { blocked: [...blocked], expected, checked: rows.length, violations: violations.slice(0, 8) }
+}

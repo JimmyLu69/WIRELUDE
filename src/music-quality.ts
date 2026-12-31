@@ -25,19 +25,29 @@ export function qualityCard(p: Project, before: Score, after: Score, intent: num
       after.partial ||
       source.length < line.totalOnsets ||
       edited.length < (part?.totalOnsets ?? 0)
+    let shared = 0,
+      velocityDiff = 0
+    const positions = new Map(edited.map((n, i) => [n.at, i]))
     let rhythm = 0,
       kept = 0,
       intervals = 0
     for (const [i, n] of source.entries()) {
       const m = seen.get(n.at)
       if (!m) continue
+      shared++
+      velocityDiff += Math.abs(m.v - n.v)
       if (Math.abs(m.length - n.length) < 1e-5) {
         rhythm++
         if (m.pitch === n.pitch) kept++
       }
       const prev = source[i - 1]
       const other = prev && seen.get(prev.at)
-      if (other && m.pitch - other.pitch === n.pitch - prev.pitch) intervals++
+      if (
+        other &&
+        positions.get(m.at) === positions.get(other.at)! + 1 &&
+        m.pitch - other.pitch === n.pitch - prev.pitch
+      )
+        intervals++
     }
     return {
       id: line.id,
@@ -46,15 +56,28 @@ export function qualityCard(p: Project, before: Score, after: Score, intent: num
       partial,
       coveragePct: pct(source.length, line.totalOnsets),
       retained: partial ? null : pct(kept, source.length),
+      edited: edited.length,
+      added: partial ? null : edited.length - shared,
+      removed: partial ? null : source.length - shared,
+      precisionPct: partial ? null : pct(kept, edited.length),
+      recallPct: partial ? null : pct(kept, source.length),
+      noteF1Pct: partial ? null : pct(2 * kept, source.length + edited.length),
+      rhythmF1Pct: partial ? null : pct(2 * rhythm, source.length + edited.length),
+      densityChangePct: partial ? null : Math.round((100 * (edited.length - source.length)) / source.length),
+      velocityDeviation: partial || !shared ? null : +(velocityDiff / shared).toFixed(3),
       rhythmPct: partial ? null : pct(rhythm, source.length),
       intervalPct: partial ? null : pct(intervals, source.length - 1),
     }
   })
   const votes = restore()
+  const measured = after.music.harmony.filter((b) => b.fit != null)
+  const groove = after.music.groove
+  const previous = new Set(before.music.melody.map((l) => l.id))
   return {
     intent,
     melody: {
       themes,
+      newVoices: lines.filter((l) => !previous.has(l.id)).map((l) => ({ id: l.id, added: l.totalOnsets })),
       unansweredLeaps: lines.reduce((a, l) => a + l.unanswered, 0),
       resolved,
       tones,
@@ -66,6 +89,19 @@ export function qualityCard(p: Project, before: Score, after: Score, intent: num
       cadences: after.music.changes.filter((c) => c.cadence).length,
       modulations: after.music.harmony.filter((c) => c.modulationCandidate).map((c) => c.bar),
       kickBassPct: after.music.groove.kickBassPct,
+    },
+    harmony: {
+      assessed: measured.length,
+      fitPct: measured.length
+        ? Math.round((100 * measured.reduce((a, b) => a + b.fit!, 0)) / measured.length)
+        : null,
+      unresolved: tones - resolved,
+    },
+    rhythm: {
+      swingPct: groove.swingPct,
+      offbeatPct: groove.offbeatPct,
+      bassLagSteps: groove.bassLagSteps,
+      attacks: after.sections.reduce((n, b) => n + b.notes, 0),
     },
     performance: { checked, flags: faults, playablePct: pct(checked - faults, checked), mechanical },
     mix,

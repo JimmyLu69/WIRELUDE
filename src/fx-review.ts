@@ -152,6 +152,25 @@ function matched(a: AudioBuffer, b: AudioBuffer, k: AudioBuffer) {
   }
   return { bands, dry: a, wet: b, key: k, gainDb: 20 * Math.log10(gains[1] / gains[0]) }
 }
+export function differenceSignal(pair: { dry: AudioBuffer; wet: AudioBuffer; gainDb: number }) {
+  const b = clone(pair.wet)
+  const scale = 10 ** (pair.gainDb / 20)
+  let peak = 0
+  for (let c = 0; c < b.numberOfChannels; c++) {
+    const y = b.getChannelData(c),
+      dry = pair.dry.getChannelData(c)
+    for (let i = 0; i < y.length; i++) {
+      y[i] -= dry[i] * scale
+      peak = Math.max(peak, Math.abs(y[i]))
+    }
+  }
+  const gain = Math.min(1, 0.7 / Math.max(1e-8, peak))
+  for (let c = 0; c < b.numberOfChannels; c++) {
+    const x = b.getChannelData(c)
+    for (let i = 0; i < x.length; i++) x[i] *= gain
+  }
+  return b
+}
 export async function soloMove(p: Project, lane: string, index: number) {
   const l = p.production?.timeline?.lanes.find((l) => l.id === lane)
   if (!l?.moves?.[index]) throw Error('Choose an automation segment')

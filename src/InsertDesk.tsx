@@ -1,6 +1,15 @@
 import { useEffect, useState } from 'react'
 import { checkBar } from './spot-check.ts'
-import { insertList, soloMove, inspectInserts, ducking, compensate, printCheck } from './fx-review.ts'
+import { parametersText } from './slot-parameters.ts'
+import {
+  differenceSignal,
+  insertList,
+  soloMove,
+  inspectInserts,
+  ducking,
+  compensate,
+  printCheck,
+} from './fx-review.ts'
 import { word as w, title, Numeric } from './StudioTools.tsx'
 import type { DeskProps } from './Director.tsx'
 export function InsertDesk({ p, run, stage, listen }: DeskProps) {
@@ -86,11 +95,25 @@ export function InsertDesk({ p, run, stage, listen }: DeskProps) {
           >
             {w('Dry', '干声')} · {w('Export check', '导出检查')}
           </button>
+          {(['strip', 'sum', 'master'] as const).map((s) => (
+            <button
+              key={s}
+              onClick={() =>
+                run(async () => {
+                  setSpot(undefined)
+                  setSpot(await checkBar(p, chosen.id, bar, s))
+                })
+              }
+            >
+              {s === 'strip' ? w('Insert', '插入') : s === 'sum' ? 'Σ' : w('Master', '主输出')} ·{' '}
+              {w('Export check', '导出检查')}
+            </button>
+          ))}
         </div>
       )}
       {spot && (
         <small>
-          {spot.pass ? '✓' : '⚠'} {spot.full ? 'PCM' : '± PCM'} · {w('Residual', '残差')}{' '}
+          {spot.stage} · {spot.pass ? '✓' : '⚠'} {spot.full ? 'PCM' : '± PCM'} · {w('Residual', '残差')}{' '}
           {spot.residual.toFixed(1)} dB · Δ {spot.peak.toFixed(5)} ·{' '}
           {spot.first != null ? '⚠ ' + spot.first.toFixed(4) + 's' : '✓'} ·{' '}
           {spot.origin.map((h) => h.sample).join(' / ')}
@@ -101,14 +124,32 @@ export function InsertDesk({ p, run, stage, listen }: DeskProps) {
           <div className="wl-row" key={l.id + '-' + i}>
             <small>
               {l.name} · {m.part} {m.keys?.join('/')} · {m.from}–{m.to} · {m.kind}{' '}
-              {m.slot != null ? '#' + (m.slot + 1) + ' ' + m.processor : ''} × {m.amount}
+              {m.slot != null ? '#' + (m.slot + 1) + ' ' + m.processor : ''}{' '}
+              {m.settings
+                ? parametersText(m.settings)
+                : m.frequency
+                  ? (m.startHz ? m.startHz + ' → ' : '') + m.frequency + ' Hz'
+                  : '× ' + m.amount}
             </small>
             <button onClick={() => run(async () => listen(await soloMove(p, l.id, i)))}>{w('Listen')}</button>
-            {m.kind !== 'mute' && (
+            {m.frequency != null && (
+              <Numeric
+                name="Hz"
+                value={m.frequency}
+                min={20}
+                max={20000}
+                save={(frequency) => {
+                  const value = structuredClone(p.production!)
+                  value.timeline!.lanes.find((x) => x.id === l.id)!.moves![i].frequency = frequency
+                  run(() => stage([{ op: 'production', value }], l.name + ' · Hz'))
+                }}
+              />
+            )}
+            {m.kind !== 'mute' && !m.frequency && (
               <Numeric
                 name={m.kind}
                 value={m.amount}
-                min={m.kind === 'gain' ? -48 : m.kind === 'pan' ? -1 : 0}
+                min={m.kind === 'gain' ? -48 : m.kind === 'pan' || m.kind === 'width' ? -1 : 0}
                 max={m.kind === 'gain' ? 18 : 1}
                 save={(amount) => {
                   const value = structuredClone(p.production!)
@@ -164,6 +205,7 @@ export function InsertDesk({ p, run, stage, listen }: DeskProps) {
             <div className="wl-row">
               <button onClick={() => listen(pair.dry)}>A · {w('Dry', '干声')}</button>
               <button onClick={() => listen(pair.wet)}>B · {w('Matched', '等响')}</button>
+              <button onClick={() => listen(differenceSignal(pair))}>Δ · B − A</button>
               <button onClick={() => listen(pair.key)}>
                 {w('Detector', '检测源')} · {fx.detector ?? w('Self', '自身')}
               </button>

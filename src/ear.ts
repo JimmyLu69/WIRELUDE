@@ -1,5 +1,6 @@
 import { reviewDirections } from './direction-review.ts'
 import { playability } from './feasibility.ts'
+import { auditWords } from './intent-check.ts'
 import { affinity } from './taste.ts'
 import { fingerprint, conflicts, type Fingerprint } from './mix-analysis.ts'
 import { measureMaster } from './space-meter.ts'
@@ -11,10 +12,11 @@ import { scoped } from './committee.ts'
 import { initialSong, audibleLanes, type Processor } from './production.ts'
 import type { Project, Edit } from './types.ts'
 import { changes, noteView } from './cherry.ts'
-import { auditPlan, branchSet, previewPlan } from './arrange.ts'
+import { automaticBrief, auditPlan, branchSet, previewPlan } from './arrange.ts'
 import { wave } from './stemExport.ts'
 import { audibleDifference } from './audible.ts'
 const round = (v: number) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : -120)
+import { stereoAdvice } from './stereo-advice.ts'
 export function spatial(b: AudioBuffer, markers: number[]) {
   const l = b.getChannelData(0),
     r = b.getChannelData(1)
@@ -151,6 +153,7 @@ export async function listenScore(p: Project, deep = true, priority: string[] = 
       silentBars: shape.bars.flatMap((db, i) => (db <= -96 ? [i + 1] : [])),
     },
     ...shape,
+    stereoAdvice: stereoAdvice(p, shape.correlation),
     sections,
     chorusLift: hook && verse ? round(hook.db - verse.db) : null,
     kickBassPct: music.groove.kickBassPct,
@@ -308,6 +311,8 @@ export function shapeScore(p: Project, flavour: number) {
   return applyEdits(p, edits)
 }
 export async function auditionPlan(p: Project, brief: string, shape = false) {
+  const automatic = automaticBrief(brief, scoreMap(p))
+  brief = automatic?.brief ?? brief
   const { tree, plan } = branchSet([], p, 0, 'Director', 'Director', brief)
   const priority = [...new Set(plan.flatMap((o) => o.parts ?? []))]
   const origin = await listenScore(p, true, priority)
@@ -335,7 +340,9 @@ export async function auditionPlan(p: Project, brief: string, shape = false) {
     }
     const rows = changes(p, v, true)
     const audit = noteView(p, changes(p, v))
-    const verified = auditPlan(p, plan, audit)
+    const originalWords = auditWords(p, brief, audit)
+    if (originalWords.violations.length) continue
+    const verified = { ...auditPlan(p, plan, audit), originalWords }
     if (verified.protectedChanges) throw Error('Protected scope changed · ' + verified.protectedChanges)
     const change = audibleDifference(origin.audio, r.audio)
     const difference = round(r.report.lufs - origin.report.lufs)
@@ -366,6 +373,7 @@ export async function auditionPlan(p: Project, brief: string, shape = false) {
       scoreChange: round(penalty(r.report) - penalty(origin.report)),
       difference,
       change,
+      automatic,
       project: v,
       edits: rows.map((r) => r.edit),
     })
@@ -380,7 +388,11 @@ export async function auditionPlan(p: Project, brief: string, shape = false) {
 }
 export async function directMusic(p: Project, brief: string, shape = false) {
   const trials = await auditionPlan(p, brief, shape)
-  return { plan: previewPlan(p, brief), trials: trials.map(({ project: _, ...rest }) => rest) }
+  return {
+    automatic: automaticBrief(brief, scoreMap(p)),
+    plan: previewPlan(p, brief),
+    trials: trials.map(({ project: _, ...rest }) => rest),
+  }
 }
 // Explicitly initiated browser-to-endpoint transfer. Credentials stay in component memory.
 export async function audioOpinion(p: Project, url: string, token: string, model = '') {

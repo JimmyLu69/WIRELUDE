@@ -23,7 +23,14 @@ export const stageKinds = [
   'nyBus',
 ]
 // Pure factory, also embedded in the worklet. Keep all state outside the block loop.
-export function makeStage(sr: number, p: Clocked) {
+export type StageSeed = {
+  lines?: Float32Array[]
+  pos?: number
+  memory?: Float32Array
+  indices?: Uint32Array
+}
+export type SeekStates = WeakMap<import('./production.ts').Processor, StageSeed>
+export function makeStage(sr: number, p: Clocked, seed?: StageSeed) {
   const k = p.kind,
     mix = p.amount
   // Stereo-linked spectral dynamics. Recombining the one-pole differences
@@ -343,7 +350,8 @@ export function makeStage(sr: number, p: Clocked) {
     const impulse = k === 'irMorph',
       base = Math.min(2, p.at ?? 0.18)
     const size = Math.ceil(sr * (impulse ? 0.35 : base * 3.1)) + 2
-    const lines = [new Float32Array(size), new Float32Array(size)]
+    const lines = seed?.lines ?? [new Float32Array(size), new Float32Array(size)]
+    if (seed) seed.lines = lines
     const blend = ((p.depth ?? 0.5) * Math.PI) / 2
     const taps = lines.map((_, c) =>
       Array.from({ length: impulse ? 40 : 4 }, (_, j) => {
@@ -360,7 +368,7 @@ export function makeStage(sr: number, p: Clocked) {
         return { delay: Math.max(1, Math.round(delay * sr)), level }
       }),
     )
-    let pos = 0
+    let pos = seed?.pos ?? 0
     return (L: Float32Array, R: Float32Array, n: number) => {
       for (let i = 0; i < n; i++) {
         for (let c = 0; c < 2; c++) {
@@ -376,14 +384,20 @@ export function makeStage(sr: number, p: Clocked) {
         }
         if (++pos === size) pos = 0
       }
+      if (seed) seed.pos = pos
     }
   }
   if (k === 'fdn') {
     const times = [0.0233, 0.0299, 0.0323, 0.0371, 0.0411, 0.0437, 0.0481, 0.0533]
-    const lines = times.map((t) => new Float32Array(Math.ceil(t * sr) | 1))
+    const lines = seed?.lines ?? times.map((t) => new Float32Array(Math.ceil(t * sr) | 1))
     const decay = times.map((t) => 10 ** ((-3 * t) / (p.decay ?? 2.4))),
-      memory = new Float32Array(8),
-      indices = new Uint32Array(8)
+      memory = seed?.memory ?? new Float32Array(8),
+      indices = seed?.indices ?? new Uint32Array(8)
+    if (seed) {
+      seed.lines = lines
+      seed.memory = memory
+      seed.indices = indices
+    }
     const damping = 1 - Math.exp((-2 * Math.PI * (p.frequency ?? 6300)) / sr)
     return (L: Float32Array, R: Float32Array, n: number) => {
       for (let i = 0; i < n; i++) {
@@ -514,10 +528,10 @@ export function makeStage(sr: number, p: Clocked) {
   const pitch = p.grainPitch === undefined ? width : 1 - 2 ** (p.grainPitch / 12)
   let cursor = 0,
     prevTime = -1,
-    seed = 9013,
+    randomSeed = 9013,
     drift1 = 0,
     drift2 = 0
-  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) | 0) / 2147483648
+  const random = () => (randomSeed = (Math.imul(randomSeed, 1664525) + 1013904223) | 0) / 2147483648
   const read = (x: Float32Array, k: number) => {
     const at = (k + ringSize * 8) % ringSize,
       j = Math.floor(at)

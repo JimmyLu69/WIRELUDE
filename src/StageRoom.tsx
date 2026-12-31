@@ -250,6 +250,7 @@ export function GameScore({
     [],
     (v): v is number[] => Array.isArray(v) && v.every((n) => !!states[n]),
   )
+  const [introBars, intro] = useState(0)
   const pack = useRef<CuePack | undefined>(undefined)
   const bank = useBank(open)
   const pending = useRef<Promise<CuePack> | undefined>(undefined)
@@ -360,13 +361,26 @@ export function GameScore({
         <button
           onClick={() =>
             run(async () => {
-              const value = await get()
+              const value = introBars ? await gameLayers(p, { introBars }) : await get()
               download(await exportGame(value, matrix, fade, beat, path), 'Wirelude-score.zip')
             })
           }
         >
-          Unity + Godot · ZIP
+          Unity + Godot + Unreal · ZIP
         </button>
+        <label>
+          Intro{' '}
+          <input
+            aria-label="Intro"
+            type="number"
+            min={0}
+            max={Math.max(0, (p.production?.timeline?.bars ?? p.patch?.bars ?? 8) - 1)}
+            value={introBars}
+            onChange={(e) => intro(Number(e.target.value))}
+          />{' '}
+          bars
+        </label>
+        <small>{w('Stems before groups and master', '分层不含组处理和母带')}</small>
       </div>
       {path.length > 1 && (
         <div className="wl-row">

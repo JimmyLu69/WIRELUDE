@@ -65,6 +65,7 @@ export function develop(
       scope.heldLanes?.includes(lane.id)
     )
       throw Error('Choose an unlocked response lane separate from the melody')
+    const replyEnd = Math.min(hi, scope.responseEnd ?? hi)
     const span = hi - lo
     const start = Math.max(0, lo - span)
     const memory = fullTheme(source.memory).filter((n) => n.at < hi && n.at + n.length > start)
@@ -82,7 +83,7 @@ export function develop(
       const beat = 16 / bar.unit
       const at = pos + [0, 0.5, 0.25][seed] * beat
       if (
-        at >= hi - 0.1 ||
+        at >= replyEnd - 0.1 ||
         (scope.preserveCadence && (at >= hi - beat || score.music.harmony[clock.barAt(at)]?.cadence))
       )
         continue
@@ -104,7 +105,7 @@ export function develop(
       const pitch = choices.sort((a, b) => cost(a) - cost(b))[0]
       if (pitch == null) continue
       const end = Math.min(
-        hi,
+        replyEnd,
         at + Math.max(0.1, n.length * 0.83),
         at + ((theme[i + 1]?.at ?? lo) - n.at) * 0.9,
       )

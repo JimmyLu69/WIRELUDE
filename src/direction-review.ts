@@ -4,10 +4,12 @@ import type { Change } from './cherry.ts'
 import { conductor } from './conductor.ts'
 import { scoreMap } from './score-map.ts'
 import { qualityCard } from './music-quality.ts'
+import { sameSettings } from './slot-parameters.ts'
 import { features } from './taste.ts'
 
 const round = (x: number) => Math.round(x * 100) / 100
 type MapView = ReturnType<typeof scoreMap>
+import { thematicContext } from './music-context.ts'
 export function musicalReading(score: MapView) {
   const { music: m } = score
   const lines = m.melody.map((x) => ({
@@ -20,6 +22,7 @@ export function musicalReading(score: MapView) {
     stepwise: x.stepwisePct,
   }))
   return {
+    context: thematicContext(score),
     key: score.inferredKey,
     partial: score.partial,
     lines,
@@ -121,6 +124,8 @@ export function reviewDirections(
             e.move.slot === o.mixer!.slot &&
             e.move.amount === o.mixer!.amount &&
             e.move.frequency === o.mixer!.frequency &&
+            e.move.startHz === o.mixer!.startHz &&
+            sameSettings(e.move.settings, o.mixer!.settings) &&
             o.parts?.includes(e.move.part) &&
             (!o.targetLane || o.targetLane === e.lane) &&
             JSON.stringify(o.drumKeys ?? []) === JSON.stringify(e.move.keys ?? []),

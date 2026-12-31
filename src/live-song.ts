@@ -192,6 +192,7 @@ export class LiveSong {
     return ''
   }
   private strips = new Map<string, Strip>()
+  private output: GainNode
   private bus: GainNode
   private route = ''
   private links = new Map<string, DelayNode>()
@@ -315,6 +316,8 @@ export class LiveSong {
     private destination: AudioNode,
   ) {
     this.bus = ctx.createGain()
+    this.output = ctx.createGain()
+    this.output.connect(this.destination)
   }
   private make() {
     const input = this.ctx.createGain(),
@@ -358,7 +361,7 @@ export class LiveSong {
     if (!valid() || this.dead) return
     if (!this.master) {
       this.master = new RackRoute(this.ctx, this.bus, true)
-      this.master.node.connect(this.destination)
+      this.master.node.connect(this.output)
     }
     if (this.cached.size) {
       const song = p.production!.timeline!
@@ -472,9 +475,11 @@ export class LiveSong {
                   )
                     ? 8 * 48000
                     : 0
-                  const clips = l.clips.filter(
-                    (c) => clock.at(c.at) * 48000 < b && clock.at(c.at + c.length) * 48000 > a - history,
-                  )
+                  const clips = l.continuePhrase
+                    ? l.clips
+                    : l.clips.filter(
+                        (c) => clock.at(c.at) * 48000 < b && clock.at(c.at + c.length) * 48000 > a - history,
+                      )
                   return [
                     a,
                     b,
@@ -509,13 +514,55 @@ export class LiveSong {
     this.streaming = streamed
     // A cold, wide graph can consume more than one hardware quantum before
     // its last strip is connected. Reserve this lead only during graph startup.
+    // Reconstruct feedback lines on the main thread. Never replay history in one audio callback.
+    let states: import('./stage-dsp.ts').SeekStates | undefined
+    const rate = this.ctx.sampleRate
+    if (!this.changes && prime > 0) {
+      const history = (chain: typeof master) =>
+        chain.reduce(
+          (t, f) =>
+            t +
+            (!f.amount || f.bypass
+              ? 0
+              : f.kind === 'fdn'
+                ? (f.decay ?? 2.4) * 1.5
+                : f.kind === 'tapDelay'
+                  ? Math.max(3, (f.at ?? 0.18) * 16)
+                  : f.kind === 'irMorph'
+                    ? 0.35
+                    : 0),
+          0,
+        )
+      const seconds = Math.min(
+        8,
+        prime,
+        history(master) + Math.max(0, ...lanes.map((l) => history(splitInserts(l).live))),
+      )
+      const frames = Math.round(seconds * rate)
+      if (frames) {
+        states = new WeakMap()
+        await renderSong(p, {
+          rate,
+          seekStates: states,
+          patternCache: this.patterns,
+          window: { mix: true, start: Math.round(prime * rate) - frames, frames },
+        })
+        if (!valid() || this.dead) return
+      }
+    }
     const cold = streamed && !this.changes && pending.size >= 16
     const lead = cold
       ? Math.min(0.5, 0.085 + 0.0025 * pending.size + (this.ctx.baseLatency || 0))
       : streamed
         ? 0.075
         : 0.025
-    const t = this.ctx.currentTime + (pending.size ? Math.max(lead, this.ctx.baseLatency || 0) : 0.002)
+    const ready = this.ctx.currentTime + (pending.size ? Math.max(lead, this.ctx.baseLatency || 0) : 0.002)
+    const t = states ? (Math.ceil((ready * rate) / 128) * 128) / rate : ready
+    if (states) {
+      // A fade before the feedback line erases the very samples we just restored.
+      this.output.gain.setValueAtTime(0, t)
+      this.output.gain.linearRampToValueAtTime(1, t + 0.008)
+    }
     const step = ((position(t) % span) + span) % span
     const byId = new Map(lanes.map((l) => [l.id, l]))
     for (const [id, s] of this.strips)
@@ -570,7 +617,7 @@ export class LiveSong {
         }
         if (change?.stream) {
           s.stream = change.stream
-          const scheduled = s.stream.start(s.source, t, clock.at(step), offlineUntil)
+          const scheduled = s.stream.start(s.source, t, clock.at(step), offlineUntil, !!states)
           if (offlineUntil) await scheduled
           s.key = change.key
         } else if (change?.buffer) {
@@ -579,7 +626,7 @@ export class LiveSong {
           player.buffer = change.buffer
           player.loop = true
           player.connect(fader).connect(s.source)
-          fader.gain.setValueAtTime(0, t)
+          fader.gain.setValueAtTime(states ? 1 : 0, t)
           fader.gain.linearRampToValueAtTime(1, t + 0.006)
           player.start(t, clock.at(step))
           s.player = Object.assign(player, { fader })
@@ -593,9 +640,9 @@ export class LiveSong {
       const on = audible && !l.mute ? 1 : 0
       this.adjust(s.main, on, t)
       this.adjust(s.send, on, t)
-      s.rack.set(splitInserts(l).live, clock, t, clock.at(step), lookup(l.id), ir, l, vca)
+      s.rack.set(splitInserts(l).live, clock, t, clock.at(step), lookup(l.id), ir, l, vca, states)
     }
-    this.master.set(master, clock, t, clock.at(step), lookup(), ir)
+    this.master.set(master, clock, t, clock.at(step), lookup(), ir, undefined, undefined, states)
     const first = !this.changes
     this.route = routing
     if (first && (this.ctx.state === 'running' || 'startRendering' in this.ctx)) {
@@ -619,6 +666,7 @@ export class LiveSong {
         this.bus.disconnect()
         for (const d of this.links.values()) d.disconnect()
         this.links.clear()
+        this.output.disconnect()
         this.master?.dispose()
       },
       Math.max(50, (t - this.ctx.currentTime) * 1000 + 55),

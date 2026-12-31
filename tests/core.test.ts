@@ -26,7 +26,7 @@ test('only versioned, ordered four-track projects with valid metadata load', () 
     { version: 2 },
     { bpm: '120' },
     { bpm: 180.1 },
-    { bpm: 120.5 },
+    { bpm: Number.NaN },
     { bpm: 59 },
     { name: '   ' },
     { name: 'x'.repeat(81) },

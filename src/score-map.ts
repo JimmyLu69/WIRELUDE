@@ -174,7 +174,20 @@ export function scoreMap(p: Project) {
         audioOnly++
         continue
       }
-      const mutes = (l.moves ?? []).filter((m) => m.kind === 'mute').sort((a, b) => a.from - b.from)
+      // A fader stays closed only between zero endpoints, including constant edges.
+      const closedSpans = controls.flatMap((points) => {
+        if (!points?.length) return []
+        const gates: { from: number; to: number; keys?: number[]; part?: string }[] = []
+        if (!points[0].value) gates.push({ from: 0, to: points[0].step })
+        for (const [i, a] of points.entries()) {
+          const b = points[i + 1]
+          if (!a.value && !b?.value) gates.push({ from: a.step, to: b?.step ?? clock.span })
+        }
+        return gates.filter((m) => m.to > m.from)
+      })
+      const mutes = [...closedSpans, ...(l.moves ?? []).filter((m) => m.kind === 'mute')].sort(
+        (a, b) => a.from - b.from,
+      )
       for (const c of analyticalClips(l)) {
         if (!c.gain) continue
         if (c.samples.length) {
@@ -205,7 +218,12 @@ export function scoreMap(p: Project) {
             }
             for (const m of mutes) {
               if (m.from >= end || cursor >= end) break
-              if (m.part !== role || m.to <= cursor || (m.keys?.length && !m.keys.includes(n.pitch))) continue
+              if (
+                (m.part && m.part !== role) ||
+                m.to <= cursor ||
+                (m.keys?.length && !m.keys.includes(n.pitch))
+              )
+                continue
               emit(m.from)
               silentAutomation.add(id)
               cursor = m.to

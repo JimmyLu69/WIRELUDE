@@ -16,7 +16,7 @@ const text = (max: number) =>
     .max(max)
     .refine((s) => !!s.trim() && !/[\x00-\x1f\x7f]/.test(s), 'Expected a nonblank, single-line label')
 const name = text(80)
-const header = { name, bpm: value(60, 180).int(), key: text(32) }
+const header = { name, bpm: value(60, 180), key: text(32) }
 const controls = {
   name,
   muted: z.boolean(),
@@ -121,11 +121,55 @@ const editsSchema = z
   .min(1)
   .max(128)
 
+function editHint(input: unknown, issue: z.ZodIssue) {
+  if (!Array.isArray(input) || issue.code !== 'unrecognized_keys') return ''
+  const op = input[Number(issue.path[0])]?.op
+  const schema = agentOps.find((x) => x.shape.op.value === op)
+  if (!schema) return ''
+  const names =
+    issue.path.length === 1
+      ? Object.keys(schema.shape)
+      : op === 'track' && issue.path[1] === 'set'
+        ? Object.keys(controls)
+        : []
+  if (!names.length) return ''
+  const bad = issue.keys[0].toLowerCase().slice(0, 50)
+  const distance = (word: string) => {
+    let row = Array.from({ length: bad.length + 1 }, (_, i) => i)
+    for (const letter of word.toLowerCase()) {
+      const next = [row[0] + 1]
+      for (let j = 1; j <= bad.length; j++)
+        next.push(Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + Number(letter !== bad[j - 1])))
+      row = next
+    }
+    return row[bad.length]
+  }
+  const best = names.toSorted((a, b) => distance(a) - distance(b))[0]
+  const example =
+    op === 'project'
+      ? { op, bpm: 93.75 }
+      : op === 'track'
+        ? { op, track: 'lead', set: { volume: 0.7 } }
+        : op === 'module'
+          ? { op, id: 'synth', set: { cutoff: 1800 } }
+          : undefined
+  return (
+    (distance(best) <= Math.min(2, Math.floor(bad.length / 2)) ? ' Did you mean ' + best + '?' : '') +
+    ' Allowed fields: ' +
+    names.join(', ') +
+    (example ? '. Example ' + JSON.stringify(example) : '')
+  )
+}
 function read<T>(schema: z.ZodType<T>, input: unknown, label: string): T {
   const result = schema.safeParse(input)
   if (result.success) return result.data
   const { path, message } = result.error.issues[0]
-  throw new Error([label, ...path].join('.') + ': ' + message)
+  throw new Error(
+    [label, ...path].join('.') +
+      ': ' +
+      message +
+      (label === 'edits' ? editHint(input, result.error.issues[0]) : ''),
+  )
 }
 
 function checkDuration(p: Project) {

@@ -196,6 +196,7 @@ export function Modal({
 }
 
 export function NumberField({
+  precision = 0,
   value,
   min,
   max,
@@ -206,6 +207,7 @@ export function NumberField({
   min: number
   max: number
   label: string
+  precision?: number
   save: (v: number) => void
 }) {
   const [val, setVal] = useState(String(value))
@@ -216,7 +218,7 @@ export function NumberField({
       type="number"
       min={min}
       max={max}
-      step={1}
+      step={precision ? 'any' : 1}
       value={val}
       onFocus={(e) => e.target.select()}
       onChange={(e) => setVal(e.target.value)}
@@ -229,7 +231,7 @@ export function NumberField({
         }
       }}
       onBlur={(e) => {
-        const n = clamp(Math.round(+e.target.value) || value, min, max)
+        const n = clamp(Number((+e.target.value).toFixed(precision)) || value, min, max)
         setVal(String(n))
         if (n !== value) save(n)
       }}

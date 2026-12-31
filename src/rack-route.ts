@@ -89,6 +89,7 @@ export class RackRoute {
     buffers: Map<string, AudioBuffer>,
     l?: Lane,
     vca?: Lane,
+    states?: import('./stage-dsp.ts').SeekStates,
   ) {
     const blocks = segments(chain)
     const signature = JSON.stringify(
@@ -154,7 +155,7 @@ export class RackRoute {
         s.wet.gain.setTargetAtTime(amount, Math.max(0, time - 0.01), 0.002)
         s.dry.gain.setTargetAtTime(1 - amount, Math.max(0, time - 0.01), 0.002)
       }
-      r.set(b.fx, clock, time, offset, s ? undefined : l, s ? undefined : vca)
+      r.set(b.fx, clock, time, offset, s ? undefined : l, s ? undefined : vca, states)
     }
   }
   dispose() {

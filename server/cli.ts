@@ -14,13 +14,27 @@ const usage = `node --import tsx server/cli.ts <command>
   modules [kind]                        List modules or get one module's ports and parameters
   listen <revision> [--propose|--preview|--compare] [--export] [--target -16] [--ceiling -1.5] [--passes 0..3] [--focus bass]
                                        Measure, adjust and re-render. No session writes without --propose.
-  render <revision> [preview]           Export current project or draft to artifacts/
+  timeline [bars]                       Empty band timeline as a production edit (1–1024 bars, default 8)
+  render <revision> [preview] [--game] [--intro 2] [--tail 4] [--out folder]
+                                       WAV with levels, or game ZIP. Intro in bars, tail in seconds.
 
-edits = a JSON array, its file path, or - for stdin. Steps are absolute sixteenths (0–127).
+edits = a JSON array, its file path, or - for stdin. Pattern steps 0–127. Timeline in sixteenths up to 16384 steps in 4/4, subject to a 20-minute limit.
 Read again after a conflict. Browser playback requires a click on Play first.`
 
 async function main([command, arg, data, ...rest]: string[]) {
   if (!command || ['help', '--help', '-h'].includes(command)) return usage
+  if (command === 'timeline') {
+    const bars = Number(arg ?? 8)
+    if (data || !Number.isInteger(bars) || bars < 1 || bars > 1024) throw Error(usage)
+    const { makeLane, makeClip } = await import('../src/production.ts')
+    const lanes = (['rustykit', 'pickedbass', 'archtop', 'feltkeys'] as const).map((id, i) => ({
+      ...makeLane(id),
+      pan: [0, 0, -0.55, 0.45][i],
+      volume: 0.72,
+      clips: [{ ...makeClip(0, bars * 16), localNotes: true }],
+    }))
+    return [{ op: 'production', value: { master: [], timeline: { bars, lanes } } }]
+  }
   if (command === 'read' && arg === undefined) return readSession()
   if (command === 'template' && arg === 'chamber' && !data)
     return (await import('../src/chamber.ts')).chamberPatch()
@@ -79,9 +93,28 @@ async function main([command, arg, data, ...rest]: string[]) {
       const { listen, listenSchema } = await import('./render.ts')
       return listen(listenSchema.parse(opts), author)
     }
-    case 'render':
-      if (rest.length || (data !== undefined && data !== 'preview')) throw Error(usage)
-      return (await import('./render.ts')).bounce(revision, data === 'preview')
+    case 'render': {
+      const flags = data == null ? [] : [data, ...rest]
+      const game: { introBars?: number; tailSeconds?: number } = {}
+      let zip = false,
+        out: string | undefined,
+        preview = false
+      while (flags.length) {
+        const f = flags.shift()
+        if (f === 'preview' || f === '--preview') preview = true
+        else if (f === '--game') zip = true
+        else if (f === '--out' && flags[0]) out = flags.shift()
+        else if (f === '--intro' && flags.length) game.introBars = Number(flags.shift())
+        else if (f === '--tail' && flags.length) game.tailSeconds = Number(flags.shift())
+        else throw Error(usage)
+      }
+      if (!zip && Object.keys(game).length) throw Error('Use --game with --intro or --tail')
+      return (await import('./render.ts')).bounce(revision, preview, {
+        game: zip ? game : undefined,
+        out,
+        progress: (n, line) => console.error(n + '% ' + line),
+      })
+    }
     case 'apply':
     case 'propose': {
       if (!data) throw new Error(usage)

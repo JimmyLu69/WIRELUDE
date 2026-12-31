@@ -31,12 +31,16 @@ export class StemStream {
   private stagger = ((stripe++ * 53) % 128) * 0.003
   private scheduledUntil = 0
   private extra = false
+  private stableWindows = 0
+  private maxSourceFrames = 0
   metrics() {
     const times = this.times.toSorted((a, b) => a - b)
     return {
       p95: times[Math.ceil(times.length * 0.95) - 1] ?? 0,
       p99: times[Math.ceil(times.length * 0.99) - 1] ?? 0,
       worst: this.worst,
+      maxSourceSeconds: this.maxSourceFrames / rate,
+      maxSourceBytes: this.maxSourceFrames * 8,
       margin: Number.isFinite(this.anchorMargin) ? this.anchorMargin : null,
       late: this.missCount,
       errors: this.failures,
@@ -88,6 +92,9 @@ export class StemStream {
         patternCache: this.patterns,
         lane: this.lane,
         rawLane: true,
+        onVoice: (n) => {
+          this.maxSourceFrames = Math.max(n, this.maxSourceFrames)
+        },
         window: { start, frames },
       }).then((b) => {
         // Window edge fades are applied exactly once, before publishing the PCM.
@@ -120,6 +127,17 @@ export class StemStream {
       this.worst = Math.max(this.worst, ms)
       this.cost = Math.max(this.cost * 0.75, ms / 1000)
       if (this.cost > 0.75) this.extra = true
+      // Increase look-ahead under load, then release the extra PCM after recovery.
+      if (!found) {
+        const elapsed = (performance.now() - begin) / 1000
+        if (elapsed > (0.3 * this.duration) / this.count) {
+          this.extra = true
+          this.stableWindows = 0
+        } else if (this.extra && elapsed < (0.1 * this.duration) / this.count && ++this.stableWindows >= 8) {
+          this.extra = false
+          this.stableWindows = 0
+        }
+      }
       this.stats.windows++
       return b
     })
@@ -139,9 +157,9 @@ export class StemStream {
       if (attempt.status === 'fulfilled') this.primed.set(slots[j], attempt.value)
     })
   }
-  start(input: AudioNode, time: number, pos: number, offlineUntil = 0) {
+  start(input: AudioNode, time: number, pos: number, offlineUntil = 0, warm = false) {
     this.fader.connect(input)
-    this.fader.gain.setValueAtTime(0, time)
+    this.fader.gain.setValueAtTime(warm ? 1 : 0, time)
     this.fader.gain.linearRampToValueAtTime(1, time + 0.008)
     this.anchor = time - pos
     return this.schedule(this.slot(pos), time, offlineUntil)
@@ -180,6 +198,7 @@ export class StemStream {
       if (t > due + 0.001) {
         this.stats.late++
         this.missCount++
+        this.stableWindows = 0
         this.extra = true
       }
       if (b && this.fault && t < end) {

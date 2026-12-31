@@ -204,6 +204,30 @@ export function createFrameTracker(rate: number, createdAtFrame = 0) {
   return { counts, observe }
 }
 
+// Flag isolated, large, immediately reversing excursions. This is a digital
+// diagnostic, not proof of a speaker fault. Keep only two samples per channel.
+export function transientCounter() {
+  const last = new Float32Array(2),
+    older = new Float32Array(2)
+  let total = 0
+  return (x: Float32Array | undefined, ch: number) => {
+    if (!x) {
+      last[ch] = older[ch] = 0
+      return total
+    }
+    let a = older[ch],
+      b = last[ch]
+    for (let i = 0; i < x.length; i++) {
+      const c = x[i]
+      if (Math.abs(b - a) > 0.6 && Math.abs(c - b) > 0.6 && Math.abs(c - a) < 0.1) total++
+      a = b
+      b = c
+    }
+    older[ch] = a
+    last[ch] = b
+    return total
+  }
+}
 const guardProgram = () => `
 const __name = (f) => f
 const createGuard = (${createGuard.toString()})
@@ -213,6 +237,7 @@ class Guard extends AudioWorkletProcessor {
     super()
     this.pairs = [createGuard(sampleRate)]
     this.count = 0
+    this.detect=(${transientCounter.toString()})()
     this.clock = createFrameTracker(sampleRate, options.processorOptions.createdAtFrame)
     this.port.onmessage=({data})=>{
       if(data==='arm'){
@@ -228,6 +253,8 @@ class Guard extends AudioWorkletProcessor {
     const out = outputs[0], n = out[0].length
     const gaps=this.clock.counts.gaps
     this.clock.observe(currentFrame, n)
+    this.detect(inputs[0][0],0)
+    const spikes=this.detect(inputs[0][1],1)
     if(this.capture){
      const [l,r]=this.capture,size=l.length
      for(let i=0;i<n;i++){
@@ -256,7 +283,7 @@ class Guard extends AudioWorkletProcessor {
         state.reductionDb=Math.max(p.reductionDb,state.reductionDb)
         state.overloads+=p.overloads
       }
-      this.port.postMessage({truePeak:state.truePeak,reductionDb:state.reductionDb,overloads:state.overloads,...this.clock.counts})
+      this.port.postMessage({spikes,truePeak:state.truePeak,reductionDb:state.reductionDb,overloads:state.overloads,...this.clock.counts})
       this.count = 0
     }
     return true
@@ -273,6 +300,7 @@ export type OutputMeter = {
   gaps: number
   clockResyncs: number
   frameDiscontinuities: number
+  spikes?: number
   underruns?: number
   underrunMs?: number
   baseMs?: number
@@ -361,6 +389,7 @@ export function protectMonitor(ctx: AudioContext, source: AudioNode, destination
         status.gaps = data.gaps
         status.clockResyncs = data.clockResyncs
         status.frameDiscontinuities = data.frameDiscontinuities
+        status.spikes = data.spikes
       }
       node.onprocessorerror = () => {
         if (attached === node) fallback()

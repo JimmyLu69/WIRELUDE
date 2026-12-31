@@ -39,6 +39,12 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
     )
   const buffer = (await decoded.get(id))!
   const rows = catalog[id] as Zone[]
+  const zones = new Map<string, Zone[]>()
+  for (const row of rows) {
+    const key = [row[0], row[1], row[3]].join('-')
+    if (!zones.has(key)) zones.set(key, [])
+    zones.get(key)!.push(row)
+  }
   const counters = new Map<string, number>()
   const roots = Array.from(new Set(rows.map((r) => r[0])))
   const hats: GainNode[] = []
@@ -66,16 +72,16 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
               ? v * 0.56
               : v
     const gate = kit ? 4 : length + (piano ? (h.damper ?? lane.pedal * 1.75) : 0)
-    if (kit && [42, 44, 46].includes(root)) {
+    if (kit && t >= 0 && [42, 44, 46].includes(root)) {
       for (const gain of hats) gain.gain.setTargetAtTime(0, t, 0.006)
       hats.length = 0
     }
     const mix = (mic: string, l: number, gain: number, off = false) => {
       if (gain < 0.0001) return
-      const matches = rows.filter((z) => z[0] === root && z[1] === l && z[3] === mic)
-      if (!matches.length) return
-      const key = [root, l, mic].join('-'),
-        seq = counters.get(key) ?? 0
+      const key = [root, l, mic].join('-')
+      const matches = zones.get(key)
+      if (!matches?.length) return
+      const seq = counters.get(key) ?? 0
       counters.set(key, seq + 1)
       if (t < 0) return
       const [, , , , start, count] = matches[seq % matches.length]
@@ -115,9 +121,16 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
       }
       const level = 10 ** ((h.trimDb ?? 0) / 20) * gain * 0.54 * v ** 0.84
       amp.gain.value = kit && mic === 'overhead' && lane.phaseFlip ? -level : level
-      if (!kit && !off && previous && h.connected && style === 'legato') {
+      if (
+        !kit &&
+        !off &&
+        previous &&
+        h.connected &&
+        (style === 'legato' || (lane.touch && ['hammer', 'pull', 'slide'].includes(style)))
+      ) {
         amp.gain.setValueAtTime(0, when)
-        amp.gain.linearRampToValueAtTime(level, when + Math.min(gate * 0.35, 0.024))
+        const ramp = style === 'hammer' ? 0.009 : style === 'pull' ? 0.016 : style === 'slide' ? 0.035 : 0.024
+        amp.gain.linearRampToValueAtTime(level, when + Math.min(gate * 0.35, ramp))
       }
       if (!off) amp.gain.setTargetAtTime(0, when + gate, style === 'mute' ? 0.013 : piano ? 0.086 : 0.044)
       if (kit && (root === 44 || root === 46)) hats.push(amp)
@@ -161,6 +174,7 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
       } else amp.connect(destination)
       // Duration is in source frames, even while a slide changes playback speed.
       src.start(when, start / sr, count / sr)
+      if (ctx.length > ctx.sampleRate * 10 && !h.expression?.length) src.onended = () => amp.disconnect()
     }
     const layer = 1 + Math.min(layers - 1, vel * layers - 0.5)
     const lo = Math.max(1, Math.floor(layer)),

@@ -271,6 +271,7 @@ export function createHandler(directory: string, web?: RequestListener, harness?
               economy: z.boolean().optional(),
               incidentCount: z.number().int().optional(),
               frameDiscontinuities: z.number().optional(),
+              spikes: z.number().optional(),
               incidents: z
                 .array(
                   z

@@ -108,9 +108,14 @@ export function scopedClauses(raw: string) {
     )
     let prefix = ''
     return clauses.map((s) => {
-      const next = s.match(
-        /^(?:(?:只(?:把|给|改)?|仅|把|在|从|從|only\s+|in\s+|from\s+)\s*)*(第\s*[\d一二三四五六七八九十两兩]+(?:到第?[\d一二三四五六七八九十两兩]+)?小[节節](?:开始|開始|起)?|bars?\s+[\da-z]+(?:-[\da-z]+)?\b)/i,
+      const relative = s.match(
+        /^(?:in\s+|only\s+|只在|在)?((?:(?:the\s+)?(?:first|last|final)\s+(?:[\da-z]+\s+)?bars?\b|(?:最后|最後|开头|開頭|前|后|後)\s*[\d一二三四五六七八九十两兩]*\s*小[节節]|第[\d一二三四五六七八九十两兩]+小[节節](?:[、和与及]第?[\d一二三四五六七八九十两兩]+小[节節])+|bars?\s+\d+(?:\s+(?:and|&)\s+(?:bar\s+)?\d+)+))/i,
       )
+      const next =
+        relative ??
+        s.match(
+          /^(?:(?:只(?:把|给|改)?|仅|把|在|从|從|only\s+|in\s+|from\s+)\s*)*(第\s*[\d一二三四五六七八九十两兩]+(?:到第?[\d一二三四五六七八九十两兩]+)?小[节節](?:开始|開始|起)?|bars?\s+[\da-z]+(?:-[\da-z]+)?\b)/i,
+        )
       if (
         /不要|别|別|不动|不改|不变|保留|保[护護]|\b(?:leave|protect|preserve|keep|never|do not|don['’]t|unchanged|alone|intact)\b/i.test(
           s,
@@ -143,10 +148,14 @@ export function bindClauses(clauses: string[]) {
   }
   return items
 }
+import { parseSettings } from './slot-parameters.ts'
 export function mixRequest(s: string): Passage['mixer'] {
   const level = s.match(/(\d+(?:\.\d+)?)\s*%/)
   const amount = Number(level?.[1] ?? 0) / 100
-  if (amount > 1) throw Error('Use 0–100%')
+  const absoluteWidth =
+    /立体声宽度|\bstereo width\b/i.test(s) &&
+    /(?:设为|设置为|设成|调到|设到|調到|为|\bto\b|\bat\b|\bset\b|\bmake\b|width\s*\d)/i.test(s)
+  if (amount > (absoluteWidth ? 2 : 1)) throw Error('Use 0–100%')
   const remove =
     /取消(?:.*?静音|.*?靜音)|撤销|移除|关掉|关闭|關閉|關掉|去掉|去除|拿掉|禁用|旁通|\b(?:unmute|remove|disable|bypass|turn off|switch off|off|without|no reverb|no delay)\b/i.test(
       s,
@@ -157,6 +166,12 @@ export function mixRequest(s: string): Passage['mixer'] {
     )
   const slot = s.match(/(?:插槽|效果器|\b(?:slot|insert))\s*#?\s*(\d+)/i)
   if (slot) {
+    const settings = parseSettings(s)
+    if (settings) {
+      if (remove || reducing || +slot[1] < 1 || +slot[1] > 24 || /\bwet\b|湿声|\bby\s+\d/i.test(s))
+        throw Error('Set absolute insert parameters separately from wet amounts')
+      return { kind: 'insert', amount: 1, slot: +slot[1] - 1, settings }
+    }
     if (
       remove ||
       reducing ||
@@ -195,13 +210,28 @@ export function mixRequest(s: string): Passage['mixer'] {
   }
   const kind = kinds[0]
   if (remove) throw Error('Choose the existing automation or insert to remove. No effect added.')
+  if (kind === 'width' && absoluteWidth && level) return { kind, amount: amount - 1 }
   if (kind === 'width' && (reducing || /[-−]\s*\d+(?:\.\d+)?\s*%/.test(s)))
     return { kind, amount: -(level ? amount : 0.25) }
   if (kind === 'filter' && /(?:hz|赫兹|赫茲)/i.test(s)) {
-    const hz = s.match(/(?<![-−.\d])(\d+(?:\.\d+)?)\s*(k|千)?(?:hz|赫兹|赫茲)/i)
-    const frequency = hz ? Number(hz[1]) * (hz[2] ? 1000 : 1) : 0
-    if (level || frequency < 20 || frequency > 20000 || /(?:by\s+\d|降低|升高|减少|增加)/i.test(s))
+    const values = [...s.matchAll(/(?<![-−.\d])(\d+(?:\.\d+)?)\s*(k|千)?(?:hz|赫兹|赫茲)/gi)].map(
+      (x) => Number(x[1]) * (x[2] ? 1000 : 1),
+    )
+    if (
+      !values.length ||
+      values.some((x) => x < 20 || x > 20000) ||
+      level ||
+      values.length > 2 ||
+      /(?:\bby\s+\d|提高|降低|升高|减少|增加|加上|减去)/i.test(s)
+    )
       throw Error('Choose an absolute cutoff between 20 and 20000 Hz')
+    const frequency = values.at(-1)!
+    if (values.length === 2 && !/调到|调至|改为|改到|升至|降至|扫到|掃到|到|\bto\b/i.test(s))
+      throw Error('Choose one destination frequency')
+    if (/扫频|掃頻|渐变|\b(?:sweep|ramp)\b/i.test(s)) {
+      if (values.length !== 2) throw Error('Supply both cutoff frequencies for a sweep')
+      return { kind, amount: 1, frequency, startHz: values[0] }
+    }
     return { kind, amount: 1, frequency }
   }
   if (reducing || /[-−]\s*\d+(?:\.\d+)?\s*%|\d\s*(?:ms|khz|hz|毫秒|赫兹|秒)/i.test(s))
@@ -215,9 +245,19 @@ export function mixRequest(s: string): Passage['mixer'] {
   return { kind, amount: kind === 'mute' ? 1 : level ? amount : kind === 'room' ? 0.18 : 0.25 }
 }
 export function checkInstruction(s: string, o: Passage, p: Project) {
-  if ((o.direction === 'denser' || o.direction === 'sparser') && !o.parts?.length && !o.targetLane) {
+  const variation = /\b(?:variations?|vary|versions?|rewrite|redo)\b|变奏|變奏|变化/i.test(s)
+  const joined = /\band\s+(?:the\s+)?[a-z]+|[和与及、]/i.test(s)
+  if (
+    !o.targetLane &&
+    (!o.parts?.length || joined) &&
+    (o.direction === 'denser' || o.direction === 'sparser' || variation)
+  ) {
     const unknown = s
       .toLowerCase()
+      .replace(
+        /\b(?:kick|open|closed|drums?|snare|hi[- ]?hats?|bass|lead|main|melody|strings|pads?|give|add|create|generate|write|another|different|new|some|me|variations?|vary|versions?|rewrite|redo|and|of|for|with|only|final|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen)\b|底鼓|军鼓|踩镲|开镲|闭镲|鼓组|鼓|贝斯|铺底|主旋律|旋律|变奏|變奏|变化|版本|一些|想要|生成|来点|来|多点|加点|三个|个|和|都|与|及|、|只改/g,
+        '',
+      )
       .replace(
         /(?:第|前|后|最后)?[\d一二三四五六七八九十两兩]+(?:到第?[\d一二三四五六七八九十两兩]+)?小[节節]|主歌|副歌|桥段|前奏|尾奏|整首|全曲|整体|所有声部|编曲|密一点|更密|稀一点|更稀|密集|加密|精简|简化|稀疏|少一点|节奏|把|让|请|变得|更|的|在|给|再/g,
         '',

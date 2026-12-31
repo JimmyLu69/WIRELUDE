@@ -58,6 +58,38 @@ export function features(a: Project, b: Project) {
       active.add(lane.source + (lane.room > before.room ? ' · room +' : ' · room −'))
     if (before && before.bank?.name !== lane.bank?.name && lane.bank)
       active.add(lane.source + ' · ' + lane.bank.name)
+    for (const [i, m] of (lane.moves ?? []).entries()) {
+      if (JSON.stringify(before?.moves?.[i]) === JSON.stringify(m)) continue
+      const colour = m.frequency
+        ? m.frequency >= 5000
+          ? ' · bright'
+          : ' · dark'
+        : m.kind === 'width'
+          ? m.amount > 0
+            ? ' · wide'
+            : ' · narrow'
+          : m.kind === 'pan'
+            ? m.amount > 0
+              ? ' · right'
+              : ' · left'
+            : ''
+      active.add(lane.source + ' · ' + m.kind + colour)
+    }
+    if (before)
+      for (const key of [
+        'touch',
+        'human',
+        'pedal',
+        'bowSpeed',
+        'breathPressure',
+        'palm',
+        'ensemble',
+      ] as const) {
+        const was = before[key],
+          now = lane[key]
+        if (now != null && now !== was)
+          active.add(lane.source + ' · ' + key + ((was ?? 0) < now ? ' +' : ' −'))
+      }
     for (const [i, f] of lane.chain.entries()) {
       const prev = before?.chain[i]
       if (!f.bypass && f.kind === prev?.kind && prev.amount !== f.amount)

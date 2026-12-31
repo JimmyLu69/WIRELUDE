@@ -232,6 +232,7 @@ export function acousticTrace(notes: PerformanceNote[], lane: Lane, dt: number, 
     })
   })
 }
+export const breathGap = 0.18
 export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
   let seed = 3457,
     slot = 0,
@@ -309,7 +310,7 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
     )
     const last = sorted[i - 1]
     const gap = last ? (n.step - last.step - last.length) * dt : Infinity
-    const inhale = wind && (gap > 0.18 || t - breathStart >= (lane.breathSeconds ?? 6))
+    const inhale = wind && (gap > breathGap || t - breathStart >= (lane.breathSeconds ?? 6))
     if (inhale) breathStart = t
     const piano = lane.source === 'piano' || lane.source === 'feltkeys'
     if (piano || lane.source === 'modalKeys') v *= 1 - 0.36 * (lane.softPedal ?? 0)
@@ -371,12 +372,30 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
       expression: n.expression?.map((e) => ({ ...e, at: e.at * dt })).sort((a, b) => a.at - b.at),
     }
   })
+  if (touch && ['piano', 'feltkeys'].includes(lane.source)) {
+    // A restrike catches the same string. Release the old damper tail without
+    // cutting simultaneous attacks or changing the written key duration.
+    const next = new Map<number, number>()
+    for (let i = hits.length - 1; i >= 0; i--) {
+      const h = hits[i],
+        at = next.get(h.pitch)
+      if (at != null && at > h.t && h.damper != null)
+        h.damper = Math.min(h.damper, Math.max(0, at - h.t - h.length + 0.025))
+      next.set(h.pitch, h.t)
+    }
+  }
   for (let i = 1; i < hits.length; i++) {
     const n = hits[i],
       prev = hits[i - 1],
       span = n.t - prev.t
     if (span <= 0) continue
-    if (n.connected) prev.length = Math.min(prev.length + 0.14, span + 0.012)
+    if (n.connected) {
+      const interval = Math.abs(n.pitch - prev.pitch)
+      const overlap = touch && bowing ? 0.012 + touch * 0.03 * Math.max(0, 1 - interval / 12) : 0.012
+      prev.length = Math.min(prev.length + 0.14, span + overlap)
+      if (touch && strings && ['hammer', 'pull'].includes(n.style))
+        n.v *= 1 - touch * (n.style === 'hammer' ? 0.12 : 0.2)
+    }
     if (n.inhale) prev.length = Math.max(0.015, Math.min(prev.length, span - 0.075))
   }
   // Expand articulations in source time, before allocating voices and slicing
@@ -689,18 +708,45 @@ export async function renderPlayer(
       src.stop(t + gate + 0.18)
     }
   }
+  // Schedule a bounded number of future real-sample voices. An offline
+  // context otherwise scans every idle gain/filter at every render quantum.
+  let rendering: Promise<AudioBuffer> | undefined
+  let boundary = 4
+  const batch =
+    live &&
+    frames > rate * 10 &&
+    notesWithTime.length > 24 &&
+    lane.source !== 'feltkeys' &&
+    typeof ctx.suspend === 'function'
   const turns = new Map<number, number>()
+  const chokes = new Map<number, number>()
+  if (lane.source === 'drumRoom') {
+    let next: number | undefined
+    for (let i = notesWithTime.length - 1; i >= 0; i--) {
+      const h = notesWithTime[i]
+      if (h.pitch === 42) next = h.t
+      if (h.pitch === 46 && next != null) chokes.set(i, next)
+    }
+  }
   try {
     for (const [i, h] of notesWithTime.entries()) {
       const { index, turn, n, count, bowed, down, pressure, amplitude } = planTake(lane, h, turns)
       const { pitch, t, v, style } = h
       trim = 10 ** ((h.trimDb ?? 0) / 20)
-      if (t < 0) {
+      const resumeStroke = t < 0 && bowed && style === 'tremolo' && t + h.length > 0 && n > 1
+      if (t < 0 && !resumeStroke) {
         previous = pitch
         live?.(h, previous)
         continue
       }
       if (t >= frames / rate) continue
+      if (batch && t >= boundary) {
+        const paused = ctx.suspend(boundary - 0.08)
+        if (!rendering) rendering = ctx.startRendering()
+        else await ctx.resume()
+        await paused
+        boundary = t + 4
+      }
       if (trim === 0 && !lane.bank) {
         live?.(h, h.connected ? previous : 0)
         previous = pitch
@@ -748,7 +794,7 @@ export async function renderPlayer(
           h.bowDown ? -0.12 : 0.12,
         )
       }
-      if (touch && !lane.bank) {
+      if (touch && !lane.bank && !resumeStroke) {
         // Mechanical sounds follow the performance plan, with stable seeds across windows.
         const piano = ['piano', 'feltkeys', 'modalKeys'].includes(lane.source)
         const pluck = [
@@ -861,9 +907,11 @@ export async function renderPlayer(
           player.output!.connect(air)
           patches.set(key, player)
         }
-        for (let k = 0; k < n; k++) {
+        const firstStroke = resumeStroke ? Math.max(0, Math.ceil((-t * n) / duration)) : 0
+        for (let k = firstStroke; k < n; k++) {
           const at = t + (k * duration) / n,
             amp = amplitude(k)
+          if (at >= frames / rate) break
           const gate = (duration / n) * (style === 'spiccato' ? 0.58 : n === 1 || index === 15 ? 1 : 0.76)
           for (let player = 0; player < count; player++) {
             const spread = count <= 1 ? 0 : player / (count - 1) - 0.5
@@ -905,11 +953,8 @@ export async function renderPlayer(
         allocated += Math.min(frames / rate - t, h.length + 0.48) * rate
         if (allocated > 48e6) throw Error('Split this dense performance into shorter clips')
         const b = model(ctx, lane, h, h.connected ? previous : 0, 2314 + i * 197)
-        const close =
-          lane.source === 'drumRoom' && pitch === 46
-            ? notesWithTime.slice(i + 1).find((n) => n.pitch === 42 && n.t >= t)
-            : undefined
-        const choke = close ? Math.max(0.001, close.t - t) : undefined
+        const close = chokes.get(i)
+        const choke = close == null ? undefined : Math.max(0.001, close - t)
         play(b, t, lane.source === 'drumRoom' ? (lane.closeMic ?? 1) : 1, 0, 1, choke)
         if (lane.source === 'drumRoom') {
           const side = pitch > 40 ? 0.5 : -0.38
@@ -964,7 +1009,8 @@ export async function renderPlayer(
         air.connect(mode).connect(level).connect(ctx.destination)
       }
     }
-    const out = await ctx.startRendering()
+    if (rendering) await ctx.resume()
+    const out = await (rendering ?? ctx.startRendering())
     if (lane.room > 0) processEffect(out, { kind: 'reverb', amount: lane.room })
     return out
   } finally {

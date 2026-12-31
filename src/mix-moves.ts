@@ -1,3 +1,4 @@
+import { sameSettings } from './slot-parameters.ts'
 import { partFor } from './brief-rules.ts'
 import type { Edit, Project, TrackId } from './types.ts'
 import { type Lane, type MixMove, sourceNotes, clipTrackNotes } from './production.ts'
@@ -65,8 +66,12 @@ export function automate(p: Project, o: Passage): Edit[] {
   }
   if (m.kind === 'insert') {
     const fx = l.chain[m.slot!]
-    if (l.source === 'mix' || !fx || fx.bypass || fx.amount === m.amount || m.keys?.length)
+    if (l.source === 'mix' || !fx || fx.bypass || (!m.settings && fx.amount === m.amount) || m.keys?.length)
       throw Error('Choose one active insert on a dedicated instrument lane')
+    if (m.settings) {
+      if (!fx.amount) throw Error('Set the insert wet amount above zero first')
+      o.mixer!.amount = m.amount = fx.amount
+    }
     m.processor = fx.kind
   }
   if (
@@ -81,7 +86,39 @@ export function automate(p: Project, o: Passage): Edit[] {
     )
   )
     throw Error('No selected drum hit in this passage')
-  ;(l.moves ??= []).push(m)
+  // Setting an absolute control replaces its value on this exact span and source.
+  const moves = (l.moves ??= [])
+  const index = moves.findLastIndex(
+    (a) =>
+      a.kind === m.kind &&
+      a.slot === m.slot &&
+      a.part === part &&
+      a.from === m.from &&
+      a.to === m.to &&
+      JSON.stringify(a.keys ?? []) === JSON.stringify(m.keys ?? []),
+  )
+  if (
+    index >= 0 &&
+    (m.frequency != null ||
+      m.kind === 'width' ||
+      m.kind === 'insert' ||
+      m.kind === 'pan' ||
+      m.kind === 'mute')
+  ) {
+    const old = moves[index]
+    if (m.kind === 'insert') {
+      if (m.settings) o.mixer!.amount = m.amount = old.amount
+      if (old.settings) o.mixer!.settings = m.settings = { ...old.settings, ...m.settings }
+    }
+    if (
+      old.frequency === m.frequency &&
+      old.startHz === m.startHz &&
+      old.amount === m.amount &&
+      sameSettings(old.settings, m.settings)
+    )
+      throw Error('Already set on this passage. No changes made.')
+    moves[index] = m
+  } else moves.push(m)
   return [{ op: 'production', value: production }]
 }
 
@@ -211,7 +248,15 @@ export async function mixPassages(
           for (let c = 0; c < 2; c++) {
             const x = wet.getChannelData(c)
             let v = 0
-            for (let i = 0; i < x.length; i++) x[i] = v += alpha * (x[i] - v)
+            for (let i = 0; i < x.length; i++) {
+              let a = alpha
+              if (move.startHz && move.frequency) {
+                const f = move.startHz * (move.frequency / move.startHz) ** ((i + first - lo) / (hi - lo))
+                const w = 1 - Math.cos(2 * Math.PI * Math.min(0.5, f / rate))
+                a = Math.sqrt(w * w + 2 * w) - w
+              }
+              x[i] = v += a * (x[i] - v)
+            }
           }
         } else
           processEffect(

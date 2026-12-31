@@ -264,6 +264,51 @@ export function sourceWindow(c: Clip, start: number, end: number) {
   const to = Math.min(16384, c.offset + Math.min(c.length, end - c.at) / c.stretch)
   if (from < to) return { from, to }
 }
+// Optional performance continuity across plain adjacent note clips. Keep the
+// editable sources separate and respect splits, fades, linked patterns and rests.
+export function performanceClips(lane: Lane) {
+  if (
+    !lane.continuePhrase ||
+    lane.source === 'mix' ||
+    lane.source === 'group' ||
+    IDS.some((id) => id === lane.source)
+  )
+    return lane.clips
+  const out: Clip[] = []
+  const simple = (c: Clip) =>
+    c.localNotes &&
+    !c.samples.length &&
+    !c.fadeIn &&
+    !c.fadeOut &&
+    !c.trimHead &&
+    !c.trimTail &&
+    !c.offset &&
+    !c.reverse &&
+    c.stretch === 1
+  let count = 0
+  for (const c of lane.clips.toSorted((a, b) => a.at - b.at)) {
+    const prev = out.at(-1)
+    if (
+      prev &&
+      simple(prev) &&
+      simple(c) &&
+      prev.at + prev.length === c.at &&
+      prev.gain === c.gain &&
+      prev.notes.length + c.notes.length <= 8192 &&
+      count < 128 &&
+      !prev.notes.some((n) => n.step + n.length > prev.length)
+    ) {
+      const shift = prev.length
+      prev.notes.push(...c.notes.map((n) => ({ ...n, step: n.step + shift })))
+      prev.length += c.length
+      count++
+    } else {
+      out.push({ ...c, notes: c.notes.slice() })
+      count = 1
+    }
+  }
+  return out
+}
 // Reconstruct contiguous regions for analysis only. A cut is not a second attack.
 export function analyticalClips(lane: Lane) {
   const clips: Clip[] = []
@@ -347,6 +392,22 @@ export function replaceRegion(p: Project, edit: RegionEdit) {
   c.notes = notes
   c.localNotes = true
 }
+import { compatible } from './slot-parameters.ts'
+const insertSettings = processorSchema
+  .innerType()
+  .pick({
+    gain: true,
+    frequency: true,
+    q: true,
+    threshold: true,
+    ratio: true,
+    attack: true,
+    release: true,
+    decay: true,
+    at: true,
+    depth: true,
+  })
+  .strict()
 const moveSchema = z
   .object({
     kind: z.enum(['mute', 'pan', 'room', 'saturation', 'gain', 'delay', 'filter', 'width', 'insert']),
@@ -356,6 +417,8 @@ const moveSchema = z
     to: number(0, 65536),
     amount: number(-48, 18),
     frequency: number(20, 20000).optional(),
+    startHz: number(20, 20000).optional(),
+    settings: insertSettings.optional(),
     part: z.enum(IDS),
     keys: z.array(z.number().int().min(0).max(127)).max(32).optional(),
   })
@@ -363,10 +426,12 @@ const moveSchema = z
   .refine(
     (m) =>
       m.to > m.from &&
+      (!m.settings || m.kind === 'insert') &&
       (m.kind === 'insert'
         ? m.slot != null && m.processor != null && !m.keys
         : m.slot == null && m.processor == null) &&
       (m.frequency == null || m.kind === 'filter') &&
+      (m.startHz == null || !!m.frequency) &&
       (m.kind === 'gain' ||
         (m.amount >= (m.kind === 'pan' || m.kind === 'width' ? -1 : 0) && m.amount <= 1)) &&
       (!m.keys?.length || m.part === 'drums'),
@@ -392,6 +457,7 @@ const laneSchema = z
     style: z.enum(styles),
     human: unit,
     touch: unit.optional(),
+    continuePhrase: z.boolean().optional(),
     closeMic: unit.optional(),
     ensemble: number(1, 8).int().optional(),
     resonance: unit.optional(),
@@ -487,6 +553,8 @@ export const productionSchema = z
         if (m.to > limit) fail('Automation beyond the song')
         if (m.kind === 'insert' && (l.source === 'mix' || l.chain[m.slot!]?.kind !== m.processor))
           fail('Remove the insert automation before changing the slot')
+        if (m.settings && (!l.chain[m.slot!] || !compatible(l.chain[m.slot!], m.settings)))
+          fail('Unsupported insert parameter')
       }
     if (limit > 16384) fail('The score exceeds 16384 steps')
     if (timeline?.changes?.some((x, i, a) => x.bar >= timeline.bars || (i > 0 && x.bar <= a[i - 1].bar)))

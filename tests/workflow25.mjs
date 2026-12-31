@@ -85,7 +85,7 @@ try {
   await click('Boss')
   assert((await ui.locator('.wl-deck').last().innerText()).includes('Boss ·'))
   const dl = page.waitForEvent('download', { timeout: 25000 })
-  await click('Unity + Godot · ZIP')
+  await click('Unity + Godot + Unreal · ZIP')
   const zip = await dl,
     bytes = readFileSync(await zip.path())
   assert.equal(bytes.readUInt32LE(0), 0x04034b50)

@@ -915,6 +915,14 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
                         step={1}
                         save={(polyphony) => change({ polyphony: polyphony || undefined })}
                       />
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={!!l.continuePhrase}
+                          onChange={(e) => change({ continuePhrase: e.target.checked })}
+                        />
+                        {w('Connect adjacent phrases', '连续演奏相邻乐句')}
+                      </label>
                       <select
                         aria-label={w('Voice allocation', '声部分配')}
                         value={l.voiceMode ?? 'quietest'}

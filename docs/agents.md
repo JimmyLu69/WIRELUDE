@@ -1,5 +1,14 @@
 # WIRELUDE 本机 Agent 接入指南
 
+## 2.6.5 从草案到游戏循环
+
+- 先 `wirelude_read`，用同一修订号调用 `wirelude_plan` 和 `wirelude_music`。前者传 `brief`，后者传 `director`。输入 `auto` 或“自动创作”会根据工程里的重复、力度与乐句证据选择有界指令。核对返回的具体指令、保护范围、有效覆盖和各候选的差异。没有可分析的音符时，请明确给出素材。
+- 钢琴和大提琴各一轨时，可试“最后两小节让大提琴回应钢琴，保留原来的旋律动机，鼓不要动，最后两拍留白”。留白针对回应声部。副歌通过音符推测，识别不出时请用明确小节。先检查 `reading.context` 和 `verified.originalWords`，再决定是否用 `wirelude_propose` 暂存。只按用户选择保留。
+- 对已启用的参数均衡插槽，试 `Set piano slot 1 frequency 2 kHz gain -3 dB Q 1.2`。编号从 1 开始。效果器种类须匹配。只改湿声比例时单独发指令。检查回放与导出时，可依次选择源轨、插槽、Σ 总线合计和母带。
+- `wirelude_render` 的 `game` 留空时输出 WAV。显式传 `{"revision":12,"game":{"introBars":2,"tailSeconds":4}}` 导出游戏分层 ZIP。支持进度令牌。传 `preview:true` 导出待审稿，修订号必须来自刚读取的会话。请向用户说明分层不包含组和母带效果。
+
+[完整流程与限制](2.6.5.md)
+
 ## 2.6.4 按实际修改验收
 
 - 试试「第八小节之后不要改动，鼓密一点」和「第 5 到 8 小节让底鼓更密，踩镲更稀」。核对实际变化所在的小节和鼓件。只要无法确定目标，就先从返回的轨道里选一个 `@[id]`。没有可定位的静音或效果时，取消和移除请求会停止。
@@ -239,7 +248,7 @@ node --import tsx server/cli.ts playback preview 64
 - 新建或修改连线时，先用 `wirelude_read` 取回完整 patch，再提交 `{"op":"patch","value":完整接线图}`。value 为 null 时清除画布并使用原四轨直通。整个图是一项审核决定。图里的音频可以影响锁定轨道听起来的效果，轨道锁只保护原轨数据。
 - 只调参数时用 `{"op":"module","id":"voice","set":{"cutoff":980}}`。ID 看当前工程，不能猜。将多次改动放在一个 `wirelude_propose` 批次里，若只改了旋钮，最多 24 个独立改动可以分开审核。更多改动作为一整张图审核。
 - 接线对象包含 from、to、port 和可选的 amount。port 对应目标插口，例如 audio、side、events、control 和 @cutoff。模块 id 以字母开头，限 32 字符。每个节点必须带 id、kind、x、y 和 params，未填写的参数按默认值补齐。
-- `wirelude_render` 输入 revision 和可选 preview。它通过已构建的单文件播放器，在断网的无头浏览器里导出 48 kHz WAV，并返回文件、时长、峰值与 RMS。文件写入项目的 artifacts 目录。使用默认主音量 80%，每次最多 20 分钟，不支持当前用户浏览器中的采样、麦克风和已连接的 VST3。外部 MIDI 输出不会录入。离线峰值不能衡量音乐品质。
+- `wirelude_render` 输入 revision 和可选 preview。它用已构建的播放器在断网的无头浏览器里导出 48 kHz WAV，返回文件、时长、峰值、RMS、综合响度、真峰值与声道相关度。默认写入仓库的 artifacts 目录。配置了 WIRELUDE_DATA_DIR 时输出保存在该数据目录的 artifacts 子目录。使用默认主音量 80%，每次最多 20 分钟，不支持当前用户浏览器中的采样、麦克风和已连接的 VST3。外部 MIDI 输出不会录入。离线峰值不能衡量音乐品质。
 
 单个模块的查询结果包含 `taps`。当这个数组非空时，连接可加 `tap` 选择输出。例如 `{"from":"router","tap":"Low","to":"bass","port":"events"}` 与 `{"from":"router","tap":"High","to":"lead","port":"events"}` 能让同一个 noteRouter 给两台合成器分配音区。省略 `tap` 时跟随节点面板的设置。audioMeter 接音频输入时透传原声，接控制输入时发送平滑后的 RMS。
 

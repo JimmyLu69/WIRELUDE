@@ -7,6 +7,7 @@ import { renderSong, songDuration } from './song-render.ts'
 import { renderStemBuffers } from './stemExport.ts'
 import type { Edit, Project, TrackId } from './types.ts'
 
+import { stereoAdvice } from './stereo-advice.ts'
 export type ListenOptions = {
   targetLufs?: number
   ceilingDb?: number
@@ -325,6 +326,7 @@ export async function listenMix(
     attempts,
     before,
     after: best.metrics,
+    stereoAdvice: stereoAdvice(p, best.metrics.correlation),
     sources: sources.sources,
     afterSources: afterSources.sources,
     truncated: sources.truncated || afterSources.truncated,

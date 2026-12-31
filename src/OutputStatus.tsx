@@ -115,6 +115,8 @@ export function OutputStatus({ engine }: { engine: Engine }) {
           )}
           <dt>{tr('Callback gaps')}</dt>
           <dd>{protectedMode ? gaps : '—'}</dd>
+          <dt>Δ PCM</dt>
+          <dd>{protectedMode ? (value.spikes ?? 0) : '—'}</dd>
           <dt>{tr('Clock resyncs')}</dt>
           <dd>{protectedMode ? value.clockResyncs : '—'}</dd>
         </dl>
@@ -187,7 +189,10 @@ export function OutputStatus({ engine }: { engine: Engine }) {
                       · PCM p95 {row.window.p95.toFixed(1)} / p99 {row.window.p99.toFixed(1)} ms · Δ{' '}
                       {row.window.margin?.toFixed(0) ?? '—'} ms · +{row.window.prepare} · ⚠{' '}
                       {row.window.errors} ↻ {row.window.recovered} · +{row.window.aheadMs} ms ·{' '}
-                      {(row.window.bytes / 1048576).toFixed(1)} MiB{' '}
+                      {(row.window.bytes / 1048576).toFixed(1)}
+                      {' MiB · PCM ≤ '}
+                      {row.window.maxSourceSeconds.toFixed(2)} s /{' '}
+                      {(row.window.maxSourceBytes / 1048576).toFixed(1)} MiB{' '}
                     </span>
                   )}
                   {row.reason && row.id !== 'Master' && <span> ❄ {row.reason} </span>}
