@@ -55,7 +55,10 @@ const ClipArt = memo(function ClipArt({ track }: { track: Track }) {
     </>
   )
 })
+import { word as studioWord } from './StudioTools.tsx'
 type ArrProps = {
+  timeline: () => void
+  reference: () => void
   project: Project
   selected: TrackId
   select: (t: TrackId) => void
@@ -75,6 +78,8 @@ type ArrProps = {
   canRedo: boolean
 }
 export function Arrangement({
+  timeline,
+  reference,
   project,
   selected,
   select,
@@ -112,6 +117,16 @@ export function Arrangement({
               Patch{project.patch && <small> · {project.patch.nodes.length}</small>}
             </button>
           </div>
+          {project.production?.timeline ? (
+            <button className="clear-range wl-song-link" onClick={timeline}>
+              {studioWord('Timeline', '时间线')} · {project.production.timeline.bars}{' '}
+              {studioWord('bars', '小节')} ↗
+            </button>
+          ) : (
+            <button className="clear-range wl-song-link" onClick={reference}>
+              {studioWord('Use references', '参考创作')} ↗
+            </button>
+          )}
           {region ? (
             <button
               className="clear-range"

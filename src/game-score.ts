@@ -87,6 +87,7 @@ export function wrapTail(raw: AudioBuffer, end: number, start = 0) {
 export type GameOptions = {
   bars?: number
   archive?: boolean
+  processed?: boolean
   introBars?: number
   tailSeconds?: number
   progress?: (done: number, total: number) => void
@@ -153,6 +154,43 @@ export function gameLayout(p: Project, endBar?: number) {
   })
   return { timeline, layers }
 }
+// Prefix renders preserve sends, sidechains, group paths and nonlinear master
+// inserts. The final prefix is the original timeline, including pattern overrides.
+function prefix(layout: ReturnType<typeof gameLayout>, index: number) {
+  const { timeline, layers } = layout
+  if (index === layers.length - 1) return timeline
+  const included = layers.slice(0, index + 1)
+  return {
+    ...timeline,
+    lanes: timeline.lanes.map((l) => {
+      if (l.source === 'group' || !layers.some((x) => x.lane.id === l.id)) return l
+      const on = included.filter((x) => x.lane.id === l.id)
+      if (!on.length) return { ...l, mute: true }
+      if (l.source !== 'mix') return l
+      const hidden = layers.filter((x) => x.lane.id === l.id && !on.includes(x))
+      if (!hidden.length) return l
+      return {
+        ...l,
+        clips: l.clips.map((c) => {
+          const patternNotes = { ...c.patternNotes }
+          for (const x of hidden) patternNotes[IDS[x.role]] = []
+          return { ...c, patternNotes }
+        }),
+      }
+    }),
+  }
+}
+// Subtract after the loop seam correction. The deltas then sum to the
+// complete render at unity, including the first traversal and tail.
+function delta(next: AudioBuffer, prev?: AudioBuffer) {
+  if (!prev) return next
+  for (let ch = 0; ch < next.numberOfChannels; ch++) {
+    const a = next.getChannelData(ch),
+      b = prev.getChannelData(ch)
+    for (let i = 0; i < a.length; i++) b[i] = a[i] - b[i]
+  }
+  return prev
+}
 export async function gameLayers(p: Project, options: GameOptions = {}) {
   const { timeline, layers } = gameLayout(p, options.bars)
   const plan = grid({ ...p, production: { master: [], timeline } })
@@ -180,7 +218,27 @@ export async function gameLayers(p: Project, options: GameOptions = {}) {
   const envelopes = stream ? Array.from({ length: introBars ? 4 : 2 }, () => new Float32Array(frames)) : []
   let max = 0
   const buffers: AudioBuffer[] = []
+  let previous: AudioBuffer | undefined, previousRepeat: AudioBuffer | undefined
   function store(index: number, first: AudioBuffer, repeat?: AudioBuffer) {
+    if (options.processed) {
+      // Keep the accumulated mix separate from the stored first layer.
+      if (index === 0 && layers.length > 1) {
+        const copy = (b: AudioBuffer) => {
+          const dst = new AudioBuffer({ numberOfChannels: 2, sampleRate: b.sampleRate, length: b.length })
+          for (let i = 0; i < 2; i++) dst.getChannelData(i).set(b.getChannelData(i))
+          return dst
+        }
+        previous = copy(first)
+        previousRepeat = repeat && copy(repeat)
+      } else {
+        const current = first,
+          currentRepeat = repeat
+        first = delta(current, previous)
+        repeat = currentRepeat && delta(currentRepeat, previousRepeat)
+        previous = current
+        previousRepeat = currentRepeat
+      }
+    }
     if (!stream) {
       buffers[index] = first
       if (repeat) repeats[index] = repeat
@@ -202,10 +260,19 @@ export async function gameLayers(p: Project, options: GameOptions = {}) {
   await parallelMap(
     layers,
     async ({ lane }, index) => {
-      const song = { ...timeline, lanes: timeline.lanes.map((x) => (x.id === lane.id ? lane : x)) }
+      const song = options.processed
+        ? prefix({ timeline, layers }, index)
+        : { ...timeline, lanes: timeline.lanes.map((x) => (x.id === lane.id ? lane : x)) }
       const raw = await renderSong(
-        { ...p, production: { timeline: song, master: [] } },
-        { lane: lane.id, patternCache: cache, tailSeconds },
+        {
+          ...p,
+          production: {
+            ...p.production,
+            timeline: song,
+            master: options.processed ? (p.production?.master ?? []) : [],
+          },
+        },
+        { lane: options.processed ? undefined : lane.id, patternCache: cache, tailSeconds },
       )
       options.progress?.(++done, layers.length)
       const end = Math.round(plan.duration * raw.sampleRate)
@@ -224,7 +291,7 @@ export async function gameLayers(p: Project, options: GameOptions = {}) {
       }
       store(index, first, loop)
     },
-    layers.length * plan.duration > 640 ? 1 : 2,
+    options.processed || layers.length * plan.duration > 640 ? 1 : 2,
   )
   // Shared attenuation bound across every reachable state, including fades.
   if (!stream)
@@ -267,6 +334,10 @@ export async function gameLayers(p: Project, options: GameOptions = {}) {
         )
     }
   return {
+    processed: !!options.processed,
+    signalPath: options.processed
+      ? 'Post group and master processing · ordered contributions at unity'
+      : 'Post track inserts and fader, before group and master processing',
     packed,
     frames,
     plan,
@@ -316,7 +387,8 @@ export function gameFiles(
       : {}),
     tailSeconds: pack.tailSeconds,
     gain: pack.gain,
-    signalPath: 'Post track inserts and fader, before group and master processing',
+    signalPath: pack.signalPath,
+    processed: pack.processed,
     cues,
     ...pack.plan,
     rate: 48000,
@@ -453,7 +525,7 @@ func _process(delta):
         `Unity — Attach WireludeScore.cs to a GameObject. Assign layer0.wav through layer${pack.layers.length - 1}.wav in numeric order, as PCM with preloading. Call SetCue(2) for Combat. ${intro ? 'Assign loop0.wav and subsequent loop files to the loops array in matching order.' : ''}
 Unreal — ${intro ? 'Import sequence WAVs and use only the matching sequence rows in the CSV. Each sequence contains the first traversal and one repeat with the folded tail. ' : 'Import layer WAVs and use the matching layer rows in the CSV. '}Disable trimming. Create a Data Table from UnrealCues.csv using a row struct with float fields matching the columns after Name. In a MetaSound route one On Play to all Wave Players, enable Loop, use LoopStartSeconds and LoopDurationSeconds for Loop Start and Loop Duration, multiply each output by its state gain and sum them. Load rows in the owning Blueprint and pass the values as parameters.
 Godot 4 — Import WAV as uncompressed PCM with trimming and normalization disabled. Keep WAV files next to wirelude_score.gd. Attach to a Node and call set_cue(2).
-States in order — ${states.join(', ')}. All layers share the same playback position. Transitions are quantized to the next ${beat ? 'beat' : 'bar'} and faded over ${fade} seconds. Use a shared master fader. Stems precede group and master inserts. Mix lanes use the four source tracks before patch routing.
+States in order — ${states.join(', ')}. All layers share the same playback position. Transitions are quantized to the next ${beat ? 'beat' : 'bar'} and faded over ${fade} seconds. Use a shared master fader. ${pack.processed ? 'Includes groups and master. All layers at 1 sum to the looped mix times the shared gain. Contributions depend on layer order. Changing levels cannot recompute nonlinear interactions.' : 'Stems precede group and master inserts. Mix lanes use the four source tracks before patch routing.'}
 `,
       ]),
     },

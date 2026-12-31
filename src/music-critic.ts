@@ -136,8 +136,25 @@ export function evidence(b: AudioBuffer, bars: number, offsets?: number[]) {
         confidence: chord ? rounded(Math.min(1, chord.coverage * (0.5 + chord.margin * 2))) : 0,
       })
   }
-  const changes = frames.filter(
-    (f, i) => i === 0 || f.chord !== frames[i - 1].chord || f.seconds - frames[i - 1].seconds > 0.35,
+  // Keep frame evidence intact, but don't report a one-frame detour as a
+  // chord change when both adjacent observations agree within this bar.
+  const stable = frames.filter((f, i) => {
+    const a = frames[i - 1],
+      b = frames[i + 1]
+    return (
+      !a ||
+      !b ||
+      a.bar !== f.bar ||
+      b.bar !== f.bar ||
+      b.seconds - a.seconds > 0.35 ||
+      !a.chord ||
+      a.chord !== b.chord ||
+      f.chord === a.chord ||
+      f.confidence > Math.max(a.confidence, b.confidence)
+    )
+  })
+  const changes = stable.filter(
+    (f, i) => i === 0 || f.chord !== stable[i - 1].chord || f.seconds - stable[i - 1].seconds > 0.35,
   )
   const acousticSections = rmsByBar.flatMap((rms, i) => {
     const prev = rmsByBar[i - 1] ?? 0

@@ -254,6 +254,7 @@ export function GameScore({
   const [introBars, intro] = useState(0)
   const [endBar, endAt] = useState(0)
   const [postRoll, tail] = useState(4)
+  const [processed, processMix] = useState(false)
   const layout = useMemo(() => {
     try {
       return gameLayout(p, endBar || undefined).layers
@@ -267,11 +268,13 @@ export function GameScore({
   const pending = useRef<Promise<CuePack> | undefined>(undefined)
   const get = async () => {
     if (pack.current) return pack.current
-    pending.current ??= gameLayers(p)
+    const job = (pending.current ??= gameLayers(p, { processed }))
     try {
-      return (pack.current = await pending.current)
+      const next = await job
+      if (job !== pending.current) throw Error(w('Mix changed. Try again.', '混音已改变，请再试。'))
+      return (pack.current = next)
     } finally {
-      pending.current = undefined
+      if (pending.current === job) pending.current = undefined
     }
   }
   function cue(i: number, m = matrix) {
@@ -396,6 +399,7 @@ export function GameScore({
                       introBars,
                       bars: endBar || undefined,
                       tailSeconds: postRoll,
+                      processed,
                     })
               download(await exportGame(value, matrix, fade, beat, path), 'Wirelude-score.zip')
             })
@@ -437,7 +441,19 @@ export function GameScore({
             onChange={(e) => tail(Number(e.target.value))}
           />
         </label>
-        <small>{w('Stems before groups and master', '分层不含组处理和母带')}</small>
+        <label>
+          <input
+            type="checkbox"
+            checked={processed}
+            onChange={(e) => {
+              bank.stop()
+              pack.current = undefined
+              pending.current = undefined
+              processMix(e.target.checked)
+            }}
+          />
+          {w('Include groups and master', '包含编组和母带')}
+        </label>
       </div>
       {path.length > 1 && (
         <div className="wl-row">
@@ -451,10 +467,15 @@ export function GameScore({
       <SceneDesk cues={path} {...{ p, open, run, portable, matrix, beat, fade, state }} load={get} />
       <small>
         {w('Timeline stems', '时间线分轨')} ·{' '}
-        {w(
-          'Before groups and master. Mix clips use the four original tracks.',
-          '编组和母带处理前的分轨。混音片段使用原始四轨。',
-        )}
+        {processed
+          ? w(
+              'Set all layers to 100% to match the finished loop after safety gain. Nonlinear effects depend on layer order.',
+              '各层均设为 100% 时匹配带安全增益的成品循环。非线性效果随分层顺序而变。',
+            )
+          : w(
+              'Before groups and master. Mix clips use the four original tracks.',
+              '编组和母带处理前的分轨。混音片段使用原始四轨。',
+            )}
       </small>
     </section>
   )

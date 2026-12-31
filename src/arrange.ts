@@ -1,3 +1,4 @@
+import { plainRequest, laneRequest, settingEdits, actionLabel } from './plain-brief.ts'
 import { scopedClauses, checkInstruction, mixRequest, namedTarget, normalizeBrief } from './brief-rules.ts'
 import { auditWords } from './intent-check.ts'
 import { automate, needsEnvelope } from './mix-moves.ts'
@@ -197,6 +198,7 @@ export function readBrief(text: string, bars: number, form?: Form): Passage {
   else if (/紧张|緊張|tension|tense|suspense/.test(body)) direction = 'tension'
   else if (/推进|推進|驱动|propulsi|momentum|driving/.test(body)) direction = 'drive'
   else if (/留白|呼吸感|more space|breathing room/.test(body)) direction = 'space'
+  else if (/重写|重寫|重新写|\brewrite\b/i.test(body)) direction = 'rewrite'
   else if (/密一点|更密|密集|打密|密度增|加密|denser|busier|more hits/.test(body)) direction = 'denser'
   else if (/稀|疏|精简|简化|少一点|sparser|fewer hits|less busy|simplif/.test(body)) direction = 'sparser'
   else if (/groov|律动|律動|swing/.test(body)) direction = 'groove'
@@ -265,7 +267,11 @@ export function auditPlan(p: Project, plan: Passage[], rows: ReturnType<typeof n
   const owners = plan.some((o) => o.preserveMelody || o.exclude?.includes('lead'))
     ? scoreMap(p).music.leadByBar
     : undefined
+  const expected =
+    plan.length === 1 && plan[0].setting ? applyEdits(p, settingEdits(p, plan[0])).production : undefined
   const offending = rows.filter((r) => {
+    if (expected)
+      return r.edit.op !== 'production' || JSON.stringify(r.edit.value) !== JSON.stringify(expected)
     const lane = p.production?.timeline?.lanes.find((l) => l.id === r.lane)
     const role = r.track !== 'project' ? r.track : lane ? resolvePart(lane, choice) : r.track
     if (r.lane && plan.some((o) => o.heldLanes?.includes(r.lane!))) return true
@@ -321,7 +327,12 @@ export function auditPlan(p: Project, plan: Passage[], rows: ReturnType<typeof n
       )
     )
       return true
-    if (r.step == null) return guarded.size > 0 || plan.every((o) => o.firstBar != null || o.section != null)
+    if (r.step == null)
+      return (
+        plan.some((o) => o.strict) ||
+        guarded.size > 0 ||
+        plan.every((o) => o.firstBar != null || o.section != null)
+      )
     if (guarded.has(clock.barAt(r.step) + 1)) return true
     return !plan.some(
       (o) =>
@@ -361,6 +372,10 @@ export function automaticBrief(text: string, score: ReturnType<typeof scoreMap>)
   return { brief, focus: focus ?? null, partial: context.partial }
 }
 export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
+  const plain = plainRequest(text, score.sections.length)
+  text = plain.text
+  const lane = laneRequest(p, text, score.melodySelection)
+  if (lane) return [lane]
   text = automaticBrief(text, score)?.brief ?? text
   const repeat = text.match(/前\s*([\d一二三四五六七八九十两兩]+)\s*小[节節]|first\s+([\da-z]+)\s+bars?/i)
   const heldLanes = new Set<string>()
@@ -713,6 +728,16 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
             (y.drumKeys?.length ?? 128) > (x.drumKeys?.length ?? 128)),
       ),
   )
+  for (const o of unique) {
+    if (plain.strict) {
+      if (!o.parts?.length && !o.targetLane && !o.drumKeys?.length && !o.firstBar && !o.section)
+        throw Error('请指定要改动的声部或小节')
+      o.strict = true
+    }
+    if (plain.inferred) o.inferred = true
+    if (o.direction === 'rewrite' && (!o.parts?.length || o.parts.includes('drums')))
+      throw Error('请指定要重写的旋律声部')
+  }
   return guarded.size ? unique.map((p) => ({ ...p, protectedBars: [...guarded] })) : unique
 }
 export function previewPlan(p: Project, text: string) {
@@ -767,15 +792,17 @@ export function branchSet(
     for (const scope of plan) {
       const before = version
       const selection = scoped(before, scope)
-      const edits = scope.mixer
-        ? automate(before, scope)
-        : develop(
-            before,
-            before === project ? score : scoreMap(before),
-            selection,
-            { ...scope, seed: i + 3 },
-            idea,
-          )
+      const edits = scope.setting
+        ? settingEdits(before, scope)
+        : scope.mixer
+          ? automate(before, scope)
+          : develop(
+              before,
+              before === project ? score : scoreMap(before),
+              selection,
+              { ...scope, seed: i + 3 },
+              idea,
+            )
       if (!edits.length) {
         if (scope.direction === 'rest') continue
         complete = false
@@ -841,20 +868,25 @@ export function branchSet(
       label:
         label.slice(0, 69) +
         ' · ' +
-        (plan.length > 1
-          ? 'Plan ' + seen.size
-          : scope.direction
-            ? scope.direction + (scope.gainDb != null ? ' ' + scope.gainDb + ' dB' : ' ' + seen.size)
-            : idea.replaceAll('_', ' ')),
+        (scope.setting
+          ? actionLabel(scope, false)
+          : plan.length > 1
+            ? 'Plan ' + seen.size
+            : scope.direction
+              ? scope.direction + (scope.gainDb != null ? ' ' + scope.gainDb + ' dB' : ' ' + seen.size)
+              : idea.replaceAll('_', ' ')),
     })
     feedback.push({
       label: next.at(-1)!.label,
       changes: rows.length,
-      parts: [...new Set(rows.map((r) => (r.track === 'project' ? (r.lane ?? 'project') : r.track)))],
+      parts:
+        scope.setting && scope.targetLane
+          ? [scope.targetLane]
+          : [...new Set(rows.map((r) => (r.track === 'project' ? (r.lane ?? 'project') : r.track)))],
       notesDelta: size(version) - initialSize,
       gainDb: plan.length === 1 ? scope.gainDb : undefined,
     })
-    if (seen.size === 3 || plan.every((x) => x.direction === 'trim' || x.mixer)) break
+    if (seen.size === 3 || plan.every((x) => x.direction === 'trim' || x.mixer || x.setting)) break
   }
   if (!seen.size) throw Error('No editable passage for this request')
   return {

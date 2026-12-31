@@ -302,6 +302,13 @@ function App() {
     () => (external && extBpm ? { ...original, bpm: extBpm } : original),
     [external, extBpm, original],
   )
+  const firstSession = useRef(true)
+  useEffect(() => {
+    if (!connected || s.revision < 0 || !firstSession.current) return
+    firstSession.current = false
+    if (!location.hash && !dialog && !modular && (s.project.production?.timeline?.bars ?? 0) > 8)
+      setDialog('production')
+  }, [connected, s.revision, s.project, dialog, modular])
   useEffect(() => {
     engine.prewarm(project)
   }, [project])
@@ -1432,6 +1439,11 @@ function App() {
         ) : (
           <main>
             <Arrangement
+              timeline={() => projectMenu('production')}
+              reference={() => {
+                location.hash = 'reference'
+                projectMenu('production')
+              }}
               openPatch={openPatch}
               loop={loop}
               region={hasRuler ? region : undefined}
@@ -1831,7 +1843,8 @@ if (portable && location.hash === '#render') {
           loopStartFrame: pack.loopStartFrame,
           loopEndFrameExclusive: pack.frames,
           tailSeconds: pack.tailSeconds,
-          signalPath: 'Before group and master processing',
+          signalPath: pack.signalPath,
+          processed: pack.processed,
         }
       } else blob = encodeWav(await renderMaster(p, 0.8, undefined, 48000, progress))
       // Bound protocol messages, including large uncompressed game packs.

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## [2.7.0] - 2026-12-31
+
+**Create from references** · [Try it in your browser](https://wirelude.vercel.app/#reference) · [Guide and verification / 用法与验证](docs/2.7.0.md)
+
+- Analyze one to six audio files locally. Blend references by weight or choose separate sources for groove, instruments and mood. Audition three original 8, 16 or 32-bar arrangements, export a WAV or review an editable four-track draft.
+- Rewrite a melody in a bar range, keep every other part unchanged, switch instruments and make relative room adjustments. Ambiguous requests show the inferred range and level before you choose a version.
+- Open long projects on a fitted timeline. Read clip positions in bars and beats, inspect returning ensembles and reduce transient chord labels over sustained harmony.
+- Include groups and master processing in game layers with the Studio checkbox, CLI `--game --processed` or MCP `game.processed`. At unity, layers reconstruct the finished loop with a shared safety gain. With nonlinear effects, rebalancing depends on layer order.
+- Improve Chinese brief guidance and suggest corrections for misspelled operations.
+
+新增[参考创作](docs/reference-studio.md)。用一首或多首音频选取律动、配器和情绪，生成三版可试听、可修改的原创配乐。改进口语指令、长曲定位、和弦与段落分析，游戏分层新增编组和母带处理选项。参考音频留在浏览器中。
+
 ## [2.6.9] - 2026-12-31
 
 **Playback and rendering fixes** · [Web studio](https://wirelude.vercel.app/) · [Verification and limitations / 修复与复测](docs/2.6.9.md)
@@ -369,6 +381,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.7.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.7.0
 [2.6.9]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.9
 [2.6.8]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.8
 [2.6.7]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.7

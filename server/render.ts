@@ -167,6 +167,7 @@ export const gameSchema = z
     bars: z.number().int().min(1).max(1024).optional(),
     introBars: z.number().int().min(0).max(1023).optional(),
     tailSeconds: z.number().min(0).max(12).optional(),
+    processed: z.boolean().optional(),
   })
   .strict()
 type PrintOptions = {

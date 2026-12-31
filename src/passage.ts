@@ -15,7 +15,11 @@ export type Passage = {
   protectedKeys?: number[]
   protectedBars?: number[]
   guards?: { first: number; last: number; voices: string[]; keys: number[] }[]
+  setting?: { source: (typeof import('./production.ts').voices)[number] } | { room: number; slot?: number }
+  inferred?: boolean
+  strict?: boolean
   direction?:
+    | 'rewrite'
     | 'denser'
     | 'sparser'
     | 'trim'

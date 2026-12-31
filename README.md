@@ -7,7 +7,7 @@
 
 WIRELUDE is an open-source, browser-based modular music workstation. You and your coding agent share one local session. Try “Keep the melody, make the drums denser, lower the bass by 3 dB.” Inspect the notes, hear the alternatives at matched loudness and keep only the changes you like.
 
-[Try it in your browser](https://wirelude.vercel.app/) · [Download the single-file editor](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html) · [Connect an agent](#quick-start) · [中文指南](#中文指南) · [Release guide](docs/2.6.9.md)
+[Try it in your browser](https://wirelude.vercel.app/) · [Download the single-file editor](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html) · [Connect an agent](#quick-start) · [中文指南](#中文指南) · [Release guide](docs/2.7.0.md) · [Create from references](https://wirelude.vercel.app/#reference)
 
 在浏览器里打开工程，让 Claude Code、Codex 或其他 MCP 客户端直接修改音符、合成器和混音。你可以锁住主旋律，等响试听不同编曲，只留下喜欢的几小节。编辑器和音频引擎都在本机运行。
 
@@ -15,6 +15,8 @@ WIRELUDE is an open-source, browser-based modular music workstation. You and you
   <source media="(prefers-color-scheme: dark)" srcset="docs/arrangement-dark.png">
   <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
 </picture>
+
+**[WIRELUDE 2.7.0](docs/2.7.0.md)** · [Drop in a reference](https://wirelude.vercel.app/#reference) or take the groove from one track and the instrumentation from another. Try three editable 8, 16 or 32-bar arrangements. Audio analysis runs in your browser. Long projects open on the full timeline. Game exports can now include groups and mastering.
 
 **[WIRELUDE 2.6.9](docs/2.6.9.md)** · Fixes piano resonances after silence, low-frequency EQ on seek, timing in large sessions and Agent checks for muted melodies and insert settings.
 
@@ -71,6 +73,8 @@ Open [the patch canvas](http://127.0.0.1:4317/#modular) and press Play. In a sec
 ### 中文指南
 
 [在线体验](https://wirelude.vercel.app/) · 点击播放，试试右侧的快速编辑。每位访客的工程保存在自己的浏览器里。要用 Codex 或 Claude Code 控制本机工作站，请按下方步骤启动服务。[检查更新和部署](docs/web-updates.md)
+
+**[2.7.0](docs/2.7.0.md)** · [打开参考创作](https://wirelude.vercel.app/#reference)，拖入 1–6 首音频，分别选律动、配器和情绪，试听三版 8、16 或 32 小节的可编辑草稿。也可以直接说「重写第 17 到 24 小节的主旋律，其他不动」。长曲打开即显示全曲，游戏分层可包含编组和母带。[使用方法](docs/reference-studio.md)
 
 **[2.6.9](docs/2.6.9.md)** · 修复钢琴长音后的异常共鸣、低频高 Q 均衡器跳播偏差和大工程时钟错位。Agent 会排除实际静音的旋律，并逐项核对指定插槽的参数。[复测结果](docs/2.6.9.md)
 

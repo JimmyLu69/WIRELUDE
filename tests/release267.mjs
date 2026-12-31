@@ -49,6 +49,18 @@ try {
   assert.deepEqual(results.liveGates.transitions, [0, 0, 1, 1])
   assert.deepEqual(results.liveGates.stopped, [0, 0, 0, 0])
   assert.ok(results.liveGates.quiet < 1e-6 && results.liveGates.audible > 1e-4)
+  for (const key of ['postGroup', 'postMix']) {
+    const x = results[key]
+    assert.ok(
+      x.unchanged &&
+        x.processed &&
+        x.count === (key === 'postGroup' ? 2 : 4) &&
+        x.peak > 0.001 &&
+        x.peak < 0.841 &&
+        x.errorPeak < 1e-5,
+      key + ' ' + JSON.stringify(x),
+    )
+  }
   assert.equal(results.intro.inGame, 0)
   assert.equal(results.intro.repeat, results.intro.fromEnd)
   assert.equal(results.keyed.calls, 2)
@@ -87,7 +99,7 @@ try {
     if (['tail_archtop', 'tail_piano'].includes(key)) assert(x.release > 1e-5)
   }
   for (const scope of ['master', 'sum']) assert.equal(results['wide_' + scope].pass, true)
-  console.log('267–269 performance, timing, mix, game and intent assertions passed')
+  console.log('267–270 performance, timing, mix, game and intent assertions passed')
 } finally {
   await browser.close()
 }

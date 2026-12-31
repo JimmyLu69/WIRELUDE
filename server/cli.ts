@@ -15,7 +15,7 @@ const usage = `node --import tsx server/cli.ts <command>
   listen <revision> [--propose|--preview|--compare] [--export] [--target -16] [--ceiling -1.5] [--passes 0..3] [--focus bass]
                                        Measure, adjust and re-render. No session writes without --propose.
   timeline [bars]                       Empty band timeline as a production edit (1–1024 bars, default 8)
-  render <revision> [preview] [--game] [--bars 40] [--intro 2] [--tail 4] [--out folder]
+  render <revision> [preview] [--game] [--bars 40] [--intro 2] [--tail 4] [--processed] [--out folder]
                                        WAV with levels, or game ZIP. Intro in bars, tail in seconds.
 
 edits = a JSON array, its file path, or - for stdin. Pattern steps 0–127. Timeline in sixteenths up to 16384 steps in 4/4, subject to a 20-minute limit.
@@ -118,7 +118,7 @@ async function main([command, arg, data, ...rest]: string[]) {
     }
     case 'render': {
       const flags = data == null ? [] : [data, ...rest]
-      const game: { bars?: number; introBars?: number; tailSeconds?: number } = {}
+      const game: { bars?: number; introBars?: number; tailSeconds?: number; processed?: boolean } = {}
       let zip = false,
         out: string | undefined,
         preview = false
@@ -126,13 +126,15 @@ async function main([command, arg, data, ...rest]: string[]) {
         const f = flags.shift()
         if (f === 'preview' || f === '--preview') preview = true
         else if (f === '--game') zip = true
+        else if (f === '--processed') game.processed = true
         else if (f === '--out' && flags[0]) out = flags.shift()
         else if (f === '--bars' && flags.length) game.bars = Number(flags.shift())
         else if (f === '--intro' && flags.length) game.introBars = Number(flags.shift())
         else if (f === '--tail' && flags.length) game.tailSeconds = Number(flags.shift())
         else throw Error(usage)
       }
-      if (!zip && Object.keys(game).length) throw Error('Use --game with --bars, --intro or --tail')
+      if (!zip && Object.keys(game).length)
+        throw Error('Use --game with --bars, --intro, --tail or --processed')
       return (await import('./render.ts')).bounce(revision, preview, {
         game: zip ? game : undefined,
         out,

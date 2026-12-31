@@ -98,6 +98,26 @@ function prefs(): MusicOptions {
     return {}
   }
 }
+function formName(section: { description?: string; label: string; occurrence: number }) {
+  const cn: Record<string, string> = {
+    'Ensemble return': '全编制回归',
+    'Melodic variation': '旋律变奏',
+    'Opening theme': '主题呈示',
+    'Ensemble build': '合奏递进',
+    'Layer entry': '声部加入',
+    'Thinner texture': '编制收减',
+    'Melody handoff': '旋律交接',
+    Development: '展开',
+    'Theme variation': '主题变奏',
+  }
+  return section.description
+    ? w(section.description, cn[section.description]) +
+        ' · ' +
+        localDecision(section.label) +
+        ' ' +
+        section.occurrence
+    : localDecision(section.label)
+}
 export function Coach({
   p,
   master,
@@ -290,7 +310,7 @@ export function Coach({
                 <option value="">{w('All bars', '全部小节')}</option>
                 {form.map((f) => (
                   <option key={f.from} value={f.label + '/' + f.occurrence}>
-                    {localDecision(f.label)} · {f.from}–{f.to} {f.detail.slice(0, 2).join(' / ')}
+                    {formName(f)} · {f.from}–{f.to} {f.detail.slice(0, 2).join(' / ')}
                   </option>
                 ))}
               </select>
@@ -577,7 +597,7 @@ export function Coach({
               )}
               {report.score.music.form.map((r) => (
                 <span key={r.from} title={r.active.join(' · ')}>
-                  {r.from}–{r.to} {localDecision(r.label)} · {Math.round(r.confidence * 100)}%{' · '}
+                  {r.from}–{r.to} {formName(r)} · {Math.round(r.confidence * 100)}%{' · '}
                   {
                     (
                       {

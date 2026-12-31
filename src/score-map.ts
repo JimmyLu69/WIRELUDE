@@ -251,8 +251,29 @@ export function scoreMap(p: Project) {
               : feature === 'rest'
                 ? []
                 : line.map((id) => names.get(id) ?? id)
+    const description =
+      s.evidence.boundary === 'ensemble return'
+        ? 'Ensemble return'
+        : s.label !== 'verse'
+          ? undefined
+          : s.evidence.boundary === 'melody register and density'
+            ? 'Melodic variation'
+            : !i
+              ? 'Opening theme'
+              : entering.length
+                ? s.active.length >= 4
+                  ? 'Ensemble build'
+                  : 'Layer entry'
+                : leaving.length
+                  ? 'Thinner texture'
+                  : handoff
+                    ? 'Melody handoff'
+                    : change > 0
+                      ? 'Development'
+                      : 'Theme variation'
     return {
       ...s,
+      description,
       feature,
       detail,
       leadIds: line,
@@ -431,6 +452,24 @@ function readMusic(
     const pitched = xs.filter((e) => e.role !== 'rhythm')
     const counts = new Map<number, number>()
     for (const e of pitched) if (e.at >= m.start) counts.set(e.at, (counts.get(e.at) ?? 0) + 1)
+    // A held triad is stronger evidence than a fleeting passing note or
+    // a moving bass. Never smooth over a second attacked block chord.
+    const held = pitched.filter((e) => e.at <= m.start + 0.06 && e.at + e.length >= m.end - 0.06)
+    const laterBlock = [...counts].some(([at, n]) => at > m.start + 0.06 && n >= 3)
+    if (!laterBlock && segments.length > 1 && new Set(held.map((e) => e.pitch % 12)).size >= 3) {
+      const support = bins()
+      for (const e of held) support[e.pitch % 12] += e.v
+      if ((harmony(support, true)?.coverage ?? 0) >= 0.86) {
+        return [
+          {
+            start: m.start,
+            end: m.end,
+            hist: support,
+            bass: held.reduce((q, e) => Math.min(q, e.pitch), 128),
+          },
+        ]
+      }
+    }
     if (
       pitched.length >= 8 &&
       counts.size >= 6 &&
@@ -690,6 +729,7 @@ function readMusic(
         const top = xs.filter((e) => e.role === 'melody')
         return {
           voices: new Set(xs.map((e) => e.id)),
+          activity: xs.length,
           n: top.length,
           register: top.reduce((a, e) => a + e.pitch, 0) / (top.length || 1),
           drums: xs.filter((e) => e.role === 'rhythm').length,
@@ -698,7 +738,20 @@ function readMusic(
       const a = texture(i - 2),
         b = texture(i)
       const entering = [...parts[i]].some((id) => !a.voices.has(id))
-      if (entering && (b.voices.size > a.voices.size || b.drums > a.drums * 1.15))
+      const returned = [...b.voices].filter(
+        (id) => !a.voices.has(id) && parts.slice(0, i - 2).some((row) => row.has(id)),
+      )
+      if (
+        i >= 8 &&
+        b.voices.size >= 4 &&
+        b.voices.size >= a.voices.size &&
+        b.activity >= Math.max(8, a.activity * 1.3) &&
+        (returned.length || b.drums > a.drums * 1.5) &&
+        sections[i].notes > sections[i - 1].notes * 1.2 &&
+        sections[i + 1].notes > sections[i - 1].notes * 1.1
+      )
+        textureCuts.set(i, 'ensemble return')
+      else if (entering && (b.voices.size > a.voices.size || b.drums > a.drums * 1.15))
         textureCuts.set(i, 'layer entry')
       else if (
         a.n >= 3 &&
@@ -722,6 +775,7 @@ function readMusic(
       (gap >= 2 &&
         (turnover >= 0.33 ||
           shift >= 0.32 ||
+          textureCuts.get(i) === 'ensemble return' ||
           (gap >= 4 && textureCuts.has(i)) ||
           (returnToTheme && gap >= 4) ||
           (gap >= 4 && functions[i].modulationCandidate !== functions[i - 1].modulationCandidate)))

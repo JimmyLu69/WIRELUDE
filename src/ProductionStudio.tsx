@@ -3,6 +3,7 @@ import { HistoryDesk } from './History.tsx'
 import { Director } from './Director.tsx'
 import { StageRoom, CompareTakes, type OpenDeck } from './StageRoom.tsx'
 import { version as appVersion } from '../package.json'
+import { scoreMap } from './score-map.ts'
 import { branchSet, previewPlan } from './arrange.ts'
 import { useEffect, useState, useRef, useMemo } from 'react'
 import {
@@ -25,6 +26,8 @@ import { conductor } from './conductor.ts'
 import { Coach } from './Coach.tsx'
 import { ProductionTimeline } from './ProductionTimeline.tsx'
 import { StudioMix, StudioDiagnostics } from './StudioAnalysis.tsx'
+import { actionLabel, briefHelp } from './plain-brief.ts'
+import { getLanguage } from './i18n.ts'
 import { word as w, RackTools } from './StudioTools.tsx'
 import { request, type Send, download, msg } from './util.ts'
 import { renderSong } from './song-render.ts'
@@ -75,6 +78,49 @@ function Versions({
     [track, setTrack] = useState('lead')
   const [idea, describe] = useState('')
   const [checks, feedback] = useState<ReturnType<typeof branchSet>['feedback']>([])
+  const partName = (id: string) =>
+    getLanguage() === 'zh-Hans'
+      ? (({ drums: '鼓', bass: '贝斯', pad: '伴奏', lead: '主旋律' } as Record<string, string>)[id] ?? id)
+      : id
+  const guidance = useMemo(() => {
+    if (!/太吵|融入不进去|融不进去|太突出|太响|有点吵|有点突兀/.test(idea)) return
+    try {
+      const [o] = previewPlan(s.project, idea)
+      if (!o?.inferred) return
+      const song = scoreMap(s.project)
+      if (o.parts?.includes('drums')) {
+        const options = ['鼓降低1dB', '鼓降低3dB', '鼓更稀', '鼓的混响少一点']
+        return {
+          summary: w(
+            'Try a quieter drum part before changing its density or room.',
+            '先试听降低鼓音量，再比较稀疏鼓点或减少房间混响。',
+          ),
+          options: options.filter((option) => {
+            try {
+              return previewPlan(s.project, option).length > 0
+            } catch {
+              return false
+            }
+          }),
+        }
+      }
+      const size = o.lastBar - o.firstBar + 1
+      const count = (start: number) =>
+        song.sections.slice(start, start + size).reduce((a, b) => a + b.notes, 0)
+      const range = '第' + o.firstBar + '到' + o.lastBar + '小节'
+      const activity =
+        o.firstBar > size
+          ? w('Note onsets, previous → ending', '音符起奏数，前段 → 结尾') +
+            ' ' +
+            count(o.firstBar - size - 1) +
+            ' → ' +
+            count(o.firstBar - 1)
+          : ''
+      return { summary: activity, options: [range + '整体降低1dB', range + '鼓降低2dB', range + '伴奏更稀'] }
+    } catch {
+      return
+    }
+  }, [idea, s.project])
   const hint = useMemo(() => {
     if (!idea.trim()) return ''
     try {
@@ -83,10 +129,13 @@ function Versions({
           [
             o.section,
             o.firstBar + '–' + o.lastBar,
-            o.parts?.join(' + ') || w('All parts', '全部声部'),
+            o.parts?.map(partName).join(' + ') || w('All parts', '全部声部'),
             o.drumKeys?.length ? 'MIDI ' + o.drumKeys.join(', ') : '',
-            o.exclude?.length ? '🔒 ' + o.exclude.join(', ') : '',
-            o.direction,
+            o.exclude?.length ? '🔒 ' + o.exclude.map(partName).join(', ') : '',
+            o.targetLane
+              ? s.project.production?.timeline?.lanes.find((l) => l.id === o.targetLane)?.name
+              : '',
+            actionLabel(o, getLanguage() === 'zh-Hans'),
             o.gainDb != null ? o.gainDb + ' dB' : '',
           ]
             .filter(Boolean)
@@ -94,7 +143,7 @@ function Versions({
         )
         .join('  →  ')
     } catch (e) {
-      return msg(e)
+      return briefHelp(msg(e), getLanguage() === 'zh-Hans')
     }
   }, [idea, s.project])
   async function arrange() {
@@ -199,15 +248,32 @@ function Versions({
               feedback([])
             }}
           />
-          <button disabled={!idea.trim()} onClick={() => run(arrange)}>
-            {w('Create variations', '生成变奏')} × 3
+          <button
+            disabled={!idea.trim()}
+            onClick={() =>
+              run(() =>
+                arrange().catch((e) => {
+                  throw Error(briefHelp(msg(e), getLanguage() === 'zh-Hans'))
+                }),
+              )
+            }
+          >
+            {w('Create variations', '生成变奏')}
+            {/混响|换成|少一点|太吵|融入|降低|reverb|switch/i.test(idea) ? '' : ' × 3'}
           </button>
         </div>
         {checks.length > 0 && (
           <div className="wl-row">
             {checks.map((r, i) => (
               <small key={i}>
-                {'ABC'[i]} · {r.parts.join(' + ')} · {r.changes} {w('Changes', '项改动')} ·{' '}
+                {'ABC'[i]} ·{' '}
+                {r.parts
+                  .map(
+                    (id) =>
+                      s.project.production?.timeline?.lanes.find((l) => l.id === id)?.name ?? partName(id),
+                  )
+                  .join(' + ')}{' '}
+                · {r.changes} {w('Changes', '项改动')} ·{' '}
                 {r.gainDb !== undefined ? r.gainDb + ' dB' : 'Δ ' + r.notesDelta + ' ' + w('Notes', '音符')}
               </small>
             ))}
@@ -217,6 +283,22 @@ function Versions({
           <small className="wl-intent" aria-live="polite">
             {hint}
           </small>
+        )}
+        {guidance && (
+          <div className="wl-row wl-guidance">
+            <small>{guidance.summary}</small>
+            {guidance.options.map((option) => (
+              <button
+                key={option}
+                onClick={() => {
+                  describe(option)
+                  feedback([])
+                }}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
         )}
         <Director key={'director-' + s.revision} p={s.project} {...{ idea, stage, run, listen }} />
         {!portable && (

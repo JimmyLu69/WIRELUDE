@@ -27,7 +27,8 @@
 - 先读取 `reading.melodySelection` 和 `reading.lines`，核对实际轨道。可在时间线轨名旁指定独立乐器的音乐角色，或在生产编辑里为独立乐器轨设置 `musicalRole` 为 `melody` 或 `accompaniment`。手动指定优先。为新工程添加角色后重新读取修订号，再提出保留主旋律的要求。对不能确定的目标用轨道 ID。
 - 钢琴和大提琴各一轨时，可试“最后两小节让大提琴回应钢琴，保留原来的旋律动机，鼓不要动，最后两拍留白”。留白针对回应声部。副歌通过音符推测，识别不出时请用明确小节。先检查 `reading.context` 和 `verified.originalWords`，再决定是否用 `wirelude_propose` 暂存。只按用户选择保留。
 - 对已启用的参数均衡插槽，试 `Set piano slot 1 frequency 2 kHz gain -3 dB Q 1.2`。编号从 1 开始。效果器种类须匹配。只改湿声比例时单独发指令。检查回放与导出时，可依次选择源轨、插槽、Σ 总线合计和母带。
-- `wirelude_render` 的 `game` 留空时输出 WAV。显式传 `{"revision":12,"game":{"introBars":2,"tailSeconds":4}}` 导出游戏分层 ZIP。支持进度令牌。传 `preview:true` 导出待审稿，修订号必须来自刚读取的会话。请向用户说明分层不包含组和母带效果。
+- `wirelude_render` 的 `game` 留空时输出 WAV。显式传 `{"revision":12,"game":{"introBars":2,"tailSeconds":4}}` 导出游戏分层 ZIP。支持进度令牌。传 `preview:true` 导出待审稿，修订号必须来自刚读取的会话。默认分层在编组和母带之前。需要还原成品时传 `"game":{"processed":true,"introBars":2,"tailSeconds":4}`，或运行 `node --import tsx server/cli.ts render 12 --game --processed --intro 2 --tail 4`（将 12 换成当前修订号）。检查清单的 `processed`、`signalPath`、`gain`。全部层在 100% 时合成带公共安全增益的最终循环，改变比例会改变非线性处理的贡献。详见 [2.7.0](2.7.0.md)。
+- 在制作工作区打开[参考创作](reference-studio.md)，导入音频后可把结果设为草稿。用 `wirelude_read` 的 `preview:true` 读取草稿，再用 `wirelude_review` 核对。开始下一次提案前，先让用户决定是否保留这一版。参考文件只在浏览器分析，MCP 收到的是可编辑的工程。
 
 [完整流程与限制](2.6.6.md)
 

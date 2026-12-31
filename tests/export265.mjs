@@ -51,7 +51,10 @@ try {
   )
   const progress = []
   const result = await client.callTool(
-    { name: 'wirelude_render', arguments: { revision: r, game: { bars: 2, introBars: 1, tailSeconds: 2 } } },
+    {
+      name: 'wirelude_render',
+      arguments: { revision: r, game: { bars: 2, introBars: 1, tailSeconds: 2, processed: true } },
+    },
     undefined,
     { onprogress: (x) => progress.push(x.progress) },
   )
@@ -60,6 +63,11 @@ try {
   assert.equal(dirname(z.file), join(dir, 'artifacts'))
   const files = unzipSync(readFileSync(z.file))
   const m = JSON.parse(new TextDecoder().decode(files['manifest.json']))
+  assert.equal(m.processed, true)
+  assert.match(m.signalPath, /Post group and master/)
+  const separate = JSON.parse((await cli('render', String(r), '--game', '--bars', '1', '--processed')).stdout)
+  const printed = unzipSync(readFileSync(separate.file))
+  assert.equal(JSON.parse(new TextDecoder().decode(printed['manifest.json'])).processed, true)
   assert.equal(m.loopStartFrame, 122880)
   assert.equal(m.loopEndFrameExclusive, 245760)
   assert.equal(m.tailSeconds, 2)

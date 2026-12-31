@@ -590,7 +590,12 @@ try {
       y = rect.y + rect.height / 2
     await studio.mouse.move(x, y)
     await studio.mouse.down()
-    await studio.mouse.move(x + 64, y, { steps: 5 })
+    const pixelsPerBar = await studio
+      .locator('.wl-ruler button')
+      .first()
+      .evaluate((el) => el.getBoundingClientRect().width)
+    assert(pixelsPerBar > 0)
+    await studio.mouse.move(x + pixelsPerBar, y, { steps: 5 })
     await studio.mouse.up()
     const at = async (n) =>
       studio.waitForFunction(

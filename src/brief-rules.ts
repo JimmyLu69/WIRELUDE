@@ -247,7 +247,7 @@ export function mixRequest(s: string): Passage['mixer'] {
   return { kind, amount: kind === 'mute' ? 1 : level ? amount : kind === 'room' ? 0.18 : 0.25 }
 }
 export function checkInstruction(s: string, o: Passage, p: Project) {
-  const variation = /\b(?:variations?|vary|versions?|rewrite|redo)\b|变奏|變奏|变化/i.test(s)
+  const variation = /\b(?:variations?|vary|versions?|rewrite|redo)\b|重写|重寫|重新写|变奏|變奏|变化/i.test(s)
   const joined = /\band\s+(?:the\s+)?[a-z]+|[和与及、]/i.test(s)
   if (
     !o.targetLane &&
@@ -257,7 +257,7 @@ export function checkInstruction(s: string, o: Passage, p: Project) {
     const unknown = s
       .toLowerCase()
       .replace(
-        /\b(?:kick|open|closed|drums?|snare|hi[- ]?hats?|bass|lead|main|melody|strings|pads?|give|add|create|generate|write|another|different|new|some|me|variations?|vary|versions?|rewrite|redo|and|of|for|with|only|final|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen)\b|底鼓|军鼓|踩镲|开镲|闭镲|鼓组|鼓|贝斯|铺底|主旋律|旋律|变奏|變奏|变化|版本|一些|想要|生成|来点|来|多点|加点|三个|个|和|都|与|及|、|只改/g,
+        /\b(?:kick|open|closed|drums?|snare|hi[- ]?hats?|bass|lead|main|melody|strings|pads?|give|add|create|generate|write|another|different|new|some|me|variations?|vary|versions?|rewrite|redo|and|of|for|with|only|final|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen)\b|底鼓|军鼓|踩镲|开镲|闭镲|鼓组|鼓|贝斯|铺底|主旋律|旋律|重写|重寫|重新写|变奏|變奏|变化|版本|一些|想要|生成|来点|来|多点|加点|三个|个|和|都|与|及|、|只改/g,
         '',
       )
       .replace(

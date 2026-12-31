@@ -121,19 +121,8 @@ const editsSchema = z
   .min(1)
   .max(128)
 
-function editHint(input: unknown, issue: z.ZodIssue) {
-  if (!Array.isArray(input) || issue.code !== 'unrecognized_keys') return ''
-  const op = input[Number(issue.path[0])]?.op
-  const schema = agentOps.find((x) => x.shape.op.value === op)
-  if (!schema) return ''
-  const names =
-    issue.path.length === 1
-      ? Object.keys(schema.shape)
-      : op === 'track' && issue.path[1] === 'set'
-        ? Object.keys(controls)
-        : []
-  if (!names.length) return ''
-  const bad = issue.keys[0].toLowerCase().slice(0, 50)
+function closestField(key: string, names: string[]) {
+  const bad = key.toLowerCase().slice(0, 50)
   const distance = (word: string) => {
     let row = Array.from({ length: bad.length + 1 }, (_, i) => i)
     for (const letter of word.toLowerCase()) {
@@ -145,6 +134,36 @@ function editHint(input: unknown, issue: z.ZodIssue) {
     return row[bad.length]
   }
   const best = names.toSorted((a, b) => distance(a) - distance(b))[0]
+  return best && distance(best) <= Math.min(2, Math.floor(bad.length / 2)) ? best : undefined
+}
+function editHint(input: unknown, issue: z.ZodIssue) {
+  if (!Array.isArray(input)) return ''
+  const op = input[Number(issue.path[0])]?.op
+  if (issue.code === 'invalid_union_discriminator') {
+    const allowed = agentOps.map((x) => x.shape.op.value)
+    const name = typeof op === 'string' ? op : ''
+    const best = closestField(name, allowed)
+    return (
+      (/^(tempo|bpm)$/i.test(name)
+        ? ' 修改速度请用 / Set tempo with [{"op":"project","bpm":120}].'
+        : best
+          ? ' 你想用的是 ' + best + ' 吗？ Did you mean ' + best + '?'
+          : '') +
+      ' 支持的操作 / Allowed operations: ' +
+      allowed.join(', ')
+    )
+  }
+  if (issue.code !== 'unrecognized_keys') return ''
+  const schema = agentOps.find((x) => x.shape.op.value === op)
+  if (!schema) return ''
+  const names =
+    issue.path.length === 1
+      ? Object.keys(schema.shape)
+      : op === 'track' && issue.path[1] === 'set'
+        ? Object.keys(controls)
+        : []
+  if (!names.length) return ''
+  const best = closestField(issue.keys[0], names)
   const example =
     op === 'project'
       ? { op, bpm: 93.75 }
@@ -154,7 +173,7 @@ function editHint(input: unknown, issue: z.ZodIssue) {
           ? { op, id: 'synth', set: { cutoff: 1800 } }
           : undefined
   return (
-    (distance(best) <= Math.min(2, Math.floor(bad.length / 2)) ? ' Did you mean ' + best + '?' : '') +
+    (best ? ' Did you mean ' + best + '?' : '') +
     ' Allowed fields: ' +
     names.join(', ') +
     (example ? '. Example ' + JSON.stringify(example) : '')

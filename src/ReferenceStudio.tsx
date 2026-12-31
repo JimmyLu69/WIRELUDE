@@ -180,6 +180,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
     refs.length && (refs.some((r) => r.weight > 0) || Object.values(pins).every(Boolean))
       ? blendReferences(refs, pins)
       : null
+  const [bars, lengthen] = useState<8 | 16 | 32>(8)
   const bpm = offset ?? (style ? tempo(style) : 100)
   const titles = [w('Balanced', '均衡'), w('Stripped back', '留白'), w('More drive', '推进')]
   function reset() {
@@ -240,7 +241,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
     if (!style) return
     reset()
     const seed = crypto.getRandomValues(new Uint32Array(1))[0]
-    show(directions.map((d) => referenceSketch({ ...style, bpm }, seed, d)))
+    show(directions.map((d) => referenceSketch({ ...style, bpm }, seed, d, bars)))
   }
   const preview = (s: Sketch) => applyEdits(unavailable ? demoProject() : p, s.edits)
   const sourceNames = { groove: w('Groove', '律动'), tone: w('Instruments', '配器'), mood: w('Mood', '情绪') }
@@ -252,8 +253,8 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
             <h3>{w('Create from references', '用参考曲创作')}</h3>
             <p>
               {w(
-                'Start with one song or blend several. Get three editable, eight-bar ideas.',
-                '选一首喜欢的歌，或混合几首的风格，生成三段可以继续改的 8 小节配乐。',
+                'Blend up to six tracks and try three editable arrangements of 8, 16 or 32 bars.',
+                '选一首喜欢的歌，或混合最多六首的风格。生成三版可编辑的 8、16 或 32 小节配乐。',
               )}
             </p>
           </div>
@@ -442,6 +443,31 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                       </button>
                     )}
                   </div>
+                  <div className="ref-row">
+                    <label htmlFor="ref-bars">{w('Length', '长度')}</label>
+                    <select
+                      id="ref-bars"
+                      disabled={busy}
+                      value={bars}
+                      onChange={(e) => {
+                        reset()
+                        lengthen(Number(e.target.value) as 8 | 16 | 32)
+                      }}
+                    >
+                      {[8, 16, 32].map((n) => (
+                        <option key={n} value={n}>
+                          {n} {w('bars', '小节')}
+                        </option>
+                      ))}
+                    </select>
+                    <small>
+                      {bars === 8
+                        ? w('Theme', '主题')
+                        : bars === 16
+                          ? w('Theme + variation', '主题与变奏')
+                          : w('Theme · variation · bridge · return', '主题 · 变奏 · 桥段 · 再现')}
+                    </small>
+                  </div>
                   {!style.bpm && offset == null && (
                     <small>
                       {w(
@@ -477,7 +503,9 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
           <div className="ref-output" ref={result}>
             <h4>
               {w('Three takes', '三版试听')}{' '}
-              <small>{w('8 bars · 4 editable tracks', '8 小节 · 4 条可编辑音轨')}</small>
+              <small>
+                {bars} {w('bars · 4 editable tracks', '小节 · 4 条可编辑音轨')}
+              </small>
             </h4>
             <div className="ref-grid">
               {sketches.map((s, i) => {

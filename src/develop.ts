@@ -271,7 +271,29 @@ export function develop(
           out.push(n)
           continue
         }
-        if (direction === 'trim') {
+        if (direction === 'rewrite') {
+          const chord =
+            score.music.changes.find((c) => c.start <= pos && pos < c.end)?.chord ??
+            score.sections[m.bar].chord?.name
+          const bass = toneNames.indexOf(chord?.match(/^[A-G][♯♭]?/)?.[0] ?? '')
+          const pitches =
+            bass >= 0 && phase % 1 === 0
+              ? [0, /^[A-G][♯♭]?m(?!aj)/.test(chord!) ? 3 : 4, 7].map((d) => (bass + d) % 12)
+              : scale.map((d) => (Math.max(0, root) + d) % 12)
+          const motif = [
+            [2, 4, 5, 2, -2, 2, -3, -2],
+            [-3, -2, 2, 4, 2, -3, -4, 2],
+            [5, 2, -2, -5, -3, 2, 4, -2],
+          ][seed % 3]
+          const aim = n.pitch + motif[i % motif.length]
+          const pitch = Array.from({ length: 17 }, (_, j) => n.pitch + j - 8)
+            .filter((q) => q >= 24 && q <= 108 && pitches.includes(q % 12) && !used.has(n.step + '/' + q))
+            .sort((a, b) => Math.abs(a - aim) - Math.abs(b - aim))[0]
+          if (pitch != null) {
+            note = { ...n, pitch }
+            used.add(n.step + '/' + pitch)
+          }
+        } else if (direction === 'trim') {
           const trimDb = +((n.trimDb ?? 0) + (scope.gainDb ?? 0)).toFixed(3)
           if (trimDb < -48 || trimDb > 18) throw Error('Note trim outside −48…+18 dB')
           note = { ...n, trimDb }
@@ -382,7 +404,11 @@ export function develop(
           if (!pattern && direction === 'release' && off && n.step + n.length + 0.055 <= to)
             note.step += 0.055
         } else if (direction === 'sparser') {
-          if ((i + seed) % 3 === 0 && (phase !== 0 || phrase.length < 4)) continue
+          if (
+            (i + seed) % 3 === 0 &&
+            (phase !== 0 || phrase.length < 4 || (!rhythm && i > 0 && phrase[i - 1]?.step === n.step))
+          )
+            continue
         } else if (direction === 'denser') {
           const step = n.step + (pattern ? 1 : beat / (4 * stretch))
           const length = pattern ? 1 : Math.min(0.5, beat / (4 * stretch))

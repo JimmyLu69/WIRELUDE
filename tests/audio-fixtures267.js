@@ -8,7 +8,7 @@ import { applyEdits, validateProject } from '../src/core.ts'
 import { branchSet, directorPlan } from '../src/arrange.ts'
 import { auditionPlan } from '../src/ear.ts'
 import { renderSong, clearVoiceCache } from '../src/song-render.ts'
-import { gameLayers, stateGains, cuePlan, defaultMatrix } from '../src/game-score.ts'
+import { gameLayers, wrapTail, stateGains, cuePlan, defaultMatrix } from '../src/game-score.ts'
 const mk = (bars = 16) => {
   const p = demoProject()
   p.bpm = 120
@@ -182,6 +182,57 @@ window.runChecks = async () => {
         }
       } finally {
         live.stop(ctx.currentTime)
+      }
+    })
+  for (const split of [false, true])
+    await test(split ? 'postMix' : 'postGroup', async () => {
+      const g = lane('group', [])
+      g.chain = [
+        { kind: 'reverb', amount: 0.17 },
+        { kind: 'tapeDeck', amount: 0.31 },
+      ]
+      g.volume = 0.7
+      const children = split
+        ? [lane('mix', [makeClip(0, 32)])]
+        : [
+            lane('piano', [clip(0, 32, [n(0, 64, 7), n(16, 65, 8), n(30, 69, 2)])]),
+            lane('cello', [clip(0, 32, [n(0, 48, 14), n(18, 50, 13)])]),
+          ]
+      for (const child of children) child.parent = g.id
+      if (split) children[0].clips[0].patternNotes = { lead: [n(0, 69, 4)] }
+      const p = given(2, [...children, g], [{ kind: 'nyBus', amount: 0.26 }])
+      const before = JSON.stringify(p)
+      const pack = await gameLayers(p, { processed: true, tailSeconds: 1, introBars: 1 })
+      const raw = await renderSong(p, { tailSeconds: 1 })
+      const full = wrapTail(raw, pack.frames, pack.loopStartFrame)
+      let error = 0,
+        peak = 0
+      for (let ch = 0; ch < 2; ch++) {
+        const repeat = pack.repeats.map((b) => b.getChannelData(ch))
+        const first = pack.buffers.map((b) => b.getChannelData(ch))
+        const reference = full.getChannelData(ch),
+          once = raw.getChannelData(ch)
+        const jump = reference[pack.loopStartFrame] - once[pack.frames - 1]
+        for (let i = 0; i < pack.frames; i++) {
+          const k = pack.frames - i - 1
+          const fade =
+            k < 96 && Math.abs(jump) > 0.002 ? jump * (0.5 + 0.5 * Math.cos((Math.PI * k) / 96)) : 0
+          const a = first.reduce((s, x) => s + x[i], 0)
+          const b = repeat.reduce((s, x) => s + x[i], 0)
+          error = Math.max(
+            error,
+            Math.abs(a - (once[i] + fade) * pack.gain),
+            Math.abs(b - reference[i] * pack.gain),
+          )
+          peak = Math.max(peak, Math.abs(a), Math.abs(b))
+        }
+      }
+      return {
+        errorPeak: error,
+        peak,
+        count: pack.buffers.length,
+        unchanged: before === JSON.stringify(p),
+        processed: pack.processed,
       }
     })
   await test('intro', async () => {

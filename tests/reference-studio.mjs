@@ -40,7 +40,7 @@ const browser = await chromium.launch({
 const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1260, height: 812 } })
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
-page.setDefaultTimeout(7000)
+page.setDefaultTimeout(process.env.CI ? 18000 : 7000)
 // Test pulses have deliberately different spectra, rates and channel energy.
 function audio(name, bpm, hz) {
   const rate = 24000,
@@ -67,7 +67,8 @@ function audio(name, bpm, hz) {
 const get = async () => fetch(root + '/api/session').then((r) => r.json())
 try {
   const original = await get()
-  await page.goto(root + '/#reference')
+  await page.goto(root)
+  await page.locator('.wl-song-link').click()
   const studio = page.locator('.ref-page')
   await studio.waitFor({ state: 'visible' })
   const file = studio.locator('input[type=file]')
@@ -124,13 +125,21 @@ try {
   for (let i = 44; i < bytes.length; i += 2) peak = Math.max(peak, Math.abs(bytes.readInt16LE(i)))
   assert(peak > 128 && peak < 32767, 'signal peak ' + peak)
   assert.deepEqual(await get(), original)
+  await page.locator('#ref-bars').selectOption('32')
+  assert.equal(await studio.locator('.ref-take').count(), 0)
+  await studio.locator('.ref-create').click()
   await btn('Use as draft Stripped back').click()
   await studio.waitFor({ state: 'hidden' })
   const after = await get()
   assert.deepEqual(after.project, original.project)
   const p = after.draft.project
   assert.equal(p.bpm, 144)
-  assert.equal(p.production.timeline.bars, 8)
+  assert.equal(p.production.timeline.bars, 32)
+  assert(
+    p.production.timeline.lanes.every(
+      (l) => l.clips.length === 4 && l.clips.slice(1).every((c) => c.localNotes && c.notes.length),
+    ),
+  )
   assert.equal(p.production.timeline.lanes.length, 4)
   assert(p.tracks.every((t) => t.notes.length))
   assert(!JSON.stringify(after).includes('low.wav'))
@@ -159,6 +168,35 @@ try {
   assert.match(await panel.innerText(), /参考曲/)
   assert(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 2), 'horizontal overflow')
   await zh.close()
+  const load = await fetch(root + '/api/action', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      revision: restored.revision,
+      type: 'apply',
+      label: 'Long project',
+      edits: [{ op: 'production', value: p.production }],
+    }),
+  })
+  assert(load.ok, await load.text())
+  await page.goto(root + '/')
+  await page.reload()
+  const scroll = page.locator('.wl-scroll')
+  await scroll.waitFor()
+  const checkWidth = async () =>
+    page.waitForFunction(() => {
+      const el = document.querySelector('.wl-scroll')
+      return el && el.clientWidth > 200 && el.scrollWidth <= el.clientWidth + 2
+    })
+  await checkWidth()
+  assert.equal(await scroll.locator('.wl-ruler button').count(), 32)
+  assert.match(await page.locator('.wl-details').innerText(), /Bar 1/)
+  await page.getByRole('slider', { name: 'Zoom', exact: true }).press('End')
+  await page.waitForFunction(() => document.querySelector('.wl-scroll').scrollWidth > 4000)
+  await page.getByRole('button', { name: 'Fit song' }).click()
+  await checkWidth()
+  await page.setViewportSize({ width: 980, height: 740 })
+  await checkWidth()
   assert.deepEqual(errors, [])
   console.log('ok', p.bpm, p.key, bytes.length)
 } catch (e) {

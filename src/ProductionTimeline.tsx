@@ -100,7 +100,19 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
   const drag = useRef<{ clip: Clip; pointer: number; x: number; edge: number; result?: Clip }>(undefined)
   const [active, select] = useState(''),
     [clip, focus] = useState(''),
-    [zoom, scale] = useState(64)
+    [manualZoom, scale] = useState(64)
+  const [fit, setFit] = useState(true)
+  const [width, resize] = useState(0)
+  const viewport = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = viewport.current
+    if (!el) return
+    const measure = () => resize(el.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [!!song])
   const [at, setAt] = useState(0),
     [pitch, setPitch] = useState(60),
     [length, setLength] = useState(2),
@@ -208,6 +220,28 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
   const clock = conductor(song, p.bpm),
     span = clock.span,
     mark = clock.markers[clock.barAt(position)]
+  const zoom = fit && width > 162 ? Math.min(172, ((width - 162) * 16) / span) : manualZoom
+  const prints = localPrints(p)
+  const barBeat = (step: number) => {
+    if (step >= span) return w('Bar', '小节') + ' ' + song.bars + ' · ' + w('End', '曲终')
+    const m = clock.markers[clock.barAt(step)]
+    return (
+      w('Bar', '小节') +
+      ' ' +
+      (m.bar + 1) +
+      ' · ' +
+      w('Beat', '拍') +
+      ' ' +
+      +(1 + ((step - m.start) * m.unit) / 16).toFixed(2)
+    )
+  }
+  let labelAt = 0
+  const ticks = clock.markers.map(({ start, bar }) => {
+    const x = (start * zoom) / 16
+    if (x < labelAt) return ''
+    labelAt = x + 6 + 7 * String(bar + 1).length
+    return bar + 1
+  })
   const tempoChange = (fields: Partial<Pick<typeof mark, 'bpm' | 'unit' | 'beats'>> | null) => {
     const { bar, bpm, beats, unit } = mark
     const changes = (song.changes ?? []).filter((c) => c.bar !== bar)
@@ -390,11 +424,24 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
         <input
           type="range"
           aria-label={w('Zoom')}
-          min={22}
+          min={1}
           max={172}
           value={zoom}
-          onChange={(e) => scale(+e.target.value)}
+          onChange={(e) => {
+            setFit(false)
+            scale(+e.target.value)
+          }}
         />
+        <button
+          aria-pressed={fit}
+          className={fit ? 'selected' : ''}
+          onClick={() => {
+            setFit(true)
+            if (viewport.current) viewport.current.scrollLeft = 0
+          }}
+        >
+          {w('Fit song', '全曲')}
+        </button>
         <Numeric
           name={'#' + (mark.bar + 1) + ' BPM'}
           min={40}
@@ -424,30 +471,40 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
         {song.changes?.some((x) => x.bar === mark.bar) && (
           <button onClick={() => tempoChange(null)}>{w('Reset tempo', '移除变速点')}</button>
         )}
-        {localPrints(p).map((f) => (
-          <small key={f.lane} title={f.inputs.join(' + ')}>
-            {directSong(p) ? w('Local freeze', '局部冻结') : w('Full render', '整曲渲染')} ·{' '}
-            {song.lanes.find((l) => l.id === f.lane)?.name} · {f.through.map(title).join(' → ')} ·{' '}
-            {f.seconds.toFixed(1)}
-            {'s'}
+        {prints.length > 0 && (
+          <small
+            className="wl-print-summary"
+            title={prints
+              .map((f) =>
+                [
+                  song.lanes.find((l) => l.id === f.lane)?.name,
+                  f.through.map(title).join(' → '),
+                  f.seconds.toFixed(1) + 's',
+                  f.inputs.join(' + '),
+                ].join(' · '),
+              )
+              .join('\n')}
+          >
+            {directSong(p) ? w('Local freeze', '局部冻结') : w('Full render', '整曲渲染')} · {prints.length}
           </small>
-        ))}
+        )}
         <button onClick={() => save({ master: prod.master })}>{w('Remove timeline', '移除时间线')}</button>
       </div>
       <div className="wl-grid">
-        <div className="wl-scroll" dir="ltr">
+        <div className="wl-scroll" ref={viewport} dir="ltr">
           <div className="wl-board" style={{ width: 160 + (span / 16) * zoom }}>
             <div className="wl-lane wl-ruler">
               <b>{w('Tracks')}</b>
               {clock.markers.map(({ start, end, bar: i, bpm, beats, unit }) => (
                 <button
                   className={song.changes?.some((t) => t.bar === i) ? 'selected' : ''}
-                  title={bpm + ' BPM · ' + beats + '/' + unit}
+                  aria-label={w('Bar', '小节') + ' ' + (i + 1)}
+                  title={barBeat(start) + ' · ' + bpm + ' BPM · ' + beats + '/' + unit}
                   style={{ width: ((end - start) * zoom) / 16 }}
                   key={i}
                   onClick={() => seek(start)}
                 >
-                  {i + 1}
+                  {ticks[i]}
                 </button>
               ))}
             </div>
@@ -497,7 +554,7 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
                   {row.clips.map((event, j) => (
                     <button
                       key={event.id}
-                      title={row.name}
+                      title={row.name + ' · ' + barBeat(event.at) + ' → ' + barBeat(event.at + event.length)}
                       className={'wl-event ' + (event === c ? 'current' : '')}
                       style={{
                         left: (event.at * zoom) / 16,
@@ -735,9 +792,9 @@ export function ProductionTimeline({ p, prod, save, run, fail, position, seek, l
               {c && (
                 <>
                   <h4>
-                    {w('Clip')} · {Math.round(c.at * 100) / 100}
+                    {w('Clip')} · {barBeat(c.at)}
                     {' → '}
-                    {Math.round((c.at + c.length) * 100) / 100}
+                    {barBeat(c.at + c.length)}
                   </h4>
                   <div className="wl-fields">
                     {(['at', 'length', 'offset', 'stretch', 'gain', 'fadeIn', 'fadeOut'] as const).map(

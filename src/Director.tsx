@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { audioOpinion, auditionPlan, checkRepair, type Listening } from './ear.ts'
+import { actionLabel, briefHelp } from './plain-brief.ts'
+import { getLanguage } from './i18n.ts'
 import { word as w } from './StudioTools.tsx'
 import { renderSong } from './song-render.ts'
 import { applyEdits } from './core.ts'
@@ -114,7 +116,7 @@ export function Director({ p, idea: input, stage, run, listen }: DeskProps & { i
                   : o.mixer.frequency
                     ? (o.mixer.startHz ? o.mixer.startHz + ' → ' : '') + o.mixer.frequency + ' Hz'
                     : o.mixer.amount)
-              : o.direction,
+              : actionLabel(o, getLanguage() === 'zh-Hans'),
             o.gainDb != null ? o.gainDb + ' dB' : '',
             o.exclude?.length ? '🔒 ' + o.exclude.join(', ') : '',
             o.protectedKeys?.length ? '🔒 MIDI ' + o.protectedKeys.join(', ') : '',
@@ -124,7 +126,7 @@ export function Director({ p, idea: input, stage, run, listen }: DeskProps & { i
         )
         .join(' → ')
     } catch (e) {
-      return (e as Error).message
+      return briefHelp((e as Error).message, getLanguage() === 'zh-Hans')
     }
   }
   const [matched, pair] = useState<{ project: Project; buffers: AudioBuffer[] }>()
@@ -169,7 +171,7 @@ export function Director({ p, idea: input, stage, run, listen }: DeskProps & { i
           '使用上方指令，先渲染与测量每个候选，再送审。',
         )}
       </p>
-      {idea.trim() && <small>{describe()}</small>}
+      {target && idea.trim() && <small>{describe()}</small>}
       {input.trim() &&
         !/[,，。;；\n]/.test(input) &&
         p.production?.timeline?.lanes.some((l) => !['mix', 'group'].includes(l.source)) && (
@@ -195,7 +197,9 @@ export function Director({ p, idea: input, stage, run, listen }: DeskProps & { i
             run(async () => {
               put([])
               const request = generation.current
-              const next = await auditionPlan(p, idea.trim() || 'auto', style)
+              const next = await auditionPlan(p, idea.trim() || 'auto', style).catch((e) => {
+                throw Error(briefHelp((e as Error).message, getLanguage() === 'zh-Hans'))
+              })
               if (request === generation.current) put(next)
             })
           }

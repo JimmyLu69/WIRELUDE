@@ -419,6 +419,11 @@ dialog:has(.wl-production) .modal-title {
 }
 .wl-production .wl-ruler button {
   font: 11px var(--mono);
+  min-width: 0;
+  padding-inline: 0;
+  border-inline-width: 0;
+  box-shadow: inset 1px 0 var(--line);
+  text-indent: 3px;
   justify-content: flex-start;
   background: none;
   color: var(--secondary);
@@ -820,6 +825,43 @@ dialog:has(.wl-production) .modal-title {
   touch-action: none;
   cursor: crosshair;
   margin-block: 8px;
+}
+.wl-production .wl-toolbar input[type='range'] {
+  width: 84px;
+}
+.wl-print-summary {
+  cursor: help;
+  white-space: nowrap;
+}
+.wl-scroll .wl-events {
+  overflow: hidden;
+}
+.wl-song-link {
+  white-space: nowrap;
+}
+@media (max-width: 940px) {
+  .arr-top .wl-song-link {
+    max-width: 105px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: block;
+  }
+}
+@media (max-width: 690px) {
+  .arr-top:has([aria-label='Clear loop range']) .wl-song-link {
+    display: none;
+  }
+  .arr-top .wl-song-link {
+    max-width: 76px;
+    font-size: 11px;
+    padding-inline: 4px;
+  }
+}
+.wl-guidance {
+  flex-wrap: wrap;
+}
+.wl-guidance small {
+  flex-basis: 100%;
 }
 .wl-production .wl-toolbar {
   flex-wrap: wrap;

@@ -114,6 +114,7 @@ export function reviewDirections(
     const inside = bars.slice(from - 1, to)
     const focus = inside.reduce((a, b) => (a.deltaDb >= b.deltaDb ? a : b))
     const changed = rows.filter((r) => {
+      if (o.setting) return r.edit.op === 'production'
       const lane = p.production?.timeline?.lanes.find((l) => l.id === r.lane)
       const role = r.track === 'project' ? (lane?.from ?? lane?.source) : r.track
       return (
@@ -181,11 +182,15 @@ export function reviewDirections(
       request: o.request,
       signal,
       lane: o.targetLane,
-      expected: o.mixer ?? o.gainDb,
+      expected: o.setting ?? o.mixer ?? o.gainDb,
       protectedBars: o.protectedBars,
       excluded: o.exclude,
       keys: o.drumKeys,
-      action: o.mixer?.kind ?? o.direction ?? 'vary',
+      action: o.setting
+        ? 'source' in o.setting
+          ? 'instrument'
+          : 'reverb'
+        : (o.mixer?.kind ?? o.direction ?? 'vary'),
       from,
       to,
       parts: o.parts,
