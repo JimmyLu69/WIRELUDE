@@ -217,6 +217,93 @@ function feelMap(groups: Hit[][], division: number, audio: AudioBuffer) {
     bassDelay: lag.length >= 4 ? trim(lag.sort((a, b) => a - b)[Math.floor(lag.length / 2)]) : 0,
   }
 }
+// Recover a quiet repeating subdivision when broadband note attacks obscure
+// the grid. Keep time and phase independent of the generated score. Require
+// reproducible peaks in multiple separate beats before reporting evidence.
+export function recoverFeel(audio: AudioBuffer, bpm: number, r: Rhythm): Rhythm {
+  if ((audio.duration * bpm) / 60 < 7 || r.accents.some(Boolean) || r.speed.some((v) => v !== 1)) return r
+  const x = audio.getChannelData(0),
+    y = audio.getChannelData(1)
+  const period = 60 / bpm,
+    grain = Math.round(audio.sampleRate * 0.006)
+  const flux: number[] = []
+  let prev = 0
+  for (let i = 0; i < x.length; i += grain) {
+    let energy = 0
+    for (let j = Math.max(i, 1); j < Math.min(i + grain, x.length); j++)
+      energy += (x[j] - x[j - 1]) ** 2 + (y[j] - y[j - 1]) ** 2
+    const current = Math.sqrt(energy / grain)
+    flux.push(Math.max(0, current - prev))
+    prev = current
+  }
+  const max = Math.max(...flux)
+  const hits = flux.flatMap((v, i) =>
+    v > max * 0.045 && v > (flux[i - 1] ?? 0) && v >= (flux[i + 1] ?? 0)
+      ? [{ beat: (i * grain) / audio.sampleRate / period, v }]
+      : [],
+  )
+  if (hits.length < 7) return r
+  const cycles = Math.floor(audio.duration / period)
+  const near = (phase: number) =>
+    hits.filter((h) => Math.abs(h.beat - phase - Math.round(h.beat - phase)) < 0.061)
+  const strength = (phase: number) => near(phase).reduce((sum, h) => sum + h.v, 0)
+  const candidates = Array.from({ length: 48 }, (_, i) => i / 48)
+  const phase = candidates.sort((a, b) => strength(b) - strength(a))[0]
+  const bin = (offset: number) =>
+    Array.from({ length: cycles }, (_, i) =>
+      Math.max(
+        0,
+        ...near(phase + offset)
+          .filter((h) => Math.round(h.beat - phase - offset) === i)
+          .map((h) => h.v),
+      ),
+    )
+  const main = bin(0),
+    power = mean(main)
+  const present = (a: number[]) => a.filter((v) => v > 0).length / cycles
+  if (
+    present(main) < 0.56 ||
+    power < max * 0.08 ||
+    strength(phase) < hits.reduce((s, h) => s + h.v, 0) * 0.22
+  )
+    return r
+  const stable = (a: number[]) => present(a) > 0.31 && mean(a) > power * 0.072
+  const thirds = stable(bin(1 / 3)) && stable(bin(2 / 3))
+  const fourths = stable(bin(0.25)) && stable(bin(0.75)) && stable(bin(0.5))
+  const delay = candidates
+    .filter((v) => v >= 0.45 && v <= 0.72)
+    .sort((a, b) => strength(phase + b) - strength(phase + a))[0]
+  const swing = stable(bin(delay)) && !thirds && !fourths ? Math.max(0.5, delay) : r.swing
+  const division = thirds ? 3 : fourths ? 4 : stable(bin(delay)) ? 2 : 1
+  const weights = Array.from({ length: 4 }, (_, i) =>
+    i >= division ? 0 : mean(bin(division === 2 && i ? swing : i / division)),
+  )
+  const normalize = (a: number[]) => a.map((v) => limit(v / Math.max(...a, 1e-9)))
+  const accents = (n: number) => Array.from({ length: n }, (_, i) => mean(main.filter((_, j) => j % n === i)))
+  const contrast = (n: number) => (cycles >= 3 * n ? (Math.max(...accents(n)) - power) / power : 0)
+  const two = contrast(2),
+    three = contrast(3),
+    four = contrast(4)
+  // A phrase may accent every second downbeat. If both halves of the
+  // four-beat cycle alternate in the same direction, test their shared
+  // two-beat contrast before attributing it to a different meter.
+  const [a, b, c, d] = accents(4)
+  const alternating =
+    cycles >= 12 && (Math.min(a, c) > 1.08 * Math.max(b, d) || Math.min(b, d) > 1.08 * Math.max(a, c))
+  const paired = thirds && two > 0.13 && (two >= three || alternating)
+  const meter = paired ? '6/8' : three > 0.18 && three > 1.24 * four ? '3/4' : '4/4'
+  const evidence = paired ? (alternating ? Math.min(two * 2, four) : two) : meter === '3/4' ? three : four
+  return {
+    ...r,
+    division,
+    accents: normalize(accents(4)),
+    swing,
+    triplet: +thirds,
+    meter,
+    certainty: Math.min(0.65, evidence * present(main)),
+    feel: { offsets: [0, 0, 0, 0], weights: normalize(weights), bassDelay: r.feel?.bassDelay ?? 0 },
+  }
+}
 export function beatMap(audio: AudioBuffer, onsets: number[], spliced: boolean, whole?: AudioBuffer) {
   const x = audio.getChannelData(0),
     y = audio.getChannelData(1)

@@ -181,7 +181,16 @@ try {
   }
   await studio.locator('.ref-check').first().click()
   await studio.locator('.ref-score').first().waitFor()
-  assert.match(await studio.locator('.ref-score').innerText(), /Match/)
+  const scoreText = await studio.locator('.ref-score').innerText()
+  for (const label of [
+    'Match',
+    'Style match',
+    'Melody independence',
+    'Musicality',
+    'Evidence coverage',
+    'Analysis confidence',
+  ])
+    assert(scoreText.includes(label), label)
   assert.deepEqual(await get(), original)
   const [wav] = await Promise.all([page.waitForEvent('download'), btn('WAV More drive').click()])
   const bytes = await readFile(await wav.path())
@@ -236,6 +245,9 @@ try {
     assert.equal(proposal.bars, 32)
     assert.equal(proposal.edits.at(-1).value.timeline.bars, 32)
     assert(proposal.report.after.score >= proposal.report.before.score)
+    const q = proposal.report.after.quality
+    assert.equal(q.independence, null)
+    assert(q.coverage > 0 && q.coverage <= 100 && q.style <= 100 && q.references === 0)
     assert.deepEqual(await get(), original)
     const rejected = await rpc.callTool({ ...request, arguments: { ...request.arguments, passes: 4 } })
     assert(rejected.isError)

@@ -120,6 +120,7 @@ const sources = [
   'src/reference-features.ts',
   'src/reference-phrasing.ts',
   'src/reference-review.ts',
+  'src/reference-rhythm.ts',
   'src/reference-selection.ts',
   'src/reference-sketch.ts',
   'src/reference-style.ts',

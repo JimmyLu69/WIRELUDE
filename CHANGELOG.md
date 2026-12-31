@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## [2.9.0] - 2027-01-01
+
+**Reference Studio · Write new melodies from the way a band plays** · [Try it](https://wirelude.vercel.app/#reference) · [Release guide](docs/2.9.0.md) · [中文操作指南](docs/reference-studio.md)
+
+- Combine groove, bass placement, chord movement, phrasing, texture and dynamics from up to six local recordings. The arranger follows section changes, instrumental gestures, compound subdivisions and drum–bass timing.
+- Check both lead and response parts for transposition, repeated short hooks and similar phrases with small timing or pitch edits. Rewrite isolated bars and check the entire take again before accepting it.
+- Fix missing answers and cadences in 6/8, flattened crescendos, tempo-dependent short-note comparisons, misleading missing-data scores and corrections that ignored the quieter excerpt.
+- Rank candidates on the score, then use Listen & refine to audition another eligible take in the same passages. Inspect style match, melody independence, musicality, evidence coverage and confidence separately.
+- Reopen all three original takes with their seeds and optional rewritten-bar flags. Only a browser with the source audio can run the local melody check. A clear result covers analyzed passages only.
+- Expand the regression matrix and offline blind comparison to check melodic differences, musicality and false matches. Use version 2.9.0 to reopen new recipes.
+
+**中文** · 参考创作支持多声部旋律比对、相似小节局部改写和备选版本实测。修复 6/8 漏音、渐强被抹平、弱段未参与纠偏等问题。独立展示风格、旋律、音乐性及证据覆盖情况。
+
 ## [2.8.2] - 2027-01-01
 
 **New melodies from reference audio** · [Release guide](docs/2.8.2.md) · [中文操作指南](docs/reference-studio.md) · [Try it](https://wirelude.vercel.app/#reference)
@@ -427,6 +440,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.9.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.0
 [2.8.2]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.8.2
 [2.8.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.8.1
 [2.8.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.8.0

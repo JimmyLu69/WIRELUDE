@@ -1,5 +1,6 @@
 import { sampleSession, type SampleProgress } from './sample-stream.ts'
-import { conflicts } from './reference-selection.ts'
+import { barEnergy } from './reference-arrange.ts'
+import { conflicts, shortlist, screen, writing } from './reference-selection.ts'
 import type { MotifIndex } from './reference-distance.ts'
 import { sourceNotes } from './production.ts'
 import { applyEdits } from './core.ts'
@@ -17,6 +18,32 @@ export function compareStyles(target: Style, measured: Style) {
     obs = measured.detail
   const r = target.rhythm,
     o = measured.rhythm
+  const pulse = !!(r && o && r.accents.some(Boolean) && o.accents.some(Boolean))
+  const subdivision = !!(r?.feel?.weights.some(Boolean) && o?.feel?.weights.some(Boolean))
+  const reliableMeter = !!(r && o && r.certainty > 0.24 && o.certainty > 0.24)
+  // Do not turn a fallback meter into evidence. Report the fraction of
+  // requested descriptor families we can actually compare.
+  // All six required profile axes have base measurements.
+  const fields = (s: Style) =>
+    [s.activity, s.minor, s.bright, s.energy, s.contrast, s.width]
+      .map((v) => v != null)
+      .concat([
+        !!s.bpm,
+        !!s.rhythm?.accents.some(Boolean),
+        !!s.rhythm?.feel?.weights.some(Boolean),
+        (s.rhythm?.certainty ?? 0) > 0.24,
+        !!s.detail,
+        !!s.detail?.sections,
+        !!s.detail?.backing,
+        !!s.detail?.lines,
+        !!s.detail?.phrasing,
+        !!s.detail?.color,
+        !!s.detail?.expression,
+        s.detail?.harmony.fifths != null,
+      ])
+  const available = fields(measured)
+  const wanted = fields(target)
+  const coverage = Math.round(100 * mean(wanted.flatMap((use, i) => (use ? [+available[i]] : []))))
   const tempo =
     target.bpm && measured.bpm
       ? Math.min(1, Math.abs(Math.log2(target.bpm / measured.bpm)))
@@ -55,8 +82,7 @@ export function compareStyles(target: Style, measured: Style) {
       : 0
   const components = {
     rhythm: similarity([
-      tempo,
-      target.syncopation - measured.syncopation,
+      ...(target.bpm && measured.bpm ? [tempo, target.syncopation - measured.syncopation] : []),
       target.activity - measured.activity,
       ...(ref?.backing && obs?.backing
         ? (['bassMotion', 'offbeat', 'pulse'] as const).map((k) =>
@@ -66,21 +92,21 @@ export function compareStyles(target: Style, measured: Style) {
             ),
           )
         : []),
-      ...(r && o
+      ...(r && o && pulse
         ? [
             4 * (r.swing - o.swing),
             r.triplet - o.triplet,
             ...(r.division && o.division ? [+(r.division !== o.division)] : []),
             2 * gap(r.accents, o.accents),
             4 * gap(r.speed, o.speed),
-            ...(r.feel && o.feel
+            ...(r.feel && o.feel && subdivision
               ? [
                   gap(r.feel.weights, o.feel.weights),
                   5 * gap(r.feel.offsets, o.feel.offsets),
                   5 * (r.feel.bassDelay - o.feel.bassDelay),
                 ]
               : []),
-            ...(r.certainty > 0.24 ? [r.meter === o.meter ? 0 : 1] : []),
+            ...(reliableMeter ? [r.meter === o.meter ? 0 : 1] : []),
           ]
         : []),
     ]),
@@ -97,7 +123,9 @@ export function compareStyles(target: Style, measured: Style) {
               1,
               colors.reduce((v, k) => v + Math.abs((ref.harmony[k] ?? 0) - (obs.harmony[k] ?? 0)), 0),
             ),
-            ref.harmony.confidence - obs.harmony.confidence,
+            ...(['seconds', 'thirds', 'fifths', 'smooth', 'resolution'] as const).flatMap((k) =>
+              ref.harmony[k] != null && obs.harmony[k] != null ? [ref.harmony[k] - obs.harmony[k]] : [],
+            ),
           ]
         : []),
     ]),
@@ -133,6 +161,11 @@ export function compareStyles(target: Style, measured: Style) {
                   (k) => ref.color![k] - obs.color![k],
                 )
               : []),
+            ...(ref.expression && obs.expression
+              ? (['separation', 'slide', 'vibrato', 'rake', 'accent'] as const).map(
+                  (k) => ref.expression![k] - obs.expression![k],
+                )
+              : []),
             ref.palette.drums - obs.palette.drums,
             ref.palette.register - obs.palette.register,
             ...families.map((k) => ref.palette[k] - obs.palette[k]),
@@ -142,8 +175,8 @@ export function compareStyles(target: Style, measured: Style) {
     structure: similarity([
       gap(target.energy, measured.energy),
       mean(target.energy.map((e, i) => +(e < 0.023 !== measured.energy[i] < 0.023))),
-      2 * formError,
-      sections,
+      ...(ref && obs ? [2 * formError] : []),
+      ...(ref?.sections && obs?.sections ? [sections] : []),
     ]),
     dynamics: similarity([
       target.contrast - measured.contrast,
@@ -162,7 +195,16 @@ export function compareStyles(target: Style, measured: Style) {
         : []),
     ]),
   }
-  return { components, score: Number(mean(Object.values(components)).toFixed(2)) }
+  const raw = mean(Object.values(components))
+  const confidence = Math.round(
+    coverage *
+      mean([
+        Math.min(target.confidence, measured.confidence),
+        ...(ref && obs ? [Math.min(ref.harmony.confidence, obs.harmony.confidence)] : []),
+        ...(ref?.phrasing && obs?.phrasing ? [Math.min(ref.phrasing.clarity, obs.phrasing.clarity)] : []),
+      ]),
+  )
+  return { components, coverage, confidence, score: Number(((raw * coverage) / 100).toFixed(2)) }
 }
 
 function excerpt(project: Project, style: Style, center: number, seconds: number) {
@@ -243,7 +285,7 @@ export function inspectScore(p: Project, target: Style) {
       j = Math.floor(t * 8)
     const span = target.detail?.sections?.findLast((s) => s.start <= t)
     const f = span ?? target.detail?.form[j]
-    const energy = span?.energy ?? target.energy[j]
+    const energy = barEnergy(target, i, bars.length, span)
     const silence = energy < 0.023
     const roles = f ? [f.drums > 0.12, f.bass > 0.015, f.melody > 0.16, f.chords > 0.26] : []
     const active = [b.drums, b.bass, b.melody, b.pad]
@@ -251,7 +293,13 @@ export function inspectScore(p: Project, target: Style) {
     return {
       form: Math.abs(energy - Math.sqrt(b.power / peak)),
       layers,
-      density: Math.abs((silence ? 0 : target.activity) - bound(b.drums / 20)),
+      density: Math.abs(
+        (silence ? 0 : target.activity) -
+          bound(
+            b.drums /
+              (5 * (clock.markers[i].unit === 8 ? clock.markers[i].beats / 3 : clock.markers[i].beats)),
+          ),
+      ),
       notes: active.reduce((v, n) => v + n, 0) + b.extra,
     }
   })
@@ -274,8 +322,35 @@ const changes = [
   'contrast',
   'headroom',
 ] as const
-export type Correction = (typeof changes)[number]
-export function adjust(sketch: Sketch, kind: Correction, delta: number, target: Style) {
+export type Correction = (typeof changes)[number] | 'candidate'
+type Move = Exclude<Correction, 'headroom' | 'candidate'>
+export function discrepancy(k: Move, target: Style, measured: Style) {
+  const a = target.detail,
+    b = measured.detail
+  if (k === 'harmony')
+    return a && b && a.harmony.confidence > 0.18 ? a.harmony.seventh - b.harmony.seventh : 0
+  if (k === 'melody')
+    return a && b ? mean(a.form.map((f) => f.melody)) - mean(b.form.map((f) => f.melody)) : 0
+  if (k === 'orchestration') return a && b ? a.palette.sustain - b.palette.sustain : 0
+  return target[k] - measured[k]
+}
+export function correction(k: Move, windows: { target: Style; measured: Style }[]) {
+  const values = windows.map((w) => discrepancy(k, w.target, w.measured))
+  const opposite = values.some((v) => v > 0.035) && values.some((v) => v < -0.035)
+  if (opposite) {
+    if (!['harmony', 'melody', 'activity'].includes(k)) return { kind: k, delta: 0 }
+    const local = values.findIndex((v) => Math.abs(v) === Math.max(...values.map(Math.abs)))
+    return { kind: k, delta: values[local], local }
+  }
+  return { kind: k, delta: mean(values) }
+}
+export function adjust(
+  sketch: Sketch,
+  kind: Exclude<Correction, 'candidate'>,
+  delta: number,
+  target: Style,
+  region?: { start: number; seconds: number },
+) {
   const result = structuredClone(sketch)
   const prod = result.edits.find((e) => e.op === 'production')!.value!
   const lanes = prod.timeline!.lanes
@@ -299,14 +374,38 @@ export function adjust(sketch: Sketch, kind: Correction, delta: number, target: 
     }
     const dir =
       kind === 'orchestration' || kind === 'activity' ? (size > 0 ? 'driving' : 'sparse') : sketch.direction
-    const next = referenceSketch(profile, sketch.seed, dir, sketch.bars)
+    const next = referenceSketch(profile, sketch.seed, dir, sketch.bars, sketch.repairs)
     const other = next.edits.find((e) => e.op === 'production')!.value!.timeline!.lanes
     if (kind === 'orchestration') {
       lanes.splice(4, lanes.length - 4, ...other.slice(4))
       result.instruments = lanes.map((l) => l.source)
     } else {
       const part = kind === 'harmony' ? 'pad' : kind === 'melody' ? 'lead' : 'drums'
-      lanes.find((l) => l.from === part)!.clips = other.find((l) => l.from === part)!.clips
+      const original = lanes.find((l) => l.from === part)!
+      const replacement = other.find((l) => l.from === part)!
+      if (region) {
+        const clock = conductor(prod.timeline!, sketch.bpm)
+        const inside = (at: number) => {
+          const b = clock.markers[clock.barAt(at)]
+          return clock.at(b.start) < region.start + region.seconds && clock.at(b.end) > region.start
+        }
+        for (const [i, clip] of replacement.clips.entries()) {
+          const old = original.clips[i]
+          const combine = (a: typeof clip.notes, b: typeof clip.notes) =>
+            [
+              ...a.filter((n) => !inside(clip.at + n.step)),
+              ...b.filter((n) => inside(clip.at + n.step)),
+            ].sort((u, v) => u.step - v.step)
+          clip.notes = combine(
+            old.localNotes ? old.notes : sketch.phrases[i][part],
+            clip.localNotes ? clip.notes : next.phrases[i][part],
+          )
+          clip.localNotes = true
+          next.phrases[i][part] = combine(sketch.phrases[i][part], next.phrases[i][part])
+        }
+        next.notes[part] = next.phrases[0][part]
+      }
+      original.clips = replacement.clips
       result.phrases.forEach((phrase, i) => {
         phrase[part] = next.phrases[i][part]
       })
@@ -353,7 +452,7 @@ export async function refineReference(
   const started = performance.now()
   let renderMs = 0,
     analysisMs = 0
-  async function evaluate(p: Project) {
+  async function evaluate(p: Project, take: Sketch) {
     const scorecard = inspectScore(p, target)
     const windows = []
     for (const part of ranges) {
@@ -371,7 +470,7 @@ export async function refineReference(
       if (!Number.isFinite(peak) || peak < 1e-5) throw Error('No measurable output in the selected passage')
       const measured = describeReference(audio).profile
       const match = compareStyles(part.target, measured)
-      windows.push({ peak, measured, ...match })
+      windows.push({ peak, measured, target: part.target, ...match })
       analysisMs += performance.now() - heard
     }
     const measured = windows[0].measured
@@ -391,15 +490,30 @@ export async function refineReference(
       ]),
     )
     const mix = Math.round(mean([components.mix, components.dynamics]))
-    const score = Number((0.7 * arrangement + 0.3 * mix).toFixed(2))
+    const coverage = Math.round(mean(windows.map((w) => w.coverage)))
+    const confidence = Math.round(mean(windows.map((w) => w.confidence)))
+    const score = Number((((0.7 * arrangement + 0.3 * mix) * coverage) / 100).toFixed(2))
+    const { independence, compared, shared } = screen(take, guards)
+    const { musicality } = writing(take, target)
+    const quality = {
+      style: Number(mean(windows.map((w) => w.score)).toFixed(2)),
+      independence,
+      musicality,
+      coverage,
+      confidence,
+      compared,
+      shared,
+      references: guards.length,
+    }
     return {
-      measured,
+      windows,
       report: {
         score,
+        quality,
         components,
         peak,
         bpm: measured.bpm,
-        meter: measured.rhythm?.meter,
+        meter: (measured.rhythm?.certainty ?? 0) > 0.24 ? measured.rhythm?.meter : null,
         scorecard,
         arrangement,
         mix,
@@ -407,58 +521,64 @@ export async function refineReference(
     }
   }
   let best = original,
-    trial = await evaluate(first)
+    trial = await evaluate(first, original)
   const before = trial.report
-  const attempts: { kind: Correction; score: number; peak: number; kept: boolean }[] = []
+  const attempts: { kind: Correction; score: number; peak: number; kept: boolean; local?: number }[] = []
+  async function audition(next: Sketch, kind: Correction, local?: number) {
+    const report = trial.report
+    if (conflicts(next, guards)) {
+      attempts.push({ kind, score: report.score, peak: report.peak, kept: false })
+      return
+    }
+    const tested = await evaluate(applyEdits(project, next.edits), next)
+    const { score, peak, quality } = tested.report
+    const protectedMatch = Object.entries(report.components).every(
+      ([k, v]) => v < 85 || tested.report.components[k as keyof typeof report.components] >= v - 4,
+    )
+    const kept =
+      protectedMatch &&
+      peak <= 0.96 &&
+      score >= report.score &&
+      (score > report.score || report.peak > 0.95) &&
+      quality.coverage >= report.quality.coverage - 3 &&
+      quality.style >= report.quality.style &&
+      (quality.musicality ?? 0) >= (report.quality.musicality ?? 0) - 4 &&
+      (quality.independence ?? 0) >= (report.quality.independence ?? 0) &&
+      tested.windows.every((w, i) => w.score >= trial.windows[i].score - 3)
+    attempts.push({ kind, score, peak, kept, local })
+    if (kept) {
+      trial = tested
+      best = next
+    }
+  }
+  // A second short render only runs on explicit listening, with the audio
+  // guards available. A portable recipe must keep its approved melody.
+  if (passes > 0 && guards.length && before.peak <= 0.95) {
+    signal?.throwIfAborted()
+    const candidate = shortlist(
+      target,
+      original.bars,
+      (original.seed + 0x9e3779b9) >>> 0,
+      guards,
+      original.direction,
+    )[0]
+    if (candidate) await audition(candidate.take, 'candidate')
+  }
   for (let i = 0; i < Math.min(3, Math.max(0, Math.floor(passes))); i++) {
-    const { measured, report } = trial
+    const { windows, report } = trial
     const candidates = changes
-      // A saved style cannot carry the private rejection index. Keep the
-      // selected lead when refining without the original audio in that case.
       .filter((k) => k !== 'headroom')
-      .filter((k) => !(k === 'melody' && target.detail?.lines && !guards.length))
+      .filter((k) => !(!guards.length && (k === 'melody' || k === 'orchestration')))
       .filter((k) => !attempts.some((a) => a.kind === k))
-      .map((k) => {
-        const a = range.target.detail,
-          b = measured.detail
-        const delta =
-          k === 'harmony'
-            ? a && b && a.harmony.confidence > 0.18
-              ? a.harmony.seventh - b.harmony.seventh
-              : 0
-            : k === 'melody'
-              ? a && b
-                ? mean(a.form.map((s) => s.melody)) - mean(b.form.map((s) => s.melody))
-                : 0
-              : k === 'orchestration'
-                ? a && b
-                  ? a.palette.sustain - b.palette.sustain
-                  : 0
-                : range.target[k] - measured[k]
-        return { kind: k, delta }
-      })
+      .map((k) => correction(k, windows))
     const move =
       report.peak > 0.95
         ? { kind: 'headroom' as const, delta: 0.87 / report.peak }
         : candidates.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))[0]
     if (!move || Math.abs(move.delta) < 0.035) break
-    const next = adjust(best, move.kind, move.delta, target)
-    if (move.kind === 'melody' && conflicts(next, guards)) {
-      attempts.push({ kind: move.kind, score: report.score, peak: report.peak, kept: false })
-      continue
-    }
-    const tested = await evaluate(applyEdits(project, next.edits))
-    const { score, peak } = tested.report
-    const protectedMatch = Object.entries(report.components).every(
-      ([k, v]) => v < 85 || tested.report.components[k as keyof typeof report.components] >= v - 4,
-    )
-    const kept =
-      protectedMatch && peak <= 0.96 && score >= report.score && (score > report.score || report.peak > 0.95)
-    attempts.push({ kind: move.kind, score, peak, kept })
-    if (kept) {
-      trial = tested
-      best = next
-    }
+    const local = 'local' in move ? move.local : undefined
+    const next = adjust(best, move.kind, move.delta, target, local !== undefined ? ranges[local] : undefined)
+    await audition(next, move.kind, local)
   }
   return {
     best,
@@ -468,7 +588,12 @@ export async function refineReference(
       attempts,
       start: range.start,
       seconds: ranges.reduce((v, r) => v + r.seconds, 0),
-      windows: ranges.map(({ start, seconds }) => ({ start, seconds })),
+      windows: ranges.map(({ start, seconds }, i) => ({
+        start,
+        seconds,
+        score: trial.windows[i].score,
+        coverage: trial.windows[i].coverage,
+      })),
       timing: {
         totalMs: Math.round(performance.now() - started),
         renderMs: Math.round(renderMs),

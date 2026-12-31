@@ -28,7 +28,7 @@ try {
       const flip = randomInt(2)
       rounds.push({
         id: name,
-        order: flip ? ['2.8', 'legacy'] : ['legacy', '2.8'],
+        order: flip ? ['2.9', 'legacy'] : ['legacy', '2.9'],
         audio: flip ? [clips[0], clips[2], clips[1]] : clips,
       })
     }
@@ -49,6 +49,12 @@ try {
   for (const [i, c] of results.entries()) {
     const bpm = [120, 128, 120, 100, 84, 120][i],
       meter = ['4/4', '4/4', '4/4', '3/4', '4/4', '6/8'][i]
+    const q = c.quality
+    assert.equal(q.conflicts, 0)
+    assert(q.signal.rms > 0.0005 && q.signal.peak < 0.985, c.id + ' selected mix')
+    assert(q.coverage > 0 && q.style > 0 && q.style <= 100)
+    for (const value of [q.independence, q.musicality, q.confidence])
+      assert(value === null || (value >= 0 && value <= 100))
     assert(c.stable && c.events > 15 && c.lanes >= 4 && c.lanes <= 8, c.id + ' score')
     assert(
       c.signal.rms > 0.0005 && c.signal.peak < 0.985 && c.signal.zc > 10 && c.signal.side > 0,
@@ -60,6 +66,8 @@ try {
   }
   assert(jazz.swing > 0.61 && jazz.seventh > 0.45 && jazz.first >= 4 && jazz.grid[1] > 2.4 && jazz.lanes > 4)
   assert(jazz.report.after.score >= jazz.report.before.score && jazz.report.attempts.length > 0)
+  assert(jazz.report.attempts.some((a) => a.kind === 'candidate'))
+  assert(jazz.report.after.quality.style >= jazz.report.before.quality.style)
   assert(
     electronic.voices.includes('membrane') &&
       electronic.sub > 0.24 &&
@@ -88,7 +96,7 @@ try {
     assert.equal(await page.locator('audio').count(), 18)
     await page.locator('select').evaluateAll((list) => list.forEach((s) => (s.selectedIndex = 1)))
     await page.getByRole('button', { name: '查看结果' }).click()
-    assert.match(await page.locator('output').innerText(), /2.8/)
+    assert.match(await page.locator('output').innerText(), /2\.9/)
     console.log(path)
   }
   console.log('Six reference exercises passed')

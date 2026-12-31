@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { mean, ratio } from './reference-rhythm.ts'
-import { motifIndex } from './reference-distance.ts'
+import { motifIndex, peakGrid } from './reference-distance.ts'
 import { spectrum } from './voices-analog.ts'
 
 // Only the unordered measurements below belong in portable styles.
@@ -26,9 +26,18 @@ export const backingSchema = z
     bassMotion: ratio,
     offbeat: ratio,
     pulse: ratio,
+    kit: ratio.optional(),
+    lock: ratio.optional(),
+    texture: ratio.optional(),
+    reply: ratio.optional(),
+    shuffle: ratio.optional(),
   })
   .strict()
+export const expressionSchema = z
+  .object({ slide: ratio, vibrato: ratio, separation: ratio, accent: ratio, rake: ratio })
+  .strict()
 export type Phrasing = z.infer<typeof phrasingSchema>
+export const shortGap = (seconds: number) => seconds > 0 && seconds < 0.215
 const unit = (x: number) => Math.max(0, Math.min(1, x))
 const window = Float64Array.from({ length: 1024 }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / 1024))
 const quantile = (sorted: number[], q: number) => sorted[Math.floor(q * (sorted.length - 1))] ?? 0
@@ -132,6 +141,7 @@ type Observation = BandFrame & {
   even: number
   odd: number
   upper: number
+  partials: number[]
 }
 type Change = { i: number; pitch: number; delta: number; gap: number }
 // Ignore unstable bins, octave flicker and silent gaps. Never compare across
@@ -189,7 +199,7 @@ function phrasing(
     motion: unit(gaps.length / Math.max(dt, count * dt) / 6),
     leaps: mean(deltas.map((c) => +(Math.abs(c.delta) >= 5))),
     turns: mean(pairs),
-    short: mean(gaps.map((c) => +(c.gap < 0.215))),
+    short: mean(gaps.map((c) => +shortGap(c.gap))),
     burst: mean(gaps.map((c) => +(c.gap < 0.122))),
   }
 }
@@ -203,6 +213,9 @@ function accompaniment(group: Observation[], dt: number, bpm: number | null, lev
   const attacks = novelty.flatMap((n, i) =>
     n > peak * 0.14 && peak > level * 0.075 && n > novelty[i - 1] && n >= novelty[i + 1] ? [i] : [],
   )
+  const air = group.map((f, i) => (i ? Math.max(0, f.high - group[i - 1].high) : 0))
+  const limit = Math.max(level * 0.012, 0.21 * Math.max(...air))
+  const clicks = air.flatMap((v, i) => (v > limit && v >= air[i - 1] && v > air[i + 1] ? [i] : []))
   const period = 60 / (bpm ?? 100)
   const beats = (group.length * dt) / period
   let x = 0,
@@ -220,6 +233,20 @@ function accompaniment(group: Observation[], dt: number, bpm: number | null, lev
   const phase = Math.atan2(y, x) / tau
   const levels = live.map((f) => f.level).sort((a, b) => a - b)
   return {
+    kit: unit(clicks.length / Math.max(1, beats * 3)),
+    lock: mean(attacks.map((t) => +clicks.some((c) => Math.abs(t - c) <= 2))),
+    texture: mean(live.map((f) => unit((f.voices - 1) / 2) * (1 - f.clarity))),
+    reply: mean(live.map((f) => +(f.top - f.midi > 3 && f.voices >= 2))),
+    ...(bpm && clicks.length >= 4
+      ? {
+          shuffle: mean(
+            clicks.slice(1).map((c, i) => {
+              const fraction = ((c - clicks[i]) * dt) / period
+              return +(Math.abs(fraction - 1 / 3) < 0.056 || Math.abs(fraction - 2 / 3) < 0.055)
+            }),
+          ),
+        }
+      : {}),
     layers: mean(live.map((f) => unit((f.voices - 1) / 3))),
     sustain: unit(quantile(levels, 0.25) / (quantile(levels, 0.85) || 1)),
     bassMotion: unit(attacks.length / Math.max(1, beats * 1.5)),
@@ -236,6 +263,87 @@ function accompaniment(group: Observation[], dt: number, bpm: number | null, lev
   }
 }
 
+// Estimate how notes are played only on stable, continuous frames. These
+// values are proxies for gestures in a mix, not isolated instrument tracks.
+function expression(frames: Observation[], level: number, dt: number) {
+  const edges: number[] = [],
+    slides: number[] = [],
+    vibrations: number[] = [],
+    rakes: number[] = [],
+    dynamics: number[] = []
+  const hop = Math.round(0.16 / dt)
+  for (let i = hop; i < frames.length; i += 2) {
+    const f = frames[i],
+      a = frames[i - hop]
+    if (a.chunk !== f.chunk || f.a < level * 0.095 || f.clarity < 0.12) continue
+    dynamics.push(f.a)
+    if (f.a > 1.6 * a.a) edges.push(+(a.a < f.a * 0.25))
+    if (f.voices >= 3) rakes.push(+(a.voices === 1 && frames[i - 2].voices === 2))
+    if (a.a < level * 0.095 || a.voices > 2 || f.voices > 2) continue
+    const line = frames.slice(i - hop, i + 1).map((g) => g.midi)
+    const diffs = line.slice(1).map((n, j) => n - line[j])
+    const span = Math.max(...line) - Math.min(...line)
+    if (span > 4 || span < 0.08) continue
+    const travel = diffs.reduce((v, d) => v + Math.abs(d), 0)
+    slides.push(
+      +(
+        span > 0.75 &&
+        Math.abs(f.midi - a.midi) > travel * 0.87 &&
+        Math.max(...diffs.map(Math.abs)) < span * 0.65
+      ),
+    )
+    vibrations.push(
+      +(
+        span > 0.14 &&
+        span < 0.86 &&
+        travel > 1.48 * span &&
+        travel < 3 * span &&
+        Math.abs(f.midi - a.midi) < span * 0.55
+      ),
+    )
+  }
+  dynamics.sort((a, b) => a - b)
+  return {
+    slide: unit(mean(slides) * 4),
+    vibrato: unit(mean(vibrations) * 3),
+    separation: mean(edges),
+    accent: unit(1 - quantile(dynamics, 0.22) / (quantile(dynamics, 0.88) || 1)),
+    rake: unit(mean(rakes) * 8),
+  }
+}
+
+// Track a moving inner voice across held backing and upper harmonics.
+function innerLines(frames: Observation[], level: number) {
+  const result: number[][] = []
+  let last = -100
+  for (let i = 1; i + 1 < frames.length; i++) {
+    const f = frames[i]
+    if (
+      f.a < level * 0.08 ||
+      f.voices < 2 ||
+      frames[i + 1].chunk !== f.chunk ||
+      frames[i - 1].chunk !== f.chunk
+    )
+      continue
+    const reset = i - last > 12 || frames[last]?.chunk !== f.chunk
+    const prior = reset ? f.top - 6 : result.at(-1)!.at(-1)!
+    const choice = f.partials
+      .slice(0, 4)
+      .filter(
+        (n) =>
+          n < f.top - 1 &&
+          n > f.top - 16 &&
+          frames[i - 1].partials.includes(n) &&
+          frames[i + 1].partials.includes(n),
+      )
+      .sort((a, b) => Math.abs(a - prior) - Math.abs(b - prior))[0]
+    if (choice === undefined) continue
+    if (reset) result.push([])
+    if (reset || prior !== choice) result.at(-1)!.push(choice)
+    last = i
+  }
+  return result.filter((line) => line.length >= 5)
+}
 // Work at ~12 kHz and cap the number of frames independently of input rate.
 // Only a prominent, locally stable upper partial votes. An octave ambiguity in
 // a dense mix must not be treated as a reliable transcription.
@@ -306,6 +414,12 @@ export function phraseStats(view: AudioBuffer, spliced: boolean, tempo: number |
       peaks.push(j)
       if (j > top && bins[j] > a * 0.4) top = j
     }
+    // Retain several simultaneous local maxima for private, short-lived
+    // verification. A quiet answering voice need not win the whole frame.
+    const partials: number[] = []
+    for (let j = first; j <= last; j++)
+      if (bins[j] >= a * 0.105 && bins[j] > bins[j - 1] && bins[j] >= bins[j + 1]) partials.push(j)
+    partials.sort((a, b) => bins[b] - bins[a])
     const u = bins[top - 1],
       v = bins[top],
       w = bins[top + 1]
@@ -314,6 +428,11 @@ export function phraseStats(view: AudioBuffer, spliced: boolean, tempo: number |
       chunk,
       top: 69 + 12 * Math.log2(Math.max(1, fine * hz) / 440),
       voices: peaks.length,
+      partials: partials
+        .slice(0, 6)
+        .map((j) =>
+          Math.round(69 + 12 * Math.log2((refine(j, bins[j - 1], bins[j], bins[j + 1]) * hz) / 440)),
+        ),
       low: Math.sqrt(low),
       high: Math.sqrt(high),
       level: Math.sqrt(level),
@@ -334,10 +453,16 @@ export function phraseStats(view: AudioBuffer, spliced: boolean, tempo: number |
   const dt = step / view.sampleRate
   const prominent = ridge(frames, level, dt, 'midi')
   const upper = ridge(frames, level, dt, 'top')
-  const guard = motifIndex([...prominent.lines, ...upper.lines])
+
   const paired = tempo === null || tempo <= 96 ? pairedPulse(frames, dt) : undefined
   const double = tempo && paired && Math.abs(paired.bpm - 2 * tempo) <= 2
   const steady = double ? paired : tempo === null ? (paired ?? pulse(frames, dt)) : undefined
+  const guard = motifIndex([...prominent.lines, ...upper.lines, ...innerLines(frames, level)])
+  guard.grid = peakGrid(
+    frames.map((f) => ({ chunk: f.chunk, peaks: f.a > level * 0.034 ? f.partials : [] })),
+    dt,
+    steady?.bpm ?? tempo,
+  )
   const groups = Array.from({ length: 8 }, () => [] as Observation[])
   for (const [i, f] of frames.entries()) groups[Math.floor((i * 8) / frames.length)].push(f)
   const backing = groups.map((group) => accompaniment(group, dt, steady?.bpm ?? tempo, level))
@@ -388,6 +513,7 @@ export function phraseStats(view: AudioBuffer, spliced: boolean, tempo: number |
   }
   return {
     phrasing: summary,
+    expression: expression(frames, level, dt),
     lines,
     color,
     backing,
@@ -423,7 +549,7 @@ export function phrasePlan(
     if (lift) sign *= -1
     const leap = roll() < p.leaps
     const space =
-      (pair === 1 && beat >= beats - (drive === 1 ? 1 : 2)) ||
+      (pair === 1 && beat >= Math.max(1, beats - (drive === 1 ? 1 : 2))) ||
       (beat !== 0 && roll() < 0.065 + (1 - activity) * 0.42)
     const offset = beat > 0 && roll() < 0.06 + swung * 0.76
     const grace = roll() < p.burst * activity * 0.83

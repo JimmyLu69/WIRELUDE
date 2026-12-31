@@ -13,16 +13,16 @@ button{background:#2854c4;color:white;cursor:pointer}output{display:block;white-
 </style>
 <small>WIRELUDE / REFERENCE STUDIO</small>
 <h1>哪一版更接近参考片段？</h1>
-<p>六组合成练习，每段 3 秒。先听参考，再比较 A、B。每组顺序独立随机，依次评估节奏、配器和整体风格。请从低音量开始。选择只保留在本页，全部完成后可保存结果。</p>
+<p>六组合成练习，每段 3 秒。先听参考，再比较 A、B。每组顺序独立随机，分开判断律动、配器、风格接近程度、旋律差异和音乐性。旋律差异一栏选与参考旋律差别更大的一版。听不清时请选无法判断。请从低音量开始。选择只保留在本页，全部完成后可保存结果。</p>
 <form><main></main><button>查看结果</button></form><output></output>
 <script>
 const rounds=/*ROUNDS*/[]
 const titles=['爵士','电子','摇滚','交响','Lo-fi','游戏配乐']
-const dimensions=['律动','配器','整体风格']
+const dimensions=['律动','配器','整体风格','旋律差异','音乐性']
 const main=document.querySelector('main')
 rounds.forEach((r,i)=>{
  const article=document.createElement('article')
- article.innerHTML='<h2>'+String(i+1).padStart(2,'0')+'　'+titles[i]+'</h2><section>'+['参考','A','B'].map((s,j)=>'<label>'+s+'<audio controls preload="none" src="data:audio/wav;base64,'+r.audio[j]+'"></audio></label>').join('')+'</section><section>'+dimensions.map(d=>'<label>'+d+'<select required><option value="">请选择</option><option>A</option><option>B</option><option>接近</option><option>都不像</option></select></label>').join('')+'</section>'
+ article.innerHTML='<h2>'+String(i+1).padStart(2,'0')+'　'+titles[i]+'</h2><section>'+['参考','A','B'].map((s,j)=>'<label>'+s+'<audio controls preload="none" src="data:audio/wav;base64,'+r.audio[j]+'"></audio></label>').join('')+'</section><section>'+dimensions.map(d=>'<label>'+d+'<select required><option value="">请选择</option><option>A</option><option>B</option><option>接近</option><option>都不像</option><option>无法判断</option></select></label>').join('')+'</section>'
  main.append(article)
 })
 const players=[...document.querySelectorAll('audio')]

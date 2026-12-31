@@ -7,7 +7,8 @@ import { applyEdits } from '../src/core.ts'
 import { demoProject } from '../src/demo.ts'
 import { conductor } from '../src/conductor.ts'
 import { sourceNotes } from '../src/production.ts'
-import { refineReference } from '../src/reference-review.ts'
+import { selectTakes, screen, writing } from '../src/reference-selection.ts'
+import { refineReference, compareStyles } from '../src/reference-review.ts'
 import { renderSong } from '../src/song-render.ts'
 
 import { sr, cases, exercise } from './reference-exercises.js'
@@ -37,7 +38,8 @@ window.referenceCases = cases.map((c) => c.id)
 window.referenceBench = async (id, blind = false) => {
   const spec = cases.find((c) => c.id === id)
   const source = exercise(spec)
-  const style = describeReference(source).profile
+  const { profile: style, guard } = describeReference(source)
+  const guards = guard?.exact.size ? [guard] : []
   const { detail: d, rhythm: r } = style
   const recipe = styleFile({ ...style, bpm: tempo(style) }, 8, 261231)
   const { profile, bars, seed } = openStyle(recipe)
@@ -52,6 +54,33 @@ window.referenceBench = async (id, blind = false) => {
   const num = events.reduce((n, a) => n + a.length, 0)
   const output = await renderSong(project, { rate: sr, window: { start: 0, frames: sr * 3, mix: true } })
   const measured = signal(output)
+  const selected = selectTakes(profile, 8, seed, guards)[0]
+  const { independence, compared, hits } = screen(selected, guards)
+  const { musicality } = writing(selected, profile)
+  const window = await renderSong(applyEdits(demoProject(), selected.edits), {
+    rate: sr,
+    window: { start: 0, frames: sr * 3, mix: true },
+  })
+  const match = compareStyles(
+    describeReference(
+      (() => {
+        const head = new AudioBuffer({ numberOfChannels: 2, sampleRate: sr, length: sr * 3 })
+        for (let c = 0; c < 2; c++) head.getChannelData(c).set(source.getChannelData(c).subarray(0, sr * 3))
+        return head
+      })(),
+    ).profile,
+    describeReference(window).profile,
+  )
+  const quality = {
+    style: match.score,
+    confidence: match.confidence,
+    coverage: match.coverage,
+    independence,
+    musicality,
+    compared,
+    conflicts: hits.size,
+    signal: signal(window),
+  }
   let clips
   if (blind) {
     const legacy = referenceSketch({ ...profile, rhythm: undefined, detail: undefined }, seed, 'balanced', 8)
@@ -71,14 +100,18 @@ window.referenceBench = async (id, blind = false) => {
       }
       return wav64(encodeWav(excerpt))
     }
-    clips = await Promise.all([source, control, output].map(normalize))
+    clips = await Promise.all([source, control, window].map(normalize))
   }
-  const report = id === 'jazz' ? (await refineReference(demoProject(), profile, sketch, 2)).report : undefined
+  const report =
+    id === 'jazz'
+      ? (await refineReference(demoProject(), profile, selected, 2, undefined, undefined, guards)).report
+      : undefined
   const hats = events[0].filter((n) => n.pitch === 42)
   const stable =
     JSON.stringify(sketch.phrases) === JSON.stringify(referenceSketch(style, seed, 'balanced', 8).phrases)
   return {
     clips,
+    quality,
     id,
     bpm: style.bpm,
     swing: round(r.swing),

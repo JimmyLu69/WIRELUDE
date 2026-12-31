@@ -80,7 +80,9 @@ function Score({
     dynamics: w('Dynamics', '动态'),
     mix: w('Mix', '混音'),
   }
+  const q = after.quality
   const controls: Record<Correction, string> = {
+    candidate: w('Alternate take', '备选版本'),
     bass: w('Bass level', '低音音量'),
     width: w('Width', '声场'),
     bright: w('EQ', '均衡'),
@@ -109,6 +111,14 @@ function Score({
         {w('Measured excerpt', '实测片段')} ·{' '}
         {windows.map(({ start, seconds }) => time(start) + '–' + time(start + seconds)).join(' / ')} ·{' '}
         {w('Heuristic, out of 100', '指标估分，满分 100')}
+      </small>
+      <small>
+        {w('Style match', '风格相似度')} {q.style} · {w('Melody independence', '旋律独立性')}{' '}
+        {q.independence ?? '—'} · {w('Musicality', '音乐性')} {q.musicality ?? '—'}
+      </small>
+      <small>
+        {w('Evidence coverage', '可比覆盖率')} {q.coverage}% · {w('Analysis confidence', '分析置信度')}{' '}
+        {q.confidence}%
       </small>
       <small>
         {w('Arrangement', '编曲')} {before.arrangement} → {after.arrangement} · {w('Mix', '混音')}{' '}
@@ -463,11 +473,14 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
         : null,
     [refs, pins, align],
   )
+  const originals = sketches.map((s, i) => audits[i]?.original ?? s)
   const comparable = useMemo(() => sketches.every((s) => leadIndex(s).exact.size > 0), [sketches])
   const audioRefs = refs.filter(
     (r) => r.region !== 'saved' && (r.weight > 0 || Object.values(pins).includes(r.id)),
   )
-  const guards = audioRefs.flatMap((r) => (r.region !== 'saved' && r.guard?.exact.size ? [r.guard] : []))
+  const guards = audioRefs.flatMap((r) =>
+    r.region !== 'saved' && r.guard && (r.guard.exact.size || r.guard.hooks.size) ? [r.guard] : [],
+  )
   const style = raw?.rhythm
     ? {
         ...raw,
@@ -937,7 +950,8 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                           }}
                         >
                           <option value="">
-                            {w('Estimated', '估计')} · {raw?.rhythm?.meter} ·{' '}
+                            {w('Estimated', '估计')} ·{' '}
+                            {(raw?.rhythm?.certainty ?? 0) > 0.24 ? raw?.rhythm?.meter : '—'} ·{' '}
                             {Math.round((raw?.rhythm?.certainty ?? 0) * 100)}%
                           </option>
                           {meters.map((m) => (
@@ -1077,10 +1091,20 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                       download(
                         new Blob(
                           [
-                            styleFile({ ...style, bpm }, bars, sketches[0].seed, {
-                              sparse: sketches[1].seed,
-                              driving: sketches[2].seed,
-                            }),
+                            styleFile(
+                              { ...style, bpm },
+                              bars,
+                              originals[0].seed,
+                              {
+                                sparse: originals[1].seed,
+                                driving: originals[2].seed,
+                              },
+                              {
+                                balanced: originals[0].repairs,
+                                sparse: originals[1].repairs,
+                                driving: originals[2].repairs,
+                              },
+                            ),
                           ],
                           {
                             type: 'application/json',

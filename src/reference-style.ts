@@ -1,6 +1,6 @@
 import { analyzeDetails, type Details } from './reference-features.ts'
 import { phraseStats } from './reference-phrasing.ts'
-import { beatMap, type Rhythm } from './reference-rhythm.ts'
+import { beatMap, recoverFeel, type Rhythm } from './reference-rhythm.ts'
 import { fingerprint } from './mix-analysis.ts'
 import { soundProfile } from './hearing.ts'
 import { evidence } from './music-critic.ts'
@@ -169,7 +169,8 @@ export function describeReference(audio: AudioBuffer, region: ReferenceRegion = 
     (time.rhythm.division === 1 && time.rhythm.certainty < 0.24 && time.rhythm.speed.every((v) => v === 1))
       ? habits?.steady
       : undefined
-  const { bpm, confidence, sync } = fallback ?? time
+  let { bpm } = fallback ?? time
+  const { confidence, sync } = fallback ?? time
   const rhythm = fallback
     ? {
         ...time.rhythm,
@@ -178,10 +179,26 @@ export function describeReference(audio: AudioBuffer, region: ReferenceRegion = 
         alternative: fallback.bpm >= 120 ? Math.round(fallback.bpm / 2) : fallback.bpm * 2,
       }
     : time.rhythm
+  let feel = bpm && duration <= 32 ? recoverFeel(view, bpm, rhythm) : rhythm
+  // A loud downbeat can hide every other compound pulse. Require two stable
+  // intermediate attacks per faster beat before accepting the doubled rate.
+  if (bpm && bpm <= 80 && duration <= 32 && feel.certainty <= 0.24 && (feel.division ?? 1) <= 3) {
+    const fast = recoverFeel(view, bpm * 2, { ...rhythm, accents: [0, 0, 0, 0], certainty: 0 })
+    if (
+      fast.division === 3 &&
+      fast.certainty > 0.24 &&
+      fast.feel &&
+      Math.min(fast.feel.weights[1], fast.feel.weights[2]) > 0.18
+    ) {
+      feel = { ...fast, alternative: bpm }
+      bpm *= 2
+      if (habits?.guard.grid) habits.guard.grid.bpm = bpm
+    }
+  }
   const profile: Style = {
     bpm,
     confidence: bound(confidence),
-    rhythm,
+    rhythm: feel,
     activity: bound(data.attacksPerSecond / 5.5),
     syncopation: bound(sync),
     bass: bound((bands[0].percent + bands[1].percent) / 100),
@@ -206,6 +223,7 @@ export function describeReference(audio: AudioBuffer, region: ReferenceRegion = 
   if (habits) profile.detail.backing = habits.backing
   if (habits && habits.phrasing.clarity > 0.21) {
     profile.detail.lines = habits.lines
+    profile.detail.expression = habits.expression
     profile.detail.phrasing = habits.phrasing
     profile.detail.color = habits.color
   }
@@ -350,6 +368,7 @@ export function blendReferences(refs: Reference[], sources: Sources = automatic,
     const backing = form.map((_, i) => {
       const band = blendBlock(tone, (d) => d.backing?.[i])
       const low = blendBlock(bass, (d) => d.backing?.[i])
+      const kit = blendBlock(drums, (d) => d.backing?.[i])
       if (!band && !low) return undefined
       return {
         layers: band?.layers ?? 0,
@@ -357,6 +376,11 @@ export function blendReferences(refs: Reference[], sources: Sources = automatic,
         offbeat: low?.offbeat ?? 0,
         bassMotion: low?.bassMotion ?? 0,
         pulse: low?.pulse ?? 0,
+        kit: kit?.kit,
+        shuffle: kit?.shuffle,
+        lock: low?.lock,
+        texture: band?.texture,
+        reply: band?.reply,
       }
     })
     detail = {
@@ -365,6 +389,7 @@ export function blendReferences(refs: Reference[], sources: Sources = automatic,
       sections,
       palette,
       phrasing: blendBlock(phrasing, (d) => d.phrasing),
+      expression: blendBlock(phrasing, (d) => d.expression),
       color: blendBlock(tone, (d) => d.color),
       tone: {
         width: bound(tone.mean((p) => p.detail?.tone?.width ?? p.width)),

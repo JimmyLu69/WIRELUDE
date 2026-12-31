@@ -1,6 +1,6 @@
 import { planar, describeReference, blendReferences } from '../src/reference-style.ts'
 import { referenceSketch, styleFile, openStyle } from '../src/reference-sketch.ts'
-import { selectTakes, leadIndex, conflicts } from '../src/reference-selection.ts'
+import { selectTakes, leadIndex, conflicts, writing, screen } from '../src/reference-selection.ts'
 import { restoreTake } from '../src/reference-sketch.ts'
 import { demoProject } from '../src/demo.ts'
 import { applyEdits } from '../src/core.ts'
@@ -43,10 +43,16 @@ for (const spec of suite) {
     assert.equal(takes.length, 3, spec.id + ' ' + i)
     const [sketch, sparse, driving] = takes
     const saved = openStyle(
-      styleFile({ ...style, bpm: sketch.bpm }, 8, sketch.seed, {
-        sparse: sparse.seed,
-        driving: driving.seed,
-      }),
+      styleFile(
+        { ...style, bpm: sketch.bpm },
+        8,
+        sketch.seed,
+        {
+          sparse: sparse.seed,
+          driving: driving.seed,
+        },
+        { balanced: sketch.repairs, sparse: sparse.repairs, driving: driving.repairs },
+      ),
     )
     let screened = 0
     for (const take of takes) {
@@ -72,6 +78,9 @@ for (const spec of suite) {
       correct: style.rhythm.meter === meter,
       sections: style.detail.sections.length,
       screened,
+      independence: screen(sketch, guards).independence,
+      musicality: writing(sketch, style).musicality,
+      repairs: takes.filter((t) => t.repairs).length,
       ...audit,
     })
   }
@@ -114,6 +123,7 @@ const summary = {
   meter: rows.filter((r) => r.correct).length,
   pairs,
   restored: rows.length * 3,
+  locallyRewritten: rows.reduce((a, r) => a + r.repairs, 0),
   screened: rows.reduce((sum, r) => sum + r.screened, 0),
 }
 mkdirSync('artifacts', { recursive: true })

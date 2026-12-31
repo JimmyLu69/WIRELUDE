@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { phrasingSchema, colorSchema, backingSchema } from './reference-phrasing.ts'
+import { expressionSchema, phrasingSchema, colorSchema, backingSchema } from './reference-phrasing.ts'
 import { ratio, mean } from './reference-rhythm.ts'
 import type { Fingerprint } from './mix-analysis.ts'
 import type { evidence } from './music-critic.ts'
@@ -31,6 +31,11 @@ const harmony = z
     sus4: ratio.optional(),
     ninth: ratio.optional(),
     hold: ratio.optional(),
+    fifths: ratio.optional(),
+    seconds: ratio.optional(),
+    thirds: ratio.optional(),
+    resolution: ratio.optional(),
+    smooth: ratio.optional(),
     seventh: ratio,
     extension: ratio,
     minor: ratio,
@@ -69,6 +74,7 @@ export const detailSchema = z
     sections: z.array(passage).min(1).max(16).optional(),
     palette,
     phrasing: phrasingSchema.optional(),
+    expression: expressionSchema.optional(),
     lines: z.array(phrasingSchema).length(8).optional(),
     backing: z.array(backingSchema).length(8).optional(),
     color: colorSchema.optional(),
@@ -140,6 +146,17 @@ function harmonyStats(data: Data, duration: number, bpm: number | null) {
   const changes = chords
     .slice(1)
     .flatMap((f, i) => (edges.includes(f) ? [(root(f.chord!) - root(chords[i].chord!) + 12) % 12] : []))
+  // Conditional rates keep a dominant resolution distinct from an ordinary
+  // fourth. Never record the starting key or ordered transitions.
+  const valid = chords.slice(1).flatMap((f, i) => {
+    const prior = chords[i],
+      a = root(prior.chord!),
+      b = root(f.chord!)
+    if (!edges.includes(f) || a < 0 || b < 0 || a === b) return []
+    const motion = mean(f.pitches.map((p) => Math.min(...prior.pitches.map((q) => Math.abs(q - p)))))
+    return [{ interval: (b - a + 12) % 12, dominant: /^[A-G][♯♭]?7$/.test(prior.chord!), motion }]
+  })
+  const dominant = valid.filter((e) => e.dominant)
   // Sustained local pitch distributions, never retain the roots or their sequence.
   const global = new Set(data.frames.flatMap((f) => f.pitches.map((p) => p % 12)))
   const centers = Array.from({ length: 4 }, (_, i) => {
@@ -153,6 +170,15 @@ function harmonyStats(data: Data, duration: number, bpm: number | null) {
     return norm ? 1 - a.reduce((v, p, j) => v + p * b[j], 0) / norm : 0
   })
   return {
+    ...(valid.length >= 2
+      ? {
+          fifths: share(valid, (e) => [5, 7].includes(e.interval)),
+          seconds: share(valid, (e) => [1, 2, 10, 11].includes(e.interval)),
+          thirds: share(valid, (e) => [3, 4, 8, 9].includes(e.interval)),
+          smooth: share(valid, (e) => e.motion <= 2.5),
+          ...(dominant.length ? { resolution: share(dominant, (e) => e.interval === 5) } : {}),
+        }
+      : {}),
     major7: amount('major7'),
     dominant7: amount('dominant7'),
     minor7: amount('minor7'),
