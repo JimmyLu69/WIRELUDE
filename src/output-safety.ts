@@ -187,10 +187,9 @@ export function createFrameTracker(rate: number, createdAtFrame = 0) {
       // construction. Keep the raw stamp and check both clocks on recovery.
       startupLag = Math.max(0, createdAtFrame - frame)
     } else if (frame === previous) {
-      if (held < limit) {
-        held += expected - frame
-        if (held >= limit) counts.gaps++
-      }
+      const before = held
+      held += expected - frame
+      if (before < limit && held >= limit) counts.gaps++
     } else {
       if (held < limit) {
         if (delta !== held && delta !== held + startupLag) counts.gaps++
@@ -200,6 +199,9 @@ export function createFrameTracker(rate: number, createdAtFrame = 0) {
     }
     previous = frame
     expected = frame + length
+    // Each delivered block consumes samples even when the browser repeats
+    // its timestamp. A new distinct stamp immediately reanchors the DSP.
+    return frame + held + startupLag
   }
   return { counts, observe }
 }
@@ -252,7 +254,7 @@ class Guard extends AudioWorkletProcessor {
     if(this.closed)return false
     const out = outputs[0], n = out[0].length
     const gaps=this.clock.counts.gaps
-    this.clock.observe(currentFrame, n)
+    const frame = this.clock.observe(currentFrame, n)
     this.detect(inputs[0][0],0)
     const spikes=this.detect(inputs[0][1],1)
     if(this.capture){
@@ -263,7 +265,7 @@ class Guard extends AudioWorkletProcessor {
       this.head=(this.head+1)%size
       if(this.until<0&&(!Number.isFinite(x+y)||Math.max(Math.abs(x),Math.abs(y))>=1||gaps!==this.clock.counts.gaps))this.until=sampleRate
       if(this.until===0){
-       this.port.postMessage({capture:this.capture,head:this.head,frame:currentFrame+i+1},[l.buffer,r.buffer])
+       this.port.postMessage({capture:this.capture,head:this.head,frame:frame+i+1},[l.buffer,r.buffer])
        this.capture=null;break
       }
       if(this.until>0)this.until--
@@ -338,6 +340,8 @@ export function protectMonitor(ctx: AudioContext, source: AudioNode, destination
   let warningUntil = 0,
     lastTime = -Infinity,
     lastFrame = 0
+  let behind = false
+  let slowClock = false
   let attached: AudioWorkletNode | undefined
   let receive: ((b: AudioBuffer, end: number) => void) | undefined
   function detach() {
@@ -408,6 +412,9 @@ export function protectMonitor(ctx: AudioContext, source: AudioNode, destination
   return {
     ready,
     configure,
+    get slowClock() {
+      return slowClock
+    },
     capture(action: 'arm' | 'save' | 'disarm', cb?: typeof receive) {
       if (!attached) throw Error('Start playback with output protection first')
       if (action !== 'save') receive = cb
@@ -432,6 +439,12 @@ export function protectMonitor(ctx: AudioContext, source: AudioNode, destination
           ctx.state === 'running' && elapsed < 2000
             ? Math.min(1, ((current - lastFrame) * 1000) / elapsed)
             : undefined
+        // currentTime steps in device buffers. Preserve the raw ratio, but
+        // confirm sub-buffer drift on the next poll before freezing a strip.
+        // Actual gaps and device underruns always bypass this check.
+        const slow = status.clock !== undefined && status.clock < 0.94
+        slowClock = slow && (behind || elapsed - (current - lastFrame) * 1000 > (status.baseMs ?? 0))
+        behind = slow
         lastFrame = current
         lastTime = now
       }

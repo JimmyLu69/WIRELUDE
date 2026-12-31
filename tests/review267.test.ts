@@ -61,6 +61,20 @@ test('267.01 an inaudible source must never displace the theme', () => {
   ])
   for (const silent of [
     makeLane('lead'),
+    { ...makeLane('lead'), clips: [{ ...makeClip(0, 32), patternNotes: { lead: [] } }] },
+    {
+      ...makeLane('lead'),
+      clips: [makeClip(0, 32)],
+      automation: [
+        { step: 0, value: 0 },
+        { step: 32, value: 0 },
+      ],
+    },
+    {
+      ...lane('violin', [clip(0, 32, [n(0, 76)])]),
+      musicalRole: 'melody' as const,
+      automation: [{ step: 0, value: 0 }],
+    },
     { ...makeLane('mix'), mute: true, clips: [makeClip(0, 64)] },
     { ...makeLane('violin'), musicalRole: 'melody' as const },
   ]) {
@@ -148,9 +162,79 @@ test('A transposed theme passing to a second part is protected in the answer bar
   assert.equal(m.themeTransfers[0].transpose, -12)
   assert.deepEqual(m.leadByBar[1], [answer.id])
   assert.ok(m.form.every((f) => f.peakBar >= f.from && f.peakBar <= f.to))
+  const held = structuredClone(lead)
+  held.clips[0].notes[3].length = 20
+  const sustained = scoreMap(given(3, [held, answer])).music
+  assert.deepEqual(sustained.leadByBar[1], [held.id])
+  assert.deepEqual(sustained.themeTransfers, [])
   answer.musicalRole = 'accompaniment'
   assert.equal(scoreMap(given(3, [lead, answer])).music.themeTransfers.length, 0)
 })
+test('268 empty source patterns and closed group automation cannot displace a melodic part', () => {
+  const hi = lane('strings', [
+    clip(
+      0,
+      64,
+      Array.from({ length: 16 }, (_, i) => n(4 * i, 69 + (i % 6))),
+    ),
+  ])
+  const lo = lane('cello', [
+    clip(
+      0,
+      64,
+      Array.from({ length: 32 }, (_, i) => n(2 * i, 48 + (i % 5))),
+    ),
+  ])
+  const l = lane('lead', [makeClip(0, 32)])
+  const p = given(4, [hi, lo, l])
+  p.tracks.find((t) => t.id === 'lead')!.notes = []
+  assert.deepEqual(scoreMap(p).melodySelection?.ids, [hi.id])
+  const bus = makeLane('group')
+  bus.automation = [
+    { step: 0, value: 0 },
+    { step: 32, value: 0 },
+  ]
+  l.parent = bus.id
+  assert.deepEqual(scoreMap(given(4, [bus, hi, lo, l])).melodySelection?.ids, [hi.id])
+  bus.automation[1].value = 1
+  assert.equal(scoreMap(given(4, [bus, hi, lo, l])).melodySelection, undefined)
+})
+
+test('268 insert fields survive punctuation and omitted leading zeroes, and omissions fail review', () => {
+  const request = 'Set piano slot 1 frequency: 2 kHz gain -3 dB Q: 1.2'
+  assert.deepEqual(parseSettings(request), { frequency: 2000, gain: -3, q: 1.2 })
+  assert.deepEqual(parseSettings('ratio: 4:2 attack .02 s release：150 ms'), {
+    attack: 20,
+    release: 150,
+    ratio: 2,
+  })
+  assert.throws(() => parseSettings('Q 1.2 gain -3 dB gain +6'))
+  assert.throws(() => parseSettings('gain -3 dB Q1.2.8'))
+  assert.throws(() => parseSettings('gain -3 dB frequency:'))
+  assert.throws(() => parseSettings('gain -3 dB Q:'))
+  const p = group()
+  for (const missing of ['frequency: 2 kHz', 'Q: 1.2']) {
+    const q = run(p, request.replace(missing, ''))[0]
+    assert.ok(auditWords(p, request, noteView(p, changes(p, q))).violations.length)
+  }
+})
+
+test('268 breath cuts interpolate pitch, tone and pressure on both sides', () => {
+  const note = {
+    ...n(0, 69, 96),
+    expression: [
+      { at: 0, bend: 0, pressure: 0, tone: 1 },
+      { at: 96, bend: 4, pressure: 1, tone: 0 },
+    ],
+  }
+  const wind = lane('winds', [clip(0, 96, [note])])
+  wind.breathSeconds = 6
+  const hits = phrased([note], wind, 0.125)
+  const middle = { bend: 2, pressure: 0.5, tone: 0.5 }
+  assert.deepEqual(hits[0].expression?.at(-1), { at: 6, ...middle })
+  assert.deepEqual(hits[1].expression?.[0], { at: 0, ...middle })
+})
+
 test('Guitar fingering checks the direction of a hammer-on and a pull-off', () => {
   const g = (pitch: number, style: 'hammer' | 'pull') =>
     playability(

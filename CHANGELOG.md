@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## [2.6.8] - 2026-12-31
+
+**More reliable playback in large sessions.** [Try WIRELUDE](https://wirelude.vercel.app/) · [Fixes and verification](docs/2.6.8.md)
+
+- Advance rack automation, scheduled changes and effect time by the samples delivered when the browser repeats a frame stamp. Keep raw clock and device underrun counters visible.
+- Spread streaming work and retire silent nodes in batches. Auto requests 80 ms of output buffering when opening an audio context for 96 or more tracks. Live and Studio keep their previous settings.
+
+- Ignore silent Lead patterns, closed automation and empty overrides when protecting a melody. A held note can keep the lead across a bar line.
+- Fix the Unity initialization loop for exports with an intro. Preserve a fade already in progress when ending a game export early.
+- Keep the conductor clock and the original envelope when splitting a stretched or tempo-mapped instrument clip. Interpolate expressive curves at wind breath boundaries.
+- Parse insert fields with colons and fractional seconds. Reject incomplete settings and check requested Q, frequency and timing independently.
+- Carry compressor envelopes through a seek and into downstream delays. Leave enough capture time for wide master and sum comparisons.
+- Avoid rescheduling every channel's output gain on unrelated mixer edits. Keep mute and solo transitions in time.
+- Bound unnecessary seek work for long unmodulated guitar, archtop and piano notes while preserving release timing. Complex modulation can still require full history.
+
+中文更新 · 修复重复帧号导致的自动化错位，分散大工程的音源创建和回收。两轮 128 轨短测均无欠载，浏览器仍报告时钟重同步。修复主旋律保护、主题交接、带引子的 Unity 脚本、循环淡出、变速切割、管乐换气、效果器参数、压缩器跳播和多轨对照。减少长音跳播时的重复计算。
+
 ## [2.6.7] - 2026-12-31
 
 **Keep the melody intact and get to the next audition faster.** [Try WIRELUDE](https://wirelude.vercel.app/) · [Ten fixes and verification](https://github.com/JimmyLu69/WIRELUDE/blob/v2.6.7/docs/2.6.7.md) · [Agent guide](https://github.com/JimmyLu69/WIRELUDE/blob/v2.6.7/docs/agents.md)
@@ -339,6 +356,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.6.8]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.8
 [2.6.7]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.7
 [2.6.6]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.6
 [2.6.4]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.4

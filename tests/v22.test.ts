@@ -191,6 +191,11 @@ test('9. loopback rejects silence and ambiguous returns and recovers signed dela
   assert.equal(delayEstimate(x, y, sr), null)
   assert.equal(hint(32, 'auto'), 0.04)
   assert.equal(hint(32, 'live'), 'interactive')
+  assert.equal(hint(95, 'auto'), 0.04)
+  assert.equal(hint(96, 'auto'), 0.08)
+  assert.equal(hint(128, 'auto'), 0.08)
+  assert.equal(hint(128, 'studio'), 0.04)
+  assert.equal(hint(128, 'live'), 'interactive')
 })
 test('10. recent rejection reduces priority, goals stay isolated, no vote inflation', () => {
   const v = {

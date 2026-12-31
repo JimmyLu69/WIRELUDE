@@ -9,26 +9,43 @@ import { processEffect } from './production-fx.ts'
 import { autoPrint, LiveRack, prepareRack, realtime, splitInserts } from './live-rack.ts'
 import { conductor } from './conductor.ts'
 import { StemStream } from './stream.ts'
+export const maxGraphLead = 0.5
 // Estimate the audible feedback horizon for transport and for offline spot checks.
 export function seekHistorySeconds(master: Lane['chain'], lanes: Lane[]) {
+  // Allow a compressor's release to decay before the seek. Cascaded
+  // processors need the input history of the effects that precede them.
+  const releaseMs: Record<string, number> = {
+    compressor: 98,
+    opto: 420,
+    fet: 65,
+    vca: 105,
+    variMu: 275,
+    sidechain: 98,
+    dynamicEq: 98,
+    transient: 40,
+  }
   const history = (chain: typeof master) =>
     chain.reduce(
       (t, f) =>
         t +
         (!f.amount || f.bypass
           ? 0
-          : f.kind === 'fdn'
-            ? (f.decay ?? 2.4) * 1.5
-            : f.kind === 'tapDelay'
-              ? Math.max(
-                  3,
-                  (f.at ?? 0.18) *
-                    (2 +
-                      Math.ceil(12 / Math.max(0.12, -Math.log(Math.max(0.001, 0.877 * (f.depth ?? 0.35)))))),
-                )
-              : f.kind === 'irMorph'
-                ? 0.35
-                : 0),
+          : releaseMs[f.kind]
+            ? Math.max(0.25, (f.release ?? releaseMs[f.kind]) * 0.014)
+            : f.kind === 'fdn'
+              ? (f.decay ?? 2.4) * 1.5
+              : f.kind === 'tapDelay'
+                ? Math.max(
+                    3,
+                    (f.at ?? 0.18) *
+                      (2 +
+                        Math.ceil(
+                          12 / Math.max(0.12, -Math.log(Math.max(0.001, 0.877 * (f.depth ?? 0.35)))),
+                        )),
+                  )
+                : f.kind === 'irMorph'
+                  ? 0.35
+                  : 0),
       0,
     )
   return Math.min(192, history(master) + Math.max(0, ...lanes.map((l) => history(splitInserts(l).live))))
@@ -187,6 +204,7 @@ type Strip = {
   rack: RackRoute
   send: GainNode
   main: GainNode
+  gate?: { on: number; at: number }
   stream?: StemStream
   player?: AudioBufferSourceNode
   key: string
@@ -548,6 +566,7 @@ export class LiveSong {
           this.patterns,
           shared,
           slices,
+          !offlineUntil && lanes.length >= 96,
         )
         await stream.prime(prime)
         if (this.dead || !valid()) return
@@ -590,7 +609,7 @@ export class LiveSong {
     }
     const cold = streamed && !this.changes && pending.size >= 16
     const lead = cold
-      ? Math.min(0.5, 0.085 + 0.0025 * pending.size + (this.ctx.baseLatency || 0))
+      ? Math.min(maxGraphLead, 0.085 + 0.0025 * pending.size + (this.ctx.baseLatency || 0))
       : streamed
         ? 0.075
         : 0.025
@@ -676,8 +695,13 @@ export class LiveSong {
         audible = n.solo
       const vca = l.vca ? byId.get(l.vca) : undefined
       const on = audible && !l.mute ? 1 : 0
-      this.adjust(s.main, on, t)
-      this.adjust(s.send, on, t)
+      // A pan or insert edit shouldn't reschedule every main and send.
+      // An earlier command still has to replace a transition waiting for pre-roll.
+      if (s.gate?.on !== on || t < s.gate.at) {
+        this.adjust(s.main, on, t)
+        this.adjust(s.send, on, t)
+        s.gate = { on, at: t }
+      }
       s.rack.set(splitInserts(l).live, clock, t, clock.at(step), lookup(l.id), ir, l, vca, states)
     }
     this.master.set(master, clock, t, clock.at(step), lookup(), ir, undefined, undefined, states)

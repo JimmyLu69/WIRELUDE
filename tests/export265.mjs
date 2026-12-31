@@ -71,6 +71,13 @@ try {
   assert.equal(m.sequenceLoopEndFrameExclusive, 368640)
   assert.match(new TextDecoder().decode(files['UnrealCues.csv']), /sequence0,5.12,2.56/)
   assert(files['WireludeScore.cs'] && files['wirelude_score.gd'])
+  const init = new TextDecoder()
+    .decode(files['WireludeScore.cs'])
+    .split('void Start()')[1]
+    .split('void Update()')[0]
+  assert.match(init, /i<layers\.Length/)
+  assert.doesNotMatch(init, /i<players\.Length/)
+  assert.match(init, /players\[i\+layers\.Length\]/)
   assert.equal(progress.at(-1), 100)
   assert.equal(JSON.parse((await cli('read')).stdout).revision, r)
   console.log('Game', m.layers.length, m.loopStartFrame, m.loopEndFrameExclusive, progress)

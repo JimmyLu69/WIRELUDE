@@ -1,3 +1,4 @@
+import { kernelKinds, renderInsert } from './kernel.ts'
 import { makeStage, type StageSeed, type SeekStates } from './stage-dsp.ts'
 import { blendInsert, mixPassages } from './mix-moves.ts'
 import { roomIR } from './spaces.ts'
@@ -15,7 +16,7 @@ import { latencyFrames } from './latency.ts'
 import { applyProcessor } from './async-dsp.ts'
 import { inspectSignal, stereo, type Diagnostic } from './production-fx.ts'
 import { convolve } from './studio-dsp.ts'
-import { renderPlayer, seekBow } from './players.ts'
+import { renderPlayer, seekTake, spentPluck } from './players.ts'
 import { IDS, type Project } from './types.ts'
 import { decodeSample } from './samples.ts'
 import { renderPattern } from './audio.ts'
@@ -193,13 +194,15 @@ export function conductorPhrase(
   dt: number,
   clock?: Conductor,
 ) {
-  if ((!clock && c.stretch === 1) || c.reverse || c.trimHead || c.trimTail || lane.pack || lane.bank)
-    return { lane, c, notes, clock }
+  if ((!clock && c.stretch === 1) || c.reverse || lane.pack || lane.bank) return { lane, c, notes, clock }
   const at = (s: number) => (clock ? clock.at(s) / dt : s)
   const base = c.at - c.offset * c.stretch
   const map = (s: number) => at(base + s * c.stretch) - at(base)
   const start = at(c.at),
     end = at(c.at + c.length)
+  // Preserve the original envelope and source origin on both sides of Split.
+  const head = c.at - (c.trimHead ?? 0)
+  const tail = c.at + c.length + (c.trimTail ?? 0)
   const voice = lane.pedalCurve
     ? { ...lane, pedalCurve: lane.pedalCurve.map((x) => ({ ...x, step: map(x.step) })) }
     : lane
@@ -212,8 +215,10 @@ export function conductorPhrase(
       at: start,
       length: end - start,
       stretch: 1,
-      fadeIn: at(c.at + c.fadeIn) - start,
-      fadeOut: end - at(c.at + c.length - c.fadeOut),
+      trimHead: start - at(head),
+      trimTail: at(tail) - end,
+      fadeIn: at(head + c.fadeIn) - at(head),
+      fadeOut: at(tail) - at(tail - c.fadeOut),
     },
     notes: notes.map((n) => ({
       ...n,
@@ -351,7 +356,12 @@ async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
       const pad = latencyFrames(fx)
       const work = pad ? stereo(b.length + pad, b.sampleRate) : b
       if (pad) for (let ch = 0; ch < 2; ch++) work.copyToChannel(b.getChannelData(ch), ch)
-      if (opts.seekStates && fx.amount && ['tapDelay', 'fdn', 'irMorph'].includes(fx.kind)) {
+      if (opts.seekStates && fx.amount && kernelKinds.includes(fx.kind)) {
+        // Carry detector, filter and gain history between pre-roll blocks.
+        const seed = opts.seekStates.get(fx) ?? {}
+        renderInsert(work, fx, fx.key ? keys.get(fx.key) : undefined, seed, overlap)
+        opts.seekStates.set(fx, seed)
+      } else if (opts.seekStates && fx.amount && ['tapDelay', 'fdn', 'irMorph'].includes(fx.kind)) {
         const seed: StageSeed = opts.seekStates.get(fx) ?? {}
         const process = makeStage(rate, clockStage(fx, clock, p.bpm), seed)
         // Local automation needs pre-roll, but the previous chunk already fed
@@ -527,7 +537,8 @@ async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
             !lane.bank &&
             !lane.pack &&
             !lane.releaseSample &&
-            (seekBow(lane, n) ||
+            (seekTake(lane, n) ||
+              spentPluck(lane, n, (lo - n.step) * dt) ||
               (['winds', 'clarinet', 'trumpet', 'pipe', 'dizi', 'shakuhachi'].includes(lane.source) &&
                 (lane.breathSeconds ?? 6) <= 6 &&
                 !lane.human) ||

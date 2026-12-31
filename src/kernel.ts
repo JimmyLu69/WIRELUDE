@@ -121,6 +121,8 @@ export function createKernelPool() {
     samples: (id: number) => number
     params: (id: number) => number
     reset: (id: number) => void
+    state: (id: number) => number
+    stateBytes: () => number
     process: (n: number, c: number, eco: number, start: number, id: number) => void
   }
   const pages: { w: Exports; free: number[] }[] = []
@@ -137,6 +139,8 @@ export function createKernelPool() {
       id = free.pop()!
     const io = new Float32Array(w.memory.buffer, w.samples(id), 512)
     const args = new Float32Array(w.memory.buffer, w.params(id), 384)
+    const stride = w.stateBytes()
+    const state = new Uint8Array(w.memory.buffer, w.state(id), 24 * stride)
     io.fill(0)
     args.fill(0)
     w.reset(id)
@@ -146,6 +150,10 @@ export function createKernelPool() {
       args,
       run: (n: number, c: number, eco: number, start = 0) => w.process(n, c, eco, start, id),
       reset: () => w.reset(id),
+      snapshot: () => state.slice(0, stride),
+      restore: (slot: number, bytes: Uint8Array) => {
+        if (bytes.byteLength === stride && slot >= 0 && slot < 24) state.set(bytes, slot * stride)
+      },
       release: () => {
         if (!returned) {
           returned = true
@@ -159,7 +167,13 @@ const borrow = createKernelPool()
 export function kernel() {
   return borrow(kernelModule())
 }
-export function renderInsert(buf: AudioBuffer, p: Processor, key?: AudioBuffer) {
+export function renderInsert(
+  buf: AudioBuffer,
+  p: Processor,
+  key?: AudioBuffer,
+  seed?: { kernel?: Uint8Array },
+  start = 0,
+) {
   const w = kernel(),
     l = buf.getChannelData(0),
     r = buf.getChannelData(1)
@@ -168,7 +182,8 @@ export function renderInsert(buf: AudioBuffer, p: Processor, key?: AudioBuffer) 
   try {
     w.args.set(coefficients([p], buf.sampleRate))
     if (!key) w.args[7] = 0
-    for (let i = 0; i < l.length; i += 128) {
+    if (seed?.kernel) w.restore(0, seed.kernel)
+    for (let i = start; i < l.length; i += 128) {
       const n = Math.min(128, l.length - i)
       for (let j = 0; j < n; j++) {
         w.io[j] = l[i + j]
@@ -184,6 +199,7 @@ export function renderInsert(buf: AudioBuffer, p: Processor, key?: AudioBuffer) 
         r[i + j] = w.io[j + 128]
       }
     }
+    if (seed) seed.kernel = w.snapshot()
   } finally {
     w.release()
   }

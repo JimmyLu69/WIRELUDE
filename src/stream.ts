@@ -28,17 +28,18 @@ export class StemStream {
   private fault = false
   private cursor = 0
   // Spread deadline work across the prefetch interval for independent lanes.
-  private stagger = ((stripe++ * 53) % 128) * 0.003
+  private stripe = (stripe++ * 53) % 128
   private scheduledUntil = 0
   private extra = false
   private leadSeconds() {
     // Keep render jitter in the prefetch budget even after a few fast hits.
     const recent = this.times.slice(-16).sort((a, b) => a - b)
     const p95 = (recent[Math.ceil(0.95 * recent.length) - 1] ?? 0) / 1000
-    return Math.min(
-      2.75,
-      this.stagger + Math.max(this.extra ? 1.85 : 0.85, this.cost * 2 + 0.6, p95 * 1.4 + 0.35),
-    )
+    const base = Math.max(this.extra ? 1.85 : 0.85, this.cost * 2 + 0.6, p95 * 1.4 + 0.35)
+    // A wide mix can otherwise queue dozens of graph edits in one output
+    // interval. Spread work earlier without shortening the slowest lane's lead.
+    const spread = this.wide && this.count > 2 ? 1.45 : 0.384
+    return Math.min(2.75, base) + (this.stripe / 128) * Math.min(spread, Math.max(0, 2.75 - base))
   }
   private stableWindows = 0
   private maxSourceFrames = 0
@@ -74,6 +75,7 @@ export class StemStream {
     private patterns?: PatternCache,
     private shared?: Map<number, Promise<AudioBuffer>>,
     private slices?: { pool: PatternCache; key: (a: number, b: number) => string },
+    private wide = false,
   ) {
     this.fader = ctx.createGain()
     this.frames = Math.round(rate * duration)
@@ -232,10 +234,16 @@ export class StemStream {
           g.gain.setValueAtTime(1, end)
           g.gain.linearRampToValueAtTime(0, end + 0.008)
         }
-        node.onended = () => {
+        const release = () => {
           node.disconnect()
           g.disconnect()
+        }
+        node.onended = () => {
           this.active.delete(node)
+          // Every lane ends at the same seam. These nodes are silent, so
+          // retire them in batches instead of taking 256 graph locks at once.
+          if (this.wide && !this.dead) setTimeout(release, this.stripe * 5)
+          else release()
         }
         node.start(t, t - begin)
         this.scheduledUntil = end

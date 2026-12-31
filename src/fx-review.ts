@@ -73,7 +73,7 @@ export async function maskingEQ(p: Project) {
   const production = structuredClone(p.production)
   if (!production?.timeline) throw Error('Choose separate instrument lanes')
   const lanes = production.timeline.lanes
-  const choice = melodyChoice(lanes)
+  const choice = melodyChoice(lanes, p)
   const records = new Map<string, Fingerprint>()
   const audible = audibleLanes(lanes).filter((l) => l.source !== 'mix')
   const role = (id: string) =>
@@ -158,7 +158,7 @@ export function ducking(p: Project) {
     ['bass', 'drums'],
     ['pad', 'lead'],
   ]) {
-    const choice = melodyChoice(lanes)
+    const choice = melodyChoice(lanes, p)
     const role = (l: (typeof lanes)[number]) => resolvePart(l, choice)
     const source = lanes.find((l) => role(l) === key && !l.mute && l.volume > 0)
     if (!source) continue

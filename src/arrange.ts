@@ -1,11 +1,4 @@
-import {
-  scopedClauses,
-  checkInstruction,
-  mixRequest,
-  namedTarget,
-  normalizeBrief,
-  partFor,
-} from './brief-rules.ts'
+import { scopedClauses, checkInstruction, mixRequest, namedTarget, normalizeBrief } from './brief-rules.ts'
 import { auditWords } from './intent-check.ts'
 import { automate, needsEnvelope } from './mix-moves.ts'
 import type { Project, Edit } from './types.ts'
@@ -268,7 +261,7 @@ import { melodyChoice, resolvePart } from './melodic-role.ts'
 export function auditPlan(p: Project, plan: Passage[], rows: ReturnType<typeof noteView>) {
   const clock = conductor(p.production?.timeline ?? { bars: p.patch?.bars ?? 8 }, p.bpm)
   const guarded = new Set(plan.flatMap((o) => o.protectedBars ?? []))
-  const choice = melodyChoice(p.production?.timeline?.lanes ?? [])
+  const choice = melodyChoice(p.production?.timeline?.lanes ?? [], p)
   const owners = plan.some((o) => o.preserveMelody || o.exclude?.includes('lead'))
     ? scoreMap(p).music.leadByBar
     : undefined
@@ -553,7 +546,7 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
           '',
         )
         const voice = parse(
-          (named ? partFor(named, p.production?.timeline?.lanes) + ' ' : '') +
+          (named ? resolvePart(named, score.melodySelection) + ' ' : '') +
             content +
             ' 第' +
             (start - 1) +
@@ -567,7 +560,7 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
                 l.source !== 'group' &&
                 (named
                   ? l.id === named.id
-                  : l.source === 'mix' || partFor(l, p.production?.timeline?.lanes) === k) &&
+                  : l.source === 'mix' || resolvePart(l, score.melodySelection) === k) &&
                 !heldLanes.has(l.id),
             )
             for (const l of lanes ?? [])
@@ -597,11 +590,11 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
       if (tonic) body += ' 收束' + (/小[节節]|\bbars?\b/i.test(body) ? '' : ' 最后1小节')
       if (/(?:插槽|效果器|\b(?:slot|insert))\s*#?\s*\d+/i.test(body))
         body = body.replace(/[+\-−]?\s*\d+(?:\.\d+)?\s*(?:db|分贝)/gi, '')
-      const o = parse(lane ? partFor(lane, p.production?.timeline?.lanes) + ' ' + body : body)
-      if (lane && o.parts?.some((k) => k !== partFor(lane, p.production?.timeline?.lanes)))
+      const o = parse(lane ? resolvePart(lane, score.melodySelection) + ' ' + body : body)
+      if (lane && o.parts?.some((k) => k !== resolvePart(lane, score.melodySelection)))
         throw Error('Choose one lane and its matching part')
       if (echo) {
-        if (!lane || partFor(lane, p.production?.timeline?.lanes) === 'drums')
+        if (!lane || resolvePart(lane, score.melodySelection) === 'drums')
           throw Error('Choose a melodic instrument lane to respond')
         const sources = score.music.melody.filter(
           (x) =>
@@ -628,7 +621,7 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
         o.returnHome = true
       }
       if (lane) {
-        o.parts = [partFor(lane, p.production?.timeline?.lanes)]
+        o.parts = [resolvePart(lane, score.melodySelection)]
         o.targetLane = lane.id
       }
       const move = mixRequest(item)

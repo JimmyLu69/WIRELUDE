@@ -46,6 +46,10 @@ __attribute__((export_name("reset"))) void reset(unsigned slot) {
 }
 __attribute__((export_name("samples"))) float *samples(unsigned slot) { return slot < slots ? racks[slot].audio[0] : nullptr; }
 __attribute__((export_name("params"))) float *params(unsigned slot) { return slot < slots ? racks[slot].controls[0] : nullptr; }
+// The UI reconstructs each insert in isolation and restores it in its live slot.
+// Keep the state layout opaque to JS, including the detector and filter history.
+__attribute__((export_name("state"))) State *state(unsigned slot) { return slot < slots ? racks[slot].effects : nullptr; }
+__attribute__((export_name("stateBytes"))) unsigned stateBytes() { return sizeof(State); }
 __attribute__((export_name("process"))) void process(int frames, int count,
                                                      int eco, int start, unsigned slot) {
   if (slot >= slots) return;

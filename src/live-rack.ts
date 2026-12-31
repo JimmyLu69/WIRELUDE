@@ -1,3 +1,4 @@
+import { createFrameTracker } from './output-safety.ts'
 import { clockStage } from './stage-clock.ts'
 import { makeStage, stageKinds } from './stage-dsp.ts'
 import { makeSpace, rooms } from './studio-dsp.ts'
@@ -69,13 +70,16 @@ function controls(l: Lane, vca: Lane | undefined, clock: Conductor) {
 // Two fixed banks let us change a live insert without a discontinuity or
 // allocating backing stores in process(). Timing is in render frames.
 const source = `
+const __name = (f) => f
+const frameTracker=(${createFrameTracker.toString()})
 const borrow=(${createKernelPool.toString()})()
 const stageFactory=${makeStage.toString()}
 const roomFactory=${makeSpace.toString()}
 let stripe=0
 class WLStrip extends AudioWorkletProcessor{
- constructor({processorOptions:{mod}}){
+ constructor({processorOptions:{mod,createdAtFrame}}){
  super()
+ this.clock=frameTracker(sampleRate,createdAtFrame)
  this.banks=[]
  for(let i=0;i<2;i++){
  const w=borrow(mod)
@@ -100,6 +104,7 @@ class WLStrip extends AudioWorkletProcessor{
  if(d.params&&d.fx!==this.fx){this.fx=d.fx;
  const b=this.banks[1-this.bank]
  b.w.reset();b.params.set(d.params);b.n=d.params.length/16;b.rooms=d.rooms
+ if(d.states)for(let i=0;i<d.states.length;i++)if(d.states[i])b.w.restore(i,d.states[i])
  this.fade=this.ms
  }
  this.f=d.f;this.frames=d.frames;this.at=d.at;this.step=d.divisions/d.frames;this.last=d.last;this.aux=d.aux
@@ -113,7 +118,7 @@ class WLStrip extends AudioWorkletProcessor{
    if(this.fade){this.bank=1-this.bank;this.fade=0}
  }
  }
- fill(b,inL,inR,keyL,keyR,n){
+ fill(b,inL,inR,keyL,keyR,n,frame){
  const v=b.io
  if(inL){v.set(inL);v.set(inR,128)}else v.fill(0,0,256)
  if(keyL){v.set(keyL,256);v.set(keyR,384)}else v.fill(0,256)
@@ -122,7 +127,7 @@ class WLStrip extends AudioWorkletProcessor{
  const room=b.rooms[idx]
  if(room.at>start)b.w.run(n,room.at,+this.eco,start)
  const stamp=this.count%16===0?this.time():-1
- room.render(b.l,b.r,n,room.external?keyL:undefined,room.external?keyR:undefined,(currentFrame-this.at)/sampleRate)
+ room.render(b.l,b.r,n,room.external?keyL:undefined,room.external?keyR:undefined,(frame-this.at)/sampleRate)
  if(stamp>=0){const duration=this.time()-stamp;if(duration>this.hotTime){this.hotTime=duration;this.hot=room.kind}}
  start=room.at+1
  }
@@ -132,20 +137,29 @@ class WLStrip extends AudioWorkletProcessor{
  const l=outputs[0][0],r=outputs[0][1],n=l.length
  const input=inputs[0],key=inputs[1]
  if(this.dead||n>128)return false
- if(this.pending&&currentFrame+n>this.pending.frame&&!this.fade){this.load(this.pending);this.pending=null}
+ const frame=this.clock.observe(currentFrame,n)
+ if(this.pending&&frame+n>this.pending.frame&&!this.fade){this.load(this.pending);this.pending=null}
  if(!this.active)return true
  const begin=this.time()
  const b=this.banks[this.bank],next=this.banks[1-this.bank]
- this.fill(b,input[0],input[1]||input[0],key[0],key[1]||key[0],n)
- if(this.fade)this.fill(next,input[0],input[1]||input[0],key[0],key[1]||key[0],n)
+ this.fill(b,input[0],input[1]||input[0],key[0],key[1]||key[0],n,frame)
+ if(this.fade)this.fill(next,input[0],input[1]||input[0],key[0],key[1]||key[0],n,frame)
  const f=this.f,changing=this.fade>0
- let tick=f?((currentFrame-this.at)%this.frames+this.frames)%this.frames:0
+ let tick=f?((frame-this.at)%this.frames+this.frames)%this.frames:0
  const step=this.step,aux=outputs.length>1&&this.aux
  const hold=f&&tick*step>=this.last&&tick+n<=this.frames
  const end=this.last*3
  const settled=hold&&Math.abs(this.left-f[end])+Math.abs(this.right-f[end+1])+(aux?Math.abs(this.send-f[end+2]):0)<1e-9
  if(settled){this.left=f[end];this.right=f[end+1];this.send=f[end+2]}
+ // A static stereo strip only needs gain and the nonfinite guard.
+ if((settled||!f)&&!changing&&!aux){
+ const left=this.left,right=this.right
  for(let i=0;i<n;i++){
+ l[i]=b.l[i]*left
+ r[i]=b.r[i]*right
+ if(!Number.isFinite(l[i])||!Number.isFinite(r[i])){l[i]=r[i]=0;this.bad++}
+ }
+ }else for(let i=0;i<n;i++){
  if(f&&!settled){
  const x=Math.min(tick*step,this.last), k=x|0,j=k*3,q=x-k
  if(++tick>=this.frames)tick=0
@@ -163,7 +177,7 @@ class WLStrip extends AudioWorkletProcessor{
  const ms=Math.max(0,this.time()-begin)
  this.peak=Math.max(this.peak,ms);this.elapsed+=ms
  this.hist[Math.min(256,Math.ceil(ms*64))]++
- if(++this.count>=32 && ((currentFrame/128)&255)===this.stripe){
+ if(++this.count>=32 && ((frame/128)&255)===this.stripe){
  let sum=0,p95=0,p99=0
  for(let i=0;i<257;i++){
    const prev=sum;sum+=this.hist[i];this.hist[i]=0
@@ -228,7 +242,7 @@ export class LiveRack {
       channelCount: 2,
       channelCountMode: 'explicit',
       outputChannelCount: master ? [2] : [2, 2],
-      processorOptions: { mod: kernelModule() },
+      processorOptions: { mod: kernelModule(), createdAtFrame: Math.round(c.currentTime * c.sampleRate) },
     })
     this.node.port.onmessage = ({ data }) => {
       if (data.loaded) {
@@ -288,6 +302,7 @@ export class LiveRack {
     this.node.port.postMessage({
       serial: ++this.serial,
       params: this.outstanding,
+      states: states ? seeds.map((s) => s?.kernel) : undefined,
       fx,
       rooms: chain.flatMap((f, at) =>
         (rooms.includes(f.kind) || stageKinds.includes(f.kind)) && !f.bypass && f.amount

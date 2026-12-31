@@ -24,6 +24,7 @@ export const stageKinds = [
 ]
 // Pure factory, also embedded in the worklet. Keep all state outside the block loop.
 export type StageSeed = {
+  kernel?: Uint8Array
   lines?: Float32Array[]
   pos?: number
   memory?: Float32Array

@@ -113,19 +113,21 @@ export function gameLayout(p: Project, endBar?: number) {
                 const length = span - c.at
                 const offset = c.offset + (c.reverse ? (c.length - length) / c.stretch : 0)
                 const limit = offset + length / c.stretch
+                const remaining = (c.trimTail ?? 0) + c.length - length
+                const fading = c.fadeOut > remaining
                 return {
                   ...c,
                   length,
                   offset,
                   notes: c.notes.filter((n) => n.step < limit),
                   localNotes: c.localNotes || c.notes.length > 0,
-                  fadeOut: 0,
-                  trimTail: 0,
+                  fadeOut: fading ? c.fadeOut : 0,
+                  trimTail: fading ? remaining : 0,
                 }
               }),
           })),
         }
-  const choice = melodyChoice(timeline.lanes)
+  const choice = melodyChoice(timeline.lanes, p)
   // A single current-mix clip has no independent return taps. Split at its
   // four source inputs, retaining clip-local overrides, mute and solo state.
   const solo = p.tracks.some((t) => t.solo)
@@ -366,7 +368,7 @@ public class WireludeScore : MonoBehaviour {
   if(layers==null || layers.Length!=${pack.layers.length}||(intro>0&&(loops==null||loops.Length!=layers.Length))){Debug.LogError("Assign the exported layers in order."); enabled=false;return;}
   players=new AudioSource[layers.Length*(intro>0?2:1)];
   origin=AudioSettings.dspTime+.25;
-  for(int i=0;i<players.Length;i++){
+  for(int i=0;i<layers.Length;i++){
     var s=players[i]=gameObject.AddComponent<AudioSource>();
     s.playOnAwake=false; s.clip=layers[i]; s.loop=intro==0; s.volume=mix[0][i]; s.PlayScheduled(origin);
     if(intro>0){

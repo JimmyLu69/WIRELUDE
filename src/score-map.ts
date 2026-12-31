@@ -1,14 +1,14 @@
 import { themeHandoffs } from './section-theme.ts'
-import { melodyChoice, resolvePart } from './melodic-role.ts'
+import { melodyChoice, resolvePart, noteGates, soundingNote } from './melodic-role.ts'
 import { conductor } from './conductor.ts'
-import type { Project } from './types.ts'
+import type { Project, TrackId } from './types.ts'
 import {
   analyticalClips,
+  audibleLanes,
   audibleTracks,
   clipTrackNotes,
   sourceNotes,
   type PerformanceNote,
-  type Lane,
 } from './production.ts'
 const names = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B']
 const round = (n: number) => Math.round(n * 100) / 100
@@ -135,118 +135,48 @@ export function scoreMap(p: Project) {
           : 'melody'
   }
   const silentAutomation = new Set<string>()
-  // A lane is inaudible over an interval only if the entire control curve is zero.
-  // A zero-valued point by itself can be the beginning of a fade.
-  function closed(points: Lane['automation'] | undefined, from: number, to: number) {
-    if (!points?.length) return false
-    if (points[0].step > from && points[0].value > 0) return false
-    let low = 0,
-      high = points.length
-    while (low < high) {
-      const mid = (high + low) >> 1
-      if (points[mid].step <= from) low = mid + 1
-      else high = mid
-    }
-    for (let i = Math.max(0, low - 1); i < points.length; i++) {
-      const a = points[i],
-        b = points[i + 1]
-      if (a.step >= to) break
-      if ((!b || b.step > from) && (a.value > 0 || b?.value)) return false
-    }
-    return true
-  }
   const live = audibleTracks(p)
-  const choice = melodyChoice(song?.lanes ?? [])
+  const choice = melodyChoice(song?.lanes ?? [], p)
   if (song) {
     const byId = new Map(song.lanes.map((l) => [l.id, l]))
-    for (const l of song.lanes) {
-      const controls: Lane['automation'][] = []
-      let audible = !song.lanes.some((x) => x.solo)
-      for (let a: Lane | undefined = l; a; a = a.parent ? byId.get(a.parent) : undefined) {
-        const control = a.vca ? byId.get(a.vca) : undefined
-        if (a.automation?.length) controls.push(a.automation)
-        if (control?.automation?.length) controls.push(control.automation)
-        if (a.mute || a.volume === 0 || control?.mute || control?.volume === 0) {
-          audible = false
-          break
-        }
-        if (a.solo) audible = true
-      }
-      if (!audible || l.source === 'group') continue
+    for (const l of audibleLanes(song.lanes)) {
       if (l.frozen) {
         audioOnly++
         continue
       }
-      // A fader stays closed only between zero endpoints, including constant edges.
-      const closedSpans = controls.flatMap((points) => {
-        if (!points?.length) return []
-        const gates: { from: number; to: number; keys?: number[]; part?: string }[] = []
-        if (!points[0].value) gates.push({ from: 0, to: points[0].step })
-        for (const [i, a] of points.entries()) {
-          const b = points[i + 1]
-          if (!a.value && !b?.value) gates.push({ from: a.step, to: b?.step ?? clock.span })
-        }
-        return gates.filter((m) => m.to > m.from)
-      })
-      const mutes = [...closedSpans, ...(l.moves ?? []).filter((m) => m.kind === 'mute')].sort(
-        (a, b) => a.from - b.from,
-      )
+      const gates = noteGates(l, byId)
       for (const c of analyticalClips(l)) {
         if (!c.gain) continue
         if (c.samples.length) {
           audioOnly++
           continue
         }
-        const place = (id: string, scope: string, notes: PerformanceNote[]) => {
-          for (const n of notes) {
-            const lo = Math.max(0, (n.step - c.offset) * c.stretch),
-              hi = Math.min(c.length, (n.step + n.length - c.offset) * c.stretch)
-            if (hi <= lo) continue
-            const start = c.at + (c.reverse ? c.length - hi : lo)
-            const role =
-              scope === 'rhythm'
-                ? 'drums'
-                : scope === 'melody'
-                  ? 'lead'
-                  : scope === 'accompaniment'
-                    ? 'pad'
-                    : 'bass'
-            // Only audible portions contribute to harmony. Reopening a gate is not a new attack.
-            const end = start + hi - lo
-            let cursor = start
-            const emit = (until: number) => {
-              if (until <= cursor) return
-              if (controls.some((curve) => closed(curve, cursor, until))) silentAutomation.add(id)
-              else add(id, scope, n, cursor, until - cursor, cursor > start)
-            }
-            for (const m of mutes) {
-              if (m.from >= end || cursor >= end) break
-              if (
-                (m.part && m.part !== role) ||
-                m.to <= cursor ||
-                (m.keys?.length && !m.keys.includes(n.pitch))
-              )
-                continue
-              emit(m.from)
-              silentAutomation.add(id)
-              cursor = m.to
-            }
-            emit(end)
-          }
+        const place = (id: string, part: TrackId, notes: PerformanceNote[]) => {
+          const scope = role(part)
+          for (const n of notes)
+            soundingNote(
+              c,
+              n,
+              part,
+              gates,
+              (at, length, continuation) => add(id, scope, n, at, length, continuation),
+              () => silentAutomation.add(id),
+            )
         }
         const t = p.tracks.find((t) => t.id === l.source)
         if (l.source === 'mix') {
           if (p.patch) partial = true
-          for (const t of live) place(l.id + '/' + t.id, role(t.id), clipTrackNotes(t, c))
-        } else if (t) place(l.id, role(t.id), clipTrackNotes(t, c))
-        else place(l.id, role(resolvePart(l, choice)), sourceNotes(p, l, c))
+          for (const track of live) place(l.id + '/' + track.id, track.id, clipTrackNotes(track, c))
+        } else if (t) {
+          if (t.volume > 0) place(l.id, t.id, clipTrackNotes(t, c))
+        } else place(l.id, resolvePart(l, choice), sourceNotes(p, l, c))
       }
     }
   } else for (const t of live) for (const n of t.notes) add(t.id, role(t.id), n)
   const seen = new Map<string, number>()
   // Upper melodic line, one pitch per onset. The same bar boundaries let
   // a candidate be compared with the source even if its phrase breaks move.
-  const themes = themeHandoffs(events, song?.lanes ?? [], summary.length)
+  const themes = themeHandoffs(events, song?.lanes ?? [], clock.markers)
   const melodyByBar = summary.map(() => new Map<number, number>())
   for (const event of events) {
     if (event.role !== 'melody' || event.continuation) continue

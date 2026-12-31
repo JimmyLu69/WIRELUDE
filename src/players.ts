@@ -234,9 +234,11 @@ export function acousticTrace(notes: PerformanceNote[], lane: Lane, dt: number, 
 }
 // Static sustained bows can be sought by advancing sample phase. Dynamic
 // bends and overlaps keep the complete envelope instead.
-export function seekBow(l: Lane, n: Pick<PerformanceNote, 'style' | 'expression'>) {
+// One-shot samples keep their original sample offset and key-up time on seek.
+export function seekTake(l: Lane, n: Pick<PerformanceNote, 'style' | 'expression'>) {
   return (
-    ['violin', 'strings', 'cello'].includes(l.source) &&
+    ['violin', 'strings', 'cello', 'piano', 'archtop'].includes(l.source) &&
+    !l.bendCents &&
     !l.bank &&
     !l.pack &&
     !l.releaseSample &&
@@ -248,6 +250,20 @@ export function seekBow(l: Lane, n: Pick<PerformanceNote, 'style' | 'expression'
     !n.expression?.length &&
     (l.ensemble ?? 1) === 1 &&
     ['natural', 'sustain'].includes(n.style ?? l.style)
+  )
+}
+// For the unmodulated guitar model each period multiplies the feedback
+// by at most 0.994. After 3600 periods the string is below -180 dB.
+// Harmonics, bends, alternate tunings and custom samples take the full path.
+export function spentPluck(l: Lane, n: PerformanceNote, age: number) {
+  return (
+    l.source === 'guitar' &&
+    !l.bendCents &&
+    !l.glideMs &&
+    !l.voiceOffsets?.length &&
+    !n.expression?.length &&
+    ['natural', 'sustain'].includes(n.style ?? l.style) &&
+    age > 2 + 3600 / hz(n.pitch)
   )
 }
 export const breathGap = 0.18
@@ -275,13 +291,23 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
         if (++events > 16384) throw Error('Split long wind phrases into separate clips')
         if (at >= start + max - 1e-6) start = at
         const to = Math.min(end, start + max)
+        const expression = curveFrom(note.expression, at - note.step)?.filter((x) => x.at <= to - at)
+        // Split a continuous ramp at the breath. Without its terminal value
+        // the first segment would hold a constant pitch until the next attack.
+        if (
+          expression &&
+          to < end &&
+          note.expression?.some((e) => e.at > to - note.step) &&
+          (!expression.length || expression.at(-1)!.at < to - at - 1e-8)
+        ) {
+          const boundary = curveFrom(note.expression, to - note.step)?.[0]
+          if (boundary) expression.push({ ...boundary, at: to - at })
+        }
         parts.push({
           ...note,
           step: at,
           length: to - at,
-          ...(note.expression
-            ? { expression: curveFrom(note.expression, at - note.step)?.filter((x) => x.at <= to - at) }
-            : {}),
+          ...(expression ? { expression } : {}),
         })
         if (at > note.step) automaticBreaths.add(parts.at(-1)!)
         at = to
@@ -797,7 +823,7 @@ export async function renderPlayer(
       const { index, turn, n, count, bowed, down, pressure, amplitude } = planTake(lane, h, turns)
       let { t } = h
       const { pitch, v, style } = h
-      const elapsed = t < 0 && t + h.length > 0 && seekBow(lane, h) ? -t : 0
+      const elapsed = t < 0 && t + h.length + (h.damper ?? 0) > 0 && seekTake(lane, h) ? -t : 0
       if (elapsed) t = 0
       trim = 10 ** ((h.trimDb ?? 0) / 20)
       const resumeStroke = t < 0 && bowed && style === 'tremolo' && t + h.length > 0 && n > 1
@@ -820,7 +846,7 @@ export async function renderPlayer(
         continue
       }
       const touch = lane.touch ?? 0
-      if (lane.hammer && ['piano', 'feltkeys', 'modalKeys'].includes(lane.source)) {
+      if (!elapsed && lane.hammer && ['piano', 'feltkeys', 'modalKeys'].includes(lane.source)) {
         const boot = ctx.createBuffer(1, Math.ceil(0.036 * rate), rate),
           data = boot.getChannelData(0)
         let seed = 3719 + i * 97,
@@ -952,7 +978,7 @@ export async function renderPlayer(
           trimDb: h.trimDb,
         })
       } else if (live) {
-        live(h, h.connected ? previous : 0)
+        live(h, h.connected ? previous : 0, elapsed)
       } else if (index !== undefined) {
         const key =
           style === 'legato'
@@ -1068,7 +1094,7 @@ export async function renderPlayer(
         level.gain.value = 0
         for (const h of notesWithTime)
           if (
-            h.t >= 0 &&
+            h.t + h.length + (h.damper ?? 0) > 0 &&
             h.t < frames / rate &&
             (h.pitch === key || ((h.pedal ?? 0) > 0.1 && [7, 12, 19, 24].includes(Math.abs(key - h.pitch))))
           ) {
@@ -1076,7 +1102,7 @@ export async function renderPlayer(
               (lane.resonance ?? 0.18) *
                 (h.pitch === key ? 1 : 0.33 * (h.pedal ?? 0)) *
                 Math.min(1, 0.14 + (h.damper ?? 0)),
-              h.t,
+              Math.max(0, h.t),
               0.012,
             )
             level.gain.setTargetAtTime(

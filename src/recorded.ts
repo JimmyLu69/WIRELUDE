@@ -48,7 +48,7 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
   const counters = new Map<string, number>()
   const roots = Array.from(new Set(rows.map((r) => r[0])))
   const hats: GainNode[] = []
-  return (h: ReturnType<typeof phrased>[number], previous: number) => {
+  return (h: ReturnType<typeof phrased>[number], previous: number, elapsed = 0) => {
     const { t, pitch, style, v, length } = h
     const target =
       kit && pitch === 46 && lane.openness != null
@@ -83,12 +83,17 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
       if (!matches?.length) return
       const seq = counters.get(key) ?? 0
       counters.set(key, seq + 1)
-      if (t < 0) return
+      if (t < 0 && !elapsed) return
       const [, , , , start, count] = matches[seq % matches.length]
+      // Resuming an archtop skips only the expired attack. Keep the release
+      // sample at its original time, even if the main take already ended.
+      const skipped = off ? 0 : elapsed * speed
+      if (skipped >= count / sr) return
       const src = ctx.createBufferSource(),
         amp = ctx.createGain()
       src.buffer = buffer
-      const when = t + (off ? gate : 0) + (kit && mic === 'overhead' ? 0.002 * (1 - (lane.micAlign ?? 1)) : 0)
+      const when =
+        t + (off ? gate : elapsed) + (kit && mic === 'overhead' ? 0.002 * (1 - (lane.micAlign ?? 1)) : 0)
       src.playbackRate.value =
         speed *
         (kit && !off && root <= 40 ? 1 + 0.23 * ((lane.shell ?? 0.5) - 0.5) : 1) *
@@ -138,7 +143,7 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
       if (!off)
         amp.gain.setTargetAtTime(
           0,
-          when + gate,
+          when + gate - elapsed,
           style === 'mute' ? 0.013 : piano ? 0.086 + touch * 0.075 * (h.pedal ?? 0) ** 2 : 0.044,
         )
       if (kit && (root === 44 || root === 46)) hats.push(amp)
@@ -181,7 +186,7 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
         amp.connect(color).connect(pressure).connect(destination)
       } else amp.connect(destination)
       // Duration is in source frames, even while a slide changes playback speed.
-      src.start(when, start / sr, count / sr)
+      src.start(when, start / sr + skipped, count / sr - skipped)
       if (ctx.length > ctx.sampleRate * 10 && !h.expression?.length) src.onended = () => amp.disconnect()
     }
     const layer = 1 + Math.min(layers - 1, vel * layers - 0.5)

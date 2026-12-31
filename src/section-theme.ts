@@ -11,11 +11,14 @@ type Event = {
 }
 // A response can switch instruments, register and tempo. Do not infer a new
 // lead from pitch alone. Require a moving four-note theme and a resting lead.
-export function themeHandoffs(events: Event[], lanes: Lane[], bars: number) {
+export function themeHandoffs(events: Event[], lanes: Lane[], markers: { start: number }[]) {
   const byId = new Map(lanes.map((l) => [l.id, l]))
-  const atBar = Array.from({ length: bars }, () => new Map<string, Event[]>())
+  const atBar = Array.from({ length: markers.length }, () => new Map<string, Event[]>())
+  const held = new Map<string, number>()
+  const resumed = markers.map(() => [] as Event[])
   for (const e of events)
-    if (!e.continuation && ['melody', 'accompaniment'].includes(e.role)) {
+    if (e.continuation && e.role === 'melody') resumed[e.bar].push(e)
+    else if (!e.continuation && ['melody', 'accompaniment'].includes(e.role)) {
       const lines = atBar[e.bar]
       if (!lines.has(e.id)) lines.set(e.id, [])
       lines.get(e.id)!.push(e)
@@ -35,6 +38,14 @@ export function themeHandoffs(events: Event[], lanes: Lane[], bars: number) {
     const leads = Array.from(lines)
       .filter(([, ns]) => ns[0].role === 'melody')
       .map(([id]) => id)
+    for (const [id, end] of held) {
+      if (end <= markers[bar].start + 1e-6) held.delete(id)
+      else if (!leads.includes(id)) leads.push(id)
+    }
+    for (const e of resumed[bar]) {
+      if (!leads.includes(e.id)) leads.push(e.id)
+      held.set(e.id, Math.max(held.get(e.id) ?? 0, e.at + e.length))
+    }
     const matches: {
       bar: number
       from: string
@@ -91,6 +102,9 @@ export function themeHandoffs(events: Event[], lanes: Lane[], bars: number) {
       leads.push(match.to)
       for (const event of lines.get(match.to)!) event.role = 'melody'
     }
+    for (const id of leads)
+      for (const e of lines.get(id) ?? [])
+        if (e.role === 'melody') held.set(id, Math.max(held.get(id) ?? 0, e.at + e.length))
     owners.push(leads)
   }
   return { owners, transfers }

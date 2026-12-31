@@ -487,10 +487,7 @@ export class Engine {
     if (reading && this.run?.live) {
       const faults = reading.gaps + (reading.underruns ?? 0)
       const now = performance.now()
-      if (
-        faults > this.lastFaults ||
-        (reading.clock !== undefined && reading.clock < 0.94 && now >= this.reliefUntil)
-      ) {
+      if (faults > this.lastFaults || (this.guard?.slowClock && now >= this.reliefUntil)) {
         const top = this.run.live.diagnostics()[0]
         this.incidents.push({
           lane: top?.id,

@@ -58,25 +58,24 @@ export function parseSettings(text: string) {
     ['depth', 'depth|深度|feedback|反馈', '%', 0, 1],
   ]
   for (const [field, pattern, unit, min, max] of specs) {
-    const re = new RegExp(
-      '(?:' +
-        pattern +
-        ')\\s*(?:to|at|=|设为|调到|设置为|为)?\\s*([+\\-−]?\\d+(?:\\.\\d+)?)\\s*(' +
-        unit +
-        ')',
-      'gi',
-    )
-    const hits = [...text.matchAll(re)]
-    if (!hits.length) {
-      if (
-        new RegExp('(?:' + pattern + ')\\s*(?:to|at|=|设为|调到|设置为|为)?\\s*[+\\-−]?\\d', 'i').test(text)
-      )
-        throw Error('Specify ' + field + ' in ' + units[field])
+    const name = '(?:' + pattern + ')\\s*(?:(?:to|at|设为|调到|设置为|为)\\s*)?(?:[:：=]\\s*)?'
+    const number = '[+\\-−]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)'
+    const mentioned = [...text.matchAll(new RegExp(name + '(?=' + number + ')', 'gi'))]
+    if (!mentioned.length) {
+      if (new RegExp('(?:' + pattern + ')\\s*[:：=]', 'i').test(text))
+        throw Error('Missing ' + field + ' value')
       continue
     }
+    const hits = [...text.matchAll(new RegExp(name + '(' + number + ')\\s*(' + unit + ')', 'gi'))]
+    if (mentioned.length !== 1 || hits.length !== 1)
+      throw Error('Specify one ' + field + ' value' + (units[field] ? ' in ' + units[field] : ''))
     const [_, raw, u] = hits[0]
     const rest = text.slice(hits[0].index! + hits[0][0].length)
-    if ((field === 'ratio' && /^\s*[:：]/.test(rest)) || (/^[a-z%]/i.test(rest) && !/\s$/.test(hits[0][0])))
+    if (
+      /^\.\d/.test(rest) ||
+      (field === 'ratio' && /^\s*[:：]/.test(rest)) ||
+      (/^[a-z%]/i.test(rest) && !/\s$/.test(hits[0][0]))
+    )
       throw Error('Invalid ' + field + ' unit')
     const n =
       Number(raw.replace('−', '-')) *
@@ -92,7 +91,7 @@ export function parseSettings(text: string) {
           : u === '%'
             ? 0.01
             : 1)
-    if (hits.length > 1 || n < min || n > max)
+    if (!Number.isFinite(n) || n < min || n > max)
       throw Error('Choose one valid ' + field + ' value in ' + units[field])
     settings[field] = n
   }

@@ -7,7 +7,9 @@ export function bufferMode() {
   }
 }
 export function hint(lanes: number, mode = bufferMode()) {
-  return mode === 'studio' || (mode !== 'live' && lanes >= 16) ? 0.04 : 'interactive'
+  if (mode === 'live') return 'interactive'
+  if (mode === 'auto' && lanes >= 96) return 0.08
+  return mode === 'studio' || lanes >= 16 ? 0.04 : 'interactive'
 }
 export function probeSignal(rate: number) {
   let seed = 197

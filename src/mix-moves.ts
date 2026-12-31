@@ -1,5 +1,5 @@
 import { sameSettings } from './slot-parameters.ts'
-import { partFor } from './brief-rules.ts'
+import { melodyChoice, resolvePart } from './melodic-role.ts'
 import type { Edit, Project, TrackId } from './types.ts'
 import { type Lane, type MixMove, sourceNotes, clipTrackNotes } from './production.ts'
 import { conductor } from './conductor.ts'
@@ -10,10 +10,11 @@ export function needsEnvelope(p: Project, o: Passage, protectedTime: boolean) {
   if (o.direction !== 'trim' || o.parts?.length !== 1 || !p.production?.timeline) return false
   if (o.targetLane || protectedTime || o.guards?.length) return true
   const role = o.parts[0]
+  const choice = melodyChoice(p.production.timeline.lanes, p)
   // Retain selectable MIDI trims for ordinary phrases, but never trim an
   // entire sustain when the requested range cuts through it.
   return p.production.timeline.lanes.some((l) => {
-    if (l.source !== 'mix' && partFor(l, p.production?.timeline?.lanes) !== role) return false
+    if (l.source !== 'mix' && resolvePart(l, choice) !== role) return false
     const track = p.tracks.find((t) => t.id === role)
     return l.clips.some((c) => {
       const notes =
@@ -36,10 +37,11 @@ export function automate(p: Project, o: Passage): Edit[] {
   const part = o.parts![0] as TrackId
   const track = p.tracks.find((t) => t.id === part)!
   if (track.locked || o.exclude?.includes(part)) throw Error('Protected source')
+  const choice = melodyChoice(timeline.lanes, p)
   const matches = timeline.lanes.filter(
     (l) =>
       l.source !== 'group' &&
-      (o.targetLane ? l.id === o.targetLane : l.source === 'mix' || partFor(l, timeline.lanes) === part),
+      (o.targetLane ? l.id === o.targetLane : l.source === 'mix' || resolvePart(l, choice) === part),
   )
   if (matches.length !== 1) throw Error('Choose a single matching lane for this action')
   const l = matches[0]

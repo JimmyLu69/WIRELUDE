@@ -171,6 +171,8 @@ try {
         updates,
         render: e.getRenderStatus(),
         status,
+        clockResyncs: status.clockResyncs - baseline.clockResyncs,
+        frameDiscontinuities: status.frameDiscontinuities - baseline.frameDiscontinuities,
         gaps: status.gaps - baseline.gaps,
         underruns: status.underruns === undefined ? null : status.underruns - baseline.underruns,
         events: e.performanceLog(),
@@ -198,6 +200,8 @@ try {
   assert.equal(result.render.mode, 'stems')
   assert.equal(result.status.rate, 48000)
   assert.equal(result.gaps, 0)
+  assert.equal(result.status.spikes, 0)
+  assert.ok(result.events.racks.every((rack) => !rack.invalid))
   if (result.underruns != null) assert.equal(result.underruns, 0)
 } finally {
   await browser.close()

@@ -67,7 +67,20 @@ export function auditWords(p: Project, raw: string, rows: ReturnType<typeof note
   )
   const beats = keepEnd ? toInt(keepEnd[1] ?? keepEnd[2]) : 0
   const relWidth = raw.match(/(?:narrow(?:er)?|reduce)\b[^,，;。]*?\bby\s*([\d.]+)\s*%/i)
-  const q = raw.match(/\bQ\s*(?:=|to)?\s*([\d.]+)/i)
+  // Check the original wording independently. A correctly parsed companion
+  // parameter must not mask the omission of another field on the same insert.
+  const singleSlot = (raw.match(/(?:插槽|效果器|\b(?:slot|insert))\s*#?\s*\d+/gi) ?? []).length === 1
+  const q = raw.match(
+    /(?:\bQ(?:值)?|品质因数)\s*(?:to|at|设为|调到|设置为|为)?\s*[:：=]?\s*(\d+(?:\.\d+)?|\.\d+)/i,
+  )
+  const hz = raw.match(
+    /(?:frequency|freq|频率|頻率)\s*(?:to|at|设为|调到|设置为|为)?\s*[:：=]?\s*([.\d]+)\s*(k|千)?(?:hz|赫兹)/i,
+  )
+  const timing = [
+    ...raw.matchAll(
+      /(attack|release|起音|释放|釋放)\s*(?:to|at|设为|调到|设置为|为)?\s*[:：=]?\s*([.\d]+)\s*(ms|毫秒|s|秒)/gi,
+    ),
+  ]
   for (const row of rows) {
     const move = row.mixMove
     const a = row.step == null ? undefined : clock.barAt(row.step) + 1
@@ -87,8 +100,16 @@ export function auditWords(p: Project, raw: string, rows: ReturnType<typeof note
       Math.abs(move.amount + Number(relWidth[1]) / 100) > 1e-5
     )
       fault('relative width')
-    if (move?.kind === 'insert' && q && clauses.length === 1 && move.settings?.q !== Number(q[1]))
-      fault('missing requested Q')
+    if (move?.kind === 'insert' && (singleSlot || clauses.length === 1)) {
+      if (q && move.settings?.q !== Number(q[1])) fault('missing requested Q')
+      if (hz && move.settings?.frequency !== Number(hz[1]) * (hz[2] ? 1000 : 1))
+        fault('missing requested frequency')
+      for (const [, name, value, unit] of timing) {
+        const field = /^(attack|起音)$/i.test(name) ? 'attack' : 'release'
+        if (move.settings?.[field] !== Number(value) * (/^(s|秒)$/i.test(unit) ? 1000 : 1))
+          fault('missing requested ' + field)
+      }
+    }
     if (a != null && z != null) {
       if (expected && (a < expected.first || z > expected.last)) fault('outside written range')
       if (blocked.size)

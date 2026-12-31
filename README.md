@@ -7,7 +7,7 @@
 
 WIRELUDE is an open-source, browser-based modular music workstation. You and your coding agent share one local session. Try “Keep the melody, make the drums denser, lower the bass by 3 dB.” Inspect the notes, hear the alternatives at matched loudness and keep only the changes you like.
 
-[Try it in your browser](https://wirelude.vercel.app/) · [Download the single-file editor](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html) · [Connect an agent](#quick-start) · [中文指南](#中文指南) · [Release guide](docs/2.6.7.md)
+[Try it in your browser](https://wirelude.vercel.app/) · [Download the single-file editor](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html) · [Connect an agent](#quick-start) · [中文指南](#中文指南) · [Release guide](docs/2.6.8.md)
 
 在浏览器里打开工程，让 Claude Code、Codex 或其他 MCP 客户端直接修改音符、合成器和混音。你可以锁住主旋律，等响试听不同编曲，只留下喜欢的几小节。编辑器和音频引擎都在本机运行。
 
@@ -15,6 +15,8 @@ WIRELUDE is an open-source, browser-based modular music workstation. You and you
   <source media="(prefers-color-scheme: dark)" srcset="docs/arrangement-dark.png">
   <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
 </picture>
+
+**[WIRELUDE 2.6.8](docs/2.6.8.md)** · Large sessions spread audio work across time. Automation stays in step when the browser repeats a timestamp. This maintenance release also fixes silent lead detection, splits, compressor seeks and game exports.
 
 **[WIRELUDE 2.6.7](docs/2.6.7.md)** · Ask Claude Code or Codex to thin the accompaniment while keeping the melody, even when it moves between instruments. Check the changed notes, audition a level-matched effect and export a game loop with a clean first pass and a separate repeat. [Connect an agent](docs/agents.md).
 
@@ -67,6 +69,8 @@ Open [the patch canvas](http://127.0.0.1:4317/#modular) and press Play. In a sec
 ### 中文指南
 
 [在线体验](https://wirelude.vercel.app/) · 点击播放，试试右侧的快速编辑。每位访客的工程保存在自己的浏览器里。要用 Codex 或 Claude Code 控制本机工作站，请按下方步骤启动服务。[检查更新和部署](docs/web-updates.md)
+
+**[2.6.8](docs/2.6.8.md)** · 修复大工程播放时重复时间戳引起的自动化错位，减少 128 轨同时切换音源带来的负载。修复主旋律保护、变速切割、管乐换气、压缩器跳播和游戏配乐导出。[查看复测结果和缓冲设置](docs/2.6.8.md)
 
 **[2.6.7](docs/2.6.7.md)** · 让 Claude Code 或 Codex “保留主旋律，把伴奏写得更稀，最后两拍不动”。查看旋律交给了哪件乐器，对照实际改动并试听效果。游戏配乐可指定循环终点，分别导出干净的首遍和带余音的循环。
 

@@ -23,11 +23,16 @@ try {
 
   for (const [name, x] of Object.entries(results)) assert(!x.error, name + ' ' + x.error)
 
-  for (const k of ['tapDelay', 'masterDelay']) {
+  for (const k of ['tapDelay', 'masterDelay', 'compressorDelay', 'masterCompressor']) {
     const x = results[k]
-    assert(x.stream && x.refRMS > 0.001)
+    assert(x.stream && x.refRMS > (k === 'masterCompressor' ? 0.00001 : 0.001), k + ' reference ' + x.refRMS)
     assert.ok(x.pre.peak < 0.0001 && x.post.peak < 0.0001, JSON.stringify(x))
   }
+  assert.equal(results.liveGates.unchanged, 0)
+  assert.deepEqual(results.liveGates.muted, [0, 0])
+  assert.deepEqual(results.liveGates.transitions, [0, 0, 1, 1])
+  assert.deepEqual(results.liveGates.stopped, [0, 0, 0, 0])
+  assert.ok(results.liveGates.quiet < 1e-6 && results.liveGates.audible > 1e-4)
   assert.equal(results.intro.inGame, 0)
   assert.equal(results.intro.repeat, results.intro.fromEnd)
   assert.equal(results.keyed.calls, 2)
@@ -51,7 +56,22 @@ try {
   for (const [key, entry] of Object.entries(results))
     if (key.startsWith('play_')) assert.ok(entry.peak > 0 && entry.rms > 0.00001, key)
   for (const k of ['winds', 'cello']) assert.ok(results[k].max < 11 && results[k].peak < 1e-4, k)
-  console.log('267 performance, timing, mix, game and intent assertions passed')
+  for (const key of [
+    'split_winds',
+    'split_violin',
+    'split_piano',
+    'fadeCrop',
+    'tail_guitar',
+    'tail_archtop',
+    'tail_piano',
+  ]) {
+    const x = results[key]
+    assert(x.rms > 1e-5 && x.peak < 1e-5, key + ' ' + JSON.stringify(x))
+    if (key.startsWith('tail_')) assert(x.max < 11)
+    if (['tail_archtop', 'tail_piano'].includes(key)) assert(x.release > 1e-5)
+  }
+  for (const scope of ['master', 'sum']) assert.equal(results['wide_' + scope].pass, true)
+  console.log('267/268 performance, timing, mix, game and intent assertions passed')
 } finally {
   await browser.close()
 }
