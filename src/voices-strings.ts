@@ -1,3 +1,4 @@
+import { frameTrackerSource } from './output-safety.ts'
 import type { PatchNode, ParamSpec, Unit } from './patchTypes.ts'
 import type { Note } from './types.ts'
 import {
@@ -179,6 +180,7 @@ export function prepareStrings(ctx: BaseAudioContext) {
   const task = pending.get(ctx)
   if (task) return task
   const source = `
+    ${frameTrackerSource}
     const makeString = (${stringKernel.toString()});
     registerProcessor("${processorName}", class extends AudioWorkletProcessor {
       static get parameterDescriptors() {
@@ -186,6 +188,7 @@ export function prepareStrings(ctx: BaseAudioContext) {
       }
       constructor({processorOptions: opts}) {
         super()
+        this.clock = frameTracker(sampleRate, opts.createdAtFrame)
         this.opts = opts
         this.start = Math.round(opts.start * sampleRate)
         this.end = Math.ceil(opts.end * sampleRate)
@@ -193,17 +196,18 @@ export function prepareStrings(ctx: BaseAudioContext) {
       }
       process(inputs,outputs,params) {
         const out = outputs[0][0]
-        if (currentFrame >= this.end) return false
-        if (this.start >= currentFrame + out.length) return true
+        const frame = this.clock.observe(currentFrame, out.length)
+        if (frame >= this.end) return false
+        if (this.start >= frame + out.length) return true
         if (!this.step) {
           const {p,frequency,velocity,pressure} = this.opts
           this.step = makeString(sampleRate,p,frequency,velocity,pressure)
         }
         const data = inputs[0]?.[0], cents = params.cents, color = params.brightness
-        const end = Math.min(this.end - currentFrame,out.length)
-        for (let i = Math.max(0,this.start - currentFrame); i < end; i++)
+        const end = Math.min(this.end - frame,out.length)
+        for (let i = Math.max(0,this.start - frame); i < end; i++)
           out[i] = this.step(data ? data[i] : 0,cents.length===1?cents[0]:cents[i],color.length===1?color[0]:color[i])
-        return currentFrame + out.length < this.end
+        return frame + out.length < this.end
       }
     })`
   const file = location.protocol === 'file:'
@@ -345,7 +349,15 @@ export function createString(ctx: BaseAudioContext, node: PatchNode): Unit {
         channelCount: 1,
         channelCountMode: 'explicit',
         parameterData: { brightness: 0 },
-        processorOptions: { p, frequency: hz(pitch), velocity, pressure, start: time, end },
+        processorOptions: {
+          p,
+          frequency: hz(pitch),
+          velocity,
+          pressure,
+          start: time,
+          end,
+          createdAtFrame: Math.round(ctx.currentTime * ctx.sampleRate),
+        },
       })
       const cents = string.parameters.get('cents')!
       const brightness = string.parameters.get('brightness')!

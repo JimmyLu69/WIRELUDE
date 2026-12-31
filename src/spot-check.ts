@@ -89,7 +89,8 @@ export async function checkBar(
       q,
       () => clock.step(start / rate),
       () => true,
-      samples / rate + 0.09,
+      // Schedule the final seam even if a wide graph starts after 90 ms.
+      ctx.length / rate,
     )
     if (!setup) throw Error('Playback setup failed')
     const played = await ctx.startRendering()

@@ -75,7 +75,7 @@ export function connectRewriteSends(ctx: BaseAudioContext, patch: Patch, units: 
       numberOfInputs: 0,
       numberOfOutputs: 1,
       outputChannelCount: [1],
-      processorOptions: { graph, id: n.id },
+      processorOptions: { graph, id: n.id, createdAtFrame: Math.round(ctx.currentTime * ctx.sampleRate) },
       parameterData: { level: n.params.level },
     })
     const gain = unit.params.level

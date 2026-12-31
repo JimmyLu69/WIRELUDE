@@ -196,6 +196,7 @@ class TapeKernel extends AudioWorkletProcessor {
     this.centre=new Float64Array(128)
     // A live graph is normally created a few milliseconds before its start.
     // Do not spend that preroll advancing the capstan or noise generators.
+    this.clock=frameTracker(sampleRate,options.createdAtFrame)
     this.startFrame=Math.round((options.start||0)*sampleRate)
     this.time=Math.round((options.offsetSeconds||0)*sampleRate)
     this.dcRate=1-Math.exp(-2*Math.PI*9/sampleRate)
@@ -242,7 +243,8 @@ class TapeKernel extends AudioWorkletProcessor {
     const flutter=p.flutter[0]*.01*sampleRate/(Math.PI*2*6.2)
     this.wow??=wow
     this.flutter??=flutter
-    for(let offset=Math.max(0,this.startFrame-currentFrame);offset<o[0].length;offset+=128){
+    const frame=this.clock.observe(currentFrame,o[0].length)
+    for(let offset=Math.max(0,this.startFrame-frame);offset<o[0].length;offset+=128){
       const n=Math.min(128,o[0].length-offset)
       for(let i=0;i<n;i++){
         this.wow+=this.spin*(wow-this.wow)

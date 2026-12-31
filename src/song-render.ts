@@ -344,6 +344,34 @@ async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
     }
     return b
   }
+  let initial: SeekStates | undefined
+  async function frozenGrains(fx: Processor, start: number) {
+    // A frozen feedback loop holds the beginning of the song indefinitely.
+    // Rebuild that ring once for all frozen inserts, even on a late seek.
+    if (!initial) {
+      initial = new WeakMap()
+      const all = [...(prod?.master ?? []), ...(song?.lanes ?? []).flatMap((l) => l.chain)]
+      let limit = 0
+      for (const f of all) {
+        if (f.kind !== 'grainDelay' || !f.freeze || f.bypass || !f.amount) continue
+        const time = clockStage(f, clock, p.bpm)
+        const delay = Math.min(
+          8 * rate,
+          Math.max(128, Math.round((time.at ?? 0.235) * rate), ...(time.periods ?? []).map((v) => v * rate)),
+        )
+        const grain = Math.max(64, 2 * Math.round((0.036 * rate) / (f.density ?? 1)))
+        limit = Math.max(limit, Math.ceil(delay) + grain * 6 + 4)
+      }
+      await renderRange(p, {
+        rate,
+        signal: opts.signal,
+        patternCache: shared,
+        seekStates: initial,
+        window: { mix: true, start: 0, frames: Math.min(start, limit) },
+      })
+    }
+    return initial.get(fx)?.lines
+  }
   async function apply(b: AudioBuffer, chain: Processor[], id: string) {
     for (const [i, fx] of chain.entries()) {
       if (fx.bypass) continue
@@ -361,20 +389,43 @@ async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
         const seed = opts.seekStates.get(fx) ?? {}
         renderInsert(work, fx, fx.key ? keys.get(fx.key) : undefined, seed, overlap)
         opts.seekStates.set(fx, seed)
-      } else if (opts.seekStates && fx.amount && ['tapDelay', 'fdn', 'irMorph'].includes(fx.kind)) {
-        const seed: StageSeed = opts.seekStates.get(fx) ?? {}
+      } else if (
+        fx.amount &&
+        ((opts.seekStates &&
+          [
+            'tapDelay',
+            'fdn',
+            'irMorph',
+            'bandComp',
+            'deEss',
+            'carve',
+            'nyBus',
+            'adaptiveNotch',
+            'spectralMatch',
+            'stereoBands',
+            'djFilter',
+            'modalBody',
+            'grainDelay',
+          ].includes(fx.kind)) ||
+          (offsetFrame && ['grainDelay', 'djFilter', 'modalBody'].includes(fx.kind)))
+      ) {
+        const skip = opts.seekStates ? overlap : 0
+        const seed: StageSeed = opts.seekStates?.get(fx) ?? { frame: offsetFrame + skip }
+        if (fx.kind === 'grainDelay' && fx.freeze && !seed.lines && seed.frame)
+          seed.lines = await frozenGrains(fx, seed.frame)
         const process = makeStage(rate, clockStage(fx, clock, p.bpm), seed)
+        const key = fx.key ? keys.get(fx.key) : undefined
         // Local automation needs pre-roll, but the previous chunk already fed
         // those frames into the persistent feedback lines.
         process(
-          work.getChannelData(0).subarray(overlap),
-          work.getChannelData(1).subarray(overlap),
-          work.length - overlap,
-          undefined,
-          undefined,
-          (offsetFrame + overlap) / rate,
+          work.getChannelData(0).subarray(skip),
+          work.getChannelData(1).subarray(skip),
+          work.length - skip,
+          key?.getChannelData(0).subarray(skip),
+          key?.getChannelData(1).subarray(skip),
+          (offsetFrame + skip) / rate,
         )
-        opts.seekStates.set(fx, seed)
+        opts.seekStates?.set(fx, seed)
       } else
         await applyProcessor(
           work,
@@ -546,7 +597,9 @@ async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
               (['violin', 'strings', 'cello'].includes(lane.source) && (n.style ?? lane.style) === 'tremolo'))
           if (!resumable) origin = Math.min(origin, n.step - 0.04 / dt)
         }
-        const start = Math.floor(Math.max(0, origin) * dt * rate)
+        // Keep k-rate AudioParams on the same render-quantum boundaries as
+        // the full take, even when the requested window starts mid-block.
+        const start = Math.floor((Math.max(0, origin) * dt * rate) / 128) * 128
         const sliceFrames = Math.max(1, Math.min(length, Math.ceil(hi * dt * rate)) - start)
         opts.onVoice?.(sliceFrames)
         const source = await cachedVoice(lane, notes, dt, sliceFrames, rate, start, keys)

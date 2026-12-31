@@ -23,11 +23,27 @@ try {
 
   for (const [name, x] of Object.entries(results)) assert(!x.error, name + ' ' + x.error)
 
-  for (const k of ['tapDelay', 'masterDelay', 'compressorDelay', 'masterCompressor']) {
+  for (const k of [
+    'tapDelay',
+    'masterDelay',
+    'compressorDelay',
+    'masterCompressor',
+    'grainDelay',
+    'bandComp',
+    'nyBus',
+    'deRoom',
+  ]) {
     const x = results[k]
     assert(x.stream && x.refRMS > (k === 'masterCompressor' ? 0.00001 : 0.001), k + ' reference ' + x.refRMS)
     assert.ok(x.pre.peak < 0.0001 && x.post.peak < 0.0001, JSON.stringify(x))
   }
+  assert.ok(results.wideSeam.pass, JSON.stringify(results.wideSeam))
+  assert.ok(results.pedalHistory.rms > 0.001 && results.pedalHistory.peak < 0.0001)
+  for (const key of ['pedalReturn', 'narrowBell', 'streamBlend']) {
+    const x = results[key]
+    assert(x.rms > 1e-5 && x.peak < 1e-5, key + ' ' + JSON.stringify(x))
+  }
+  assert(results.pedalReturn.max < 10)
   assert.equal(results.liveGates.unchanged, 0)
   assert.deepEqual(results.liveGates.muted, [0, 0])
   assert.deepEqual(results.liveGates.transitions, [0, 0, 1, 1])
@@ -71,7 +87,7 @@ try {
     if (['tail_archtop', 'tail_piano'].includes(key)) assert(x.release > 1e-5)
   }
   for (const scope of ['master', 'sum']) assert.equal(results['wide_' + scope].pass, true)
-  console.log('267/268 performance, timing, mix, game and intent assertions passed')
+  console.log('267–269 performance, timing, mix, game and intent assertions passed')
 } finally {
   await browser.close()
 }

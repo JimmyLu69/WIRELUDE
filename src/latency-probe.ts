@@ -1,3 +1,5 @@
+import { frameTrackerSource } from './output-safety.ts'
+
 export const modeKey = 'wirelude.buffer.mode.22'
 export function bufferMode() {
   try {
@@ -56,11 +58,13 @@ export async function measureLoopback(ctx: AudioContext) {
   const url = URL.createObjectURL(
     new Blob(
       [
+        frameTrackerSource,
         `class Capture extends AudioWorkletProcessor{
- constructor(o){super();this.at=o.processorOptions.at;this.x=new Float32Array(Math.ceil(sampleRate*.65))}
- process(inputs){const b=inputs[0][0]
- if(b)for(let j=0;j<b.length;j++){const i=currentFrame+j-this.at;if(i>=0&&i<this.x.length)this.x[i]=b[j]}
- if(currentFrame>=this.at+this.x.length){this.port.postMessage(this.x,[this.x.buffer]);return false}
+ constructor(o){super();this.clock=frameTracker(sampleRate,o.processorOptions.createdAtFrame)
+ this.at=o.processorOptions.at;this.x=new Float32Array(Math.ceil(sampleRate*.65))}
+ process(inputs,outputs){const b=inputs[0][0], frame=this.clock.observe(currentFrame,outputs[0][0].length)
+ if(b)for(let j=0;j<b.length;j++){const i=frame+j-this.at;if(i>=0&&i<this.x.length)this.x[i]=b[j]}
+ if(frame>=this.at+this.x.length){this.port.postMessage(this.x,[this.x.buffer]);return false}
  return true
  }}registerProcessor('probe-${name.slice(6)}',Capture)`,
       ],
@@ -74,7 +78,9 @@ export async function measureLoopback(ctx: AudioContext) {
     await ctx.audioWorklet.addModule(url)
     const at = Math.round((ctx.currentTime + 0.18) * sr)
     input = ctx.createMediaStreamSource(stream)
-    cap = new AudioWorkletNode(ctx, name, { processorOptions: { at } })
+    cap = new AudioWorkletNode(ctx, name, {
+      processorOptions: { at, createdAtFrame: Math.round(ctx.currentTime * sr) },
+    })
     input.connect(cap).connect(ctx.destination)
     const ref = probeSignal(sr)
     src = ctx.createBufferSource()

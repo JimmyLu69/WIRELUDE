@@ -200,6 +200,37 @@ test('268 empty source patterns and closed group automation cannot displace a me
   assert.equal(scoreMap(given(4, [bus, hi, lo, l])).melodySelection, undefined)
 })
 
+test('muting a group or reassigning a muted instrument cannot steal the melody', () => {
+  const upper = lane('strings', [
+    clip(
+      0,
+      64,
+      Array.from({ length: 16 }, (_, i) => n(i * 4, 70 + (i % 6))),
+    ),
+  ])
+  const lower = lane('cello', [
+    clip(
+      0,
+      64,
+      Array.from({ length: 32 }, (_, i) => n(i * 2, 48 + (i % 6), 1)),
+    ),
+  ])
+  const bus = makeLane('group')
+  const muted = lane('violin', [clip(0, 64, [n(8, 74), n(20, 78)])])
+  muted.parent = bus.id
+  muted.musicalRole = 'melody'
+  const check = () => scoreMap(given(4, [bus, upper, lower, muted])).melodySelection?.ids
+  assert.deepEqual(check(), [muted.id])
+  const move = { kind: 'mute', amount: 1, part: 'pad', from: 0, to: 64 } as const
+  muted.moves = [move]
+  assert.deepEqual(check(), [upper.id])
+  muted.moves = []
+  bus.moves = [move]
+  assert.deepEqual(check(), [upper.id])
+  bus.moves = [{ ...move, to: 16 }]
+  assert.deepEqual(check(), [muted.id])
+})
+
 test('268 insert fields survive punctuation and omitted leading zeroes, and omissions fail review', () => {
   const request = 'Set piano slot 1 frequency: 2 kHz gain -3 dB Q: 1.2'
   assert.deepEqual(parseSettings(request), { frequency: 2000, gain: -3, q: 1.2 })
@@ -215,7 +246,27 @@ test('268 insert fields survive punctuation and omitted leading zeroes, and omis
   const p = group()
   for (const missing of ['frequency: 2 kHz', 'Q: 1.2']) {
     const q = run(p, request.replace(missing, ''))[0]
-    assert.ok(auditWords(p, request, noteView(p, changes(p, q))).violations.length)
+    const rows = noteView(p, changes(p, q))
+    assert.ok(auditWords(p, request, rows).violations.length)
+    assert.ok(auditWords(p, request.replace(' Q:', ', Q:'), rows).violations.length)
+  }
+})
+
+test('independent review rejects missing insert controls and accepts equivalent units', () => {
+  for (const [kind, request, drop] of [
+    ['equalizer', 'gain -3 dB Q: 1.2 frequency 2 kHz', 'gain -3 dB'],
+    ['compressor', 'threshold -26 dB ratio 4:2 attack 20 ms release 150 ms', 'threshold -26 dB'],
+    ['compressor', 'threshold -26 dB ratio 4:2 attack 20 ms release 150 ms', 'ratio 4:2'],
+    ['tapDelay', 'delay time 500 ms feedback 40%', 'feedback 40%'],
+    ['tapDelay', 'delay time 500 ms feedback 40%', 'delay time 500 ms'],
+    ['fdn', 'decay 1.5 s frequency 2 kHz', 'decay 1.5 s'],
+  ] as const) {
+    const p = group()
+    p.production!.timeline!.lanes[0].chain = [{ kind, amount: 0.65 }]
+    const text = 'Set piano slot 1 ' + request
+    const check = (value: string) => auditWords(p, text, noteView(p, changes(p, run(p, value)[0]))).violations
+    assert.deepEqual(check(text.replace('500 ms', '0.5 s').replace('4:2', '2:1')), [], text)
+    assert.ok(check(text.replace(drop, '')).length, drop)
   }
 })
 

@@ -819,6 +819,73 @@ export async function renderPlayer(
     }
   }
   try {
+    // The first batch can start rendering inside the loop. Connect pedal
+    // resonances before it so later notes cannot change the earlier audio.
+    if (
+      !lane.pack &&
+      (lane.source === 'piano' || lane.source === 'feltkeys') &&
+      lane.resonance !== 0 &&
+      (lane.pedal || lane.pedalCurve?.length)
+    ) {
+      // Choose the active resonances from pitches heard so far. Looking
+      // ahead let a later key add a sympathetic tone to an earlier chord.
+      const played = new Set<number>()
+      const excitations = new Map<number, typeof notesWithTime>()
+      let keys: number[] = []
+      for (const h of notesWithTime) {
+        if (h.t >= frames / rate) continue
+        if (played.size < 24 && !played.has(h.pitch)) {
+          played.add(h.pitch)
+          const harmonics = [...played].flatMap((p) => [p + 12, p + 19, p + 24]).filter((p) => p < 109)
+          keys = [...new Set([...played, ...harmonics])].slice(0, 24)
+        }
+        if (h.t + h.length + (h.damper ?? 0) <= 0) continue
+        for (const key of keys) {
+          if (h.pitch !== key && !((h.pedal ?? 0) > 0.1 && [7, 12, 19, 24].includes(Math.abs(key - h.pitch))))
+            continue
+          if (!excitations.has(key)) excitations.set(key, [])
+          excitations.get(key)!.push(h)
+        }
+      }
+      // Keep the resonators advancing through silent gaps. Some browsers
+      // suspend the IIR tail when a sample ends, then reuse stale state on
+      // the next attack. A looping zero buffer supplies frames, not sound.
+      const silence = ctx.createBufferSource()
+      silence.buffer = ctx.createBuffer(1, 128, rate)
+      silence.loop = true
+      silence.connect(air)
+      silence.start(0)
+      for (const [key, strikes] of excitations) {
+        const f = hz(key)
+        const mode = ctx.createBiquadFilter(),
+          level = ctx.createGain()
+        mode.type = 'bandpass'
+        mode.frequency.value = f
+        mode.Q.value = 32 + lane.pedal * 52
+        if (lane.touch)
+          for (const point of lane.pedalCurve ?? []) {
+            const t = point.step * dt - origin / rate
+            if (t <= 0) mode.Q.value = 32 + point.value * 52
+            else mode.Q.setTargetAtTime(32 + point.value * 52, t, 0.025)
+          }
+        level.gain.value = 0
+        for (const h of strikes) {
+          level.gain.setTargetAtTime(
+            (lane.resonance ?? 0.18) *
+              (h.pitch === key ? 1 : 0.33 * (h.pedal ?? 0)) *
+              Math.min(1, 0.14 + (h.damper ?? 0)),
+            Math.max(0, h.t),
+            0.012,
+          )
+          level.gain.setTargetAtTime(
+            0,
+            h.t + h.length + (h.damper ?? 0),
+            0.042 + (lane.touch ?? 0) * 0.09 * (h.pedal ?? 0) ** 2,
+          )
+        }
+        air.connect(mode).connect(level).connect(ctx.destination)
+      }
+    }
     for (const [i, h] of notesWithTime.entries()) {
       const { index, turn, n, count, bowed, down, pressure, amplitude } = planTake(lane, h, turns)
       let { t } = h
@@ -1068,51 +1135,6 @@ export async function renderPlayer(
       }
       if (release) play(release, t + duration, lane.noise * v, 0)
       previous = pitch
-    }
-    if (
-      !lane.pack &&
-      (lane.source === 'piano' || lane.source === 'feltkeys') &&
-      (lane.pedal || lane.pedalCurve?.length)
-    ) {
-      const played = [...new Set(notesWithTime.map((h) => h.pitch))]
-      const keys = [
-        ...new Set([...played, ...played.flatMap((p) => [p + 12, p + 19, p + 24]).filter((p) => p < 109)]),
-      ].slice(0, 24)
-      for (const key of keys) {
-        const f = hz(key)
-        const mode = ctx.createBiquadFilter(),
-          level = ctx.createGain()
-        mode.type = 'bandpass'
-        mode.frequency.value = f
-        mode.Q.value = 32 + lane.pedal * 52
-        if (lane.touch)
-          for (const point of lane.pedalCurve ?? []) {
-            const t = point.step * dt - origin / rate
-            if (t <= 0) mode.Q.value = 32 + point.value * 52
-            else mode.Q.setTargetAtTime(32 + point.value * 52, t, 0.025)
-          }
-        level.gain.value = 0
-        for (const h of notesWithTime)
-          if (
-            h.t + h.length + (h.damper ?? 0) > 0 &&
-            h.t < frames / rate &&
-            (h.pitch === key || ((h.pedal ?? 0) > 0.1 && [7, 12, 19, 24].includes(Math.abs(key - h.pitch))))
-          ) {
-            level.gain.setTargetAtTime(
-              (lane.resonance ?? 0.18) *
-                (h.pitch === key ? 1 : 0.33 * (h.pedal ?? 0)) *
-                Math.min(1, 0.14 + (h.damper ?? 0)),
-              Math.max(0, h.t),
-              0.012,
-            )
-            level.gain.setTargetAtTime(
-              0,
-              h.t + h.length + (h.damper ?? 0),
-              0.042 + (lane.touch ?? 0) * 0.09 * (h.pedal ?? 0) ** 2,
-            )
-          }
-        air.connect(mode).connect(level).connect(ctx.destination)
-      }
     }
     if (rendering) await ctx.resume()
     const out = await (rendering ?? ctx.startRendering())

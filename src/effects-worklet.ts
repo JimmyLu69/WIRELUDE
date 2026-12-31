@@ -1,3 +1,4 @@
+import { frameTrackerSource } from './output-safety.ts'
 import { tapeWorklet } from './effects-tape.ts'
 import { attachMix, mixWorklet } from './effects-mix.ts'
 import { toneWorklet } from './effects-tone.ts'
@@ -131,6 +132,7 @@ export function customEffect(
     numberOfOutputs: 1,
     outputChannelCount: [2],
     processorOptions: {
+      createdAtFrame: Math.round(ctx.currentTime * ctx.sampleRate),
       kind,
       bpm,
       liveMix,
@@ -223,6 +225,7 @@ export function customEffect(
 }
 
 const source = String.raw`
+${frameTrackerSource}
 const tau = 2 * Math.PI,
   sr = sampleRate
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x))

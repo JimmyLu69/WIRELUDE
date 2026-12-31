@@ -69,16 +69,41 @@ export function auditWords(p: Project, raw: string, rows: ReturnType<typeof note
   const relWidth = raw.match(/(?:narrow(?:er)?|reduce)\b[^,，;。]*?\bby\s*([\d.]+)\s*%/i)
   // Check the original wording independently. A correctly parsed companion
   // parameter must not mask the omission of another field on the same insert.
-  const singleSlot = (raw.match(/(?:插槽|效果器|\b(?:slot|insert))\s*#?\s*\d+/gi) ?? []).length === 1
-  const q = raw.match(
+  const slots = [...raw.matchAll(/(?:插槽|效果器|\b(?:slot|insert))\s*#?\s*(\d+)/gi)]
+  const singleSlot = slots.length === 1
+  // A comma can introduce another parameter of the same slot. Keep those
+  // continuations without importing a separate instrument's gain request.
+  const slotText = singleSlot
+    ? clauses
+        .filter(
+          (s) =>
+            s.includes(slots[0][0]) ||
+            /^(?:and\s+|以及|和|并)?(?:(?:gain|threshold|ratio|depth|feedback|freq(?:uency)?|attack|release|delay|decay|q)(?![a-z])|增益|阈值|閾值|压缩比|深度|反馈|频率|頻率|中心频率|品质因数|起音|释放|釋放|延迟|衰减时间)/i.test(
+              s,
+            ),
+        )
+        .join(' ')
+    : raw
+  const dbFields = [
+    ...slotText.matchAll(
+      /(gain|增益|threshold|阈值|閾值)\s*(?:to|at|设为|调到|设置为|为)?\s*[:：=]?\s*([+−-]?[.\d]+)\s*(?:db|分贝)/gi,
+    ),
+  ]
+  const ratio = slotText.match(
+    /(?:ratio|压缩比)\s*(?:to|at|设为|调到|设置为|为)?\s*[:：=]?\s*([.\d]+)(?:\s*[:：]\s*([.\d]+))?/i,
+  )
+  const depth = slotText.match(
+    /(?:feedback|depth|反馈|深度)\s*(?:to|at|设为|调到|设置为|为)?\s*[:：=]?\s*([.\d]+)\s*%/i,
+  )
+  const q = slotText.match(
     /(?:\bQ(?:值)?|品质因数)\s*(?:to|at|设为|调到|设置为|为)?\s*[:：=]?\s*(\d+(?:\.\d+)?|\.\d+)/i,
   )
-  const hz = raw.match(
+  const hz = slotText.match(
     /(?:frequency|freq|频率|頻率)\s*(?:to|at|设为|调到|设置为|为)?\s*[:：=]?\s*([.\d]+)\s*(k|千)?(?:hz|赫兹)/i,
   )
   const timing = [
-    ...raw.matchAll(
-      /(attack|release|起音|释放|釋放)\s*(?:to|at|设为|调到|设置为|为)?\s*[:：=]?\s*([.\d]+)\s*(ms|毫秒|s|秒)/gi,
+    ...slotText.matchAll(
+      /(attack|release|起音|释放|釋放|delay time|delay|延迟时间|延迟|decay|衰减时间)\s*(?:to|at|设为|调到|设置为|为)?\s*[:：=]?\s*([.\d]+)\s*(ms|毫秒|s|秒)/gi,
     ),
   ]
   for (const row of rows) {
@@ -101,13 +126,29 @@ export function auditWords(p: Project, raw: string, rows: ReturnType<typeof note
     )
       fault('relative width')
     if (move?.kind === 'insert' && (singleSlot || clauses.length === 1)) {
+      if (singleSlot && move.slot !== Number(slots[0][1]) - 1) fault('wrong insert slot')
+      for (const [, name, value] of dbFields) {
+        const field = /^(gain|增益)$/i.test(name) ? 'gain' : 'threshold'
+        if (move.settings?.[field] !== Number(value.replace('−', '-'))) fault('missing requested ' + field)
+      }
+      if (ratio && Math.abs((move.settings?.ratio ?? 0) - Number(ratio[1]) / Number(ratio[2] ?? 1)) > 1e-8)
+        fault('missing requested ratio')
+      if (depth && move.settings?.depth !== Number(depth[1]) * 0.01) fault('missing requested depth')
       if (q && move.settings?.q !== Number(q[1])) fault('missing requested Q')
       if (hz && move.settings?.frequency !== Number(hz[1]) * (hz[2] ? 1000 : 1))
         fault('missing requested frequency')
       for (const [, name, value, unit] of timing) {
-        const field = /^(attack|起音)$/i.test(name) ? 'attack' : 'release'
-        if (move.settings?.[field] !== Number(value) * (/^(s|秒)$/i.test(unit) ? 1000 : 1))
-          fault('missing requested ' + field)
+        const field = /^(attack|起音)$/i.test(name)
+          ? 'attack'
+          : /^(release|释放|釋放)$/i.test(name)
+            ? 'release'
+            : /^(decay|衰减时间)$/i.test(name)
+              ? 'decay'
+              : 'at'
+        const seconds = /^(s|秒)$/i.test(unit)
+        const inMs = field === 'attack' || field === 'release'
+        const factor = inMs ? (seconds ? 1000 : 1) : seconds ? 1 : 0.001
+        if (move.settings?.[field] !== Number(value) * factor) fault('missing requested ' + field)
       }
     }
     if (a != null && z != null) {

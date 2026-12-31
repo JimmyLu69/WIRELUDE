@@ -111,6 +111,7 @@ class SlowLayersKernel extends SignalKernel {
       4700000,
       Math.round((sr * 60 * (this.p.method ? this.p.bars * beatsPerBar : this.p.beats)) / this.bpm),
     )
+    this.clock = frameTracker(sr, options.processorOptions.createdAtFrame)
     this.start = Math.round(start * sr)
     this.elapsed = Math.round(offsetSeconds * sr)
     this.volume = this.p.level
@@ -138,8 +139,9 @@ class SlowLayersKernel extends SignalKernel {
       this.elapsed = 0
     }
     this.clearing = clear
+    const frame = this.clock.observe(currentFrame, L.length)
     for (let i = 0; i < L.length; i++) {
-      if (currentFrame + i < this.start) continue
+      if (frame + i < this.start) continue
       this.volume += (p.level - this.volume) * Math.min(1, 180 / sr)
       if (p.method) {
         const k = this.elapsed % this.size

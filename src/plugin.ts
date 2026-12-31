@@ -1,3 +1,4 @@
+import { frameTrackerSource } from './output-safety.ts'
 import type { ModuleSpec, PatchNode, Unit } from './patchTypes.ts'
 
 export const pluginSpec: ModuleSpec = {
@@ -17,9 +18,11 @@ export const pluginSpec: ModuleSpec = {
 // The worklet doesn't request or transmit samples until the user authorizes
 // a connection. Bound both the render-thread queue and outstanding messages.
 const processor = String.raw`
+${frameTrackerSource}
 class LocalEffect extends AudioWorkletProcessor {
-  constructor(){
+  constructor({processorOptions}){
     super()
+    this.clock=frameTracker(sampleRate,processorOptions.createdAtFrame)
     this.enabled=false
     this.done=false
     this.port.onmessage=({data})=>{
@@ -41,6 +44,7 @@ class LocalEffect extends AudioWorkletProcessor {
   }
   process(inputs,outputs){
     if(this.done)return false
+    const frame=this.clock.observe(currentFrame,outputs[0][0].length)
     if(!this.enabled)return true
     const l=inputs[0][0],r=inputs[0][1]||l
     const out=outputs[0]
@@ -60,7 +64,7 @@ class LocalEffect extends AudioWorkletProcessor {
         if(this.credit>0){
           this.credit--
           this.pending++
-          if(this.instrument) this.port.postMessage(currentFrame+i+1-512)
+          if(this.instrument) this.port.postMessage(frame+i+1-512)
           else {
             this.port.postMessage(this.block.buffer,[this.block.buffer])
             this.block=new Float32Array(1024)
@@ -225,6 +229,7 @@ export function createPlugin(ctx: BaseAudioContext, node: PatchNode): Unit {
     )
   if (!ctx.audioWorklet) throw Error('The VST3 bridge requires AudioWorklet in a local browser.')
   const effect = new AudioWorkletNode(ctx, 'wirelude-effect-return', {
+    processorOptions: { createdAtFrame: Math.round(ctx.currentTime * ctx.sampleRate) },
     numberOfInputs: 1,
     numberOfOutputs: 1,
     outputChannelCount: [2],

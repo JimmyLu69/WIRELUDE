@@ -23,31 +23,60 @@ export function seekHistorySeconds(master: Lane['chain'], lanes: Lane[]) {
     sidechain: 98,
     dynamicEq: 98,
     transient: 40,
+    master: 98,
+    spectralDuck: 98,
+    bandTransient: 98,
+    deRoom: 98,
+    bandComp: 85,
+    deEss: 85,
+    nyBus: 83,
+    carve: 130,
+    adaptiveNotch: 120,
   }
-  const history = (chain: typeof master) =>
-    chain.reduce(
-      (t, f) =>
-        t +
-        (!f.amount || f.bypass
-          ? 0
-          : releaseMs[f.kind]
-            ? Math.max(0.25, (f.release ?? releaseMs[f.kind]) * 0.014)
-            : f.kind === 'fdn'
-              ? (f.decay ?? 2.4) * 1.5
-              : f.kind === 'tapDelay'
-                ? Math.max(
-                    3,
-                    (f.at ?? 0.18) *
-                      (2 +
-                        Math.ceil(
-                          12 / Math.max(0.12, -Math.log(Math.max(0.001, 0.877 * (f.depth ?? 0.35)))),
-                        )),
-                  )
-                : f.kind === 'irMorph'
-                  ? 0.35
-                  : 0),
-      0,
-    )
+  function horizon(f: Lane['chain'][number]) {
+    if (!f.amount || f.bypass) return 0
+    const release = releaseMs[f.kind]
+    if (release) {
+      // The six-band tail detector can decay at half the nominal release rate.
+      const tail = f.kind === 'deRoom' || f.kind === 'bandTransient'
+      return Math.max(0.25, (f.release ?? release) * (tail ? 0.028 : 0.014))
+    }
+    switch (f.kind) {
+      case 'equalizer':
+        return Math.max(
+          0.1,
+          (14 * (f.q ?? 0.85) * 10 ** ((f.gain ?? -3) / 40)) / (Math.PI * (f.frequency ?? 1000)),
+        )
+      case 'grainDelay': {
+        // Frozen grains use the initial ring, independent of the seek distance.
+        if (f.freeze) return 0.1
+        const interval = f.syncBeats ? f.syncBeats * 1.5 : (f.at ?? 0.235)
+        const grain = 0.072 / (f.density ?? 1)
+        const period = Math.min(8, interval) + grain * (1 + (f.scatter ?? 0))
+        return Math.max(
+          2,
+          period * (2 + Math.ceil(12 / -Math.log(Math.max(0.001, 0.92 * (f.depth ?? 0.35))))),
+        )
+      }
+      case 'modalBody':
+        return (f.decay ?? 0.85) * 1.8
+      case 'spectralMatch':
+        return 3
+      case 'fdn':
+        return (f.decay ?? 2.4) * 1.5
+      case 'tapDelay':
+        return Math.max(
+          3,
+          (f.at ?? 0.18) *
+            (2 + Math.ceil(12 / Math.max(0.12, -Math.log(Math.max(0.001, 0.877 * (f.depth ?? 0.35)))))),
+        )
+      case 'irMorph':
+        return 0.35
+      default:
+        return 0
+    }
+  }
+  const history = (chain: typeof master) => chain.reduce((t, f) => t + horizon(f), 0)
   return Math.min(192, history(master) + Math.max(0, ...lanes.map((l) => history(splitInserts(l).live))))
 }
 

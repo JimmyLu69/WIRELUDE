@@ -2,7 +2,10 @@
 // The first four planes contain L/R input/output and optional L/R detector.
 constexpr unsigned slots = 16;
 struct Channel {
-  float z1, z2, prev, lp, dc, pre, det1, det2;
+  // Low, narrow bells feed nearly cancelling terms back for thousands of
+  // samples. Keep the recurrence in double precision across block restores.
+  double z1, z2;
+  float prev, lp, dc, pre, det1, det2;
 };
 struct State {
   Channel ch[2];
@@ -179,9 +182,9 @@ __attribute__((export_name("process"))) void process(int frames, int count,
         if (k == 6)
           y = soft(y * .86f + .08f) - soft(.08f), y *= 1.17f;
         if (k == 7 || k == 9 || k == 10) {
-          float band = p[8] * x + v.z1;
-          v.z1 = p[9] * x - p[11] * band + v.z2;
-          v.z2 = p[10] * x - p[12] * band;
+          const double band = double(p[8]) * x + v.z1;
+          v.z1 = double(p[9]) * x - p[11] * band + v.z2;
+          v.z2 = double(p[10]) * x - p[12] * band;
           y = x + (band - x) *
                       (k == 10 ? 1 : minf(1, maxf(0, 1 - s.reduction) * 2));
         }

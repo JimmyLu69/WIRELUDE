@@ -206,6 +206,13 @@ export function createFrameTracker(rate: number, createdAtFrame = 0) {
   return { counts, observe }
 }
 
+// Standalone worklet modules need the same clock even in the portable HTML.
+// esbuild can insert __name inside a serialized function in development.
+export const frameTrackerSource = `
+const __name = (f) => f
+const frameTracker = (${createFrameTracker.toString()})
+`
+
 // Flag isolated, large, immediately reversing excursions. This is a digital
 // diagnostic, not proof of a speaker fault. Keep only two samples per channel.
 export function transientCounter() {
@@ -231,16 +238,15 @@ export function transientCounter() {
   }
 }
 const guardProgram = () => `
-const __name = (f) => f
+${frameTrackerSource}
 const createGuard = (${createGuard.toString()})
-const createFrameTracker = (${createFrameTracker.toString()})
 class Guard extends AudioWorkletProcessor {
   constructor(options){
     super()
     this.pairs = [createGuard(sampleRate)]
     this.count = 0
     this.detect=(${transientCounter.toString()})()
-    this.clock = createFrameTracker(sampleRate, options.processorOptions.createdAtFrame)
+    this.clock = frameTracker(sampleRate, options.processorOptions.createdAtFrame)
     this.port.onmessage=({data})=>{
       if(data==='arm'){
        this.capture=[new Float32Array(sampleRate*2),new Float32Array(sampleRate*2)]

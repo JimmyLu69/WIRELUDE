@@ -87,6 +87,14 @@ export class StemStream {
   private slot(t: number) {
     return Math.floor((t / this.duration) * this.count) % this.count
   }
+  private entry = 0
+  // In wide sessions the graph lock for adding and retiring a gain on
+  // every lane can stall the worklet clock. Apply the same 8 ms ramps to
+  // new PCM before sharing. The entry window may begin inside a crossfade.
+  private blend(i: number) {
+    if (!this.wide || this.ctx.sampleRate !== rate || this.count === 1) return ''
+    return i && i !== this.entry ? 'both' : 'tail'
+  }
   private read(i: number) {
     const cached = this.cache.get(i)
     if (cached) {
@@ -96,6 +104,7 @@ export class StemStream {
     const start = this.edge(i),
       end = this.edge(i + 1)
     const frames = Math.min(this.frames, end + 384) - start
+    const blend = this.blend(i)
     const begin = performance.now()
     const found = this.shared?.get(i)
     if (found) this.stats.shared = (this.stats.shared ?? 0) + 1
@@ -118,11 +127,20 @@ export class StemStream {
               if (i === this.count - 1) x[x.length - 1 - k] *= k / 192
             }
           }
+        if (blend)
+          for (let ch = 0; ch < 2; ch++) {
+            const x = b.getChannelData(ch)
+            for (let k = 0; k < 384; k++) {
+              if (blend === 'both') x[k] *= k / 384
+              if (i < this.count - 1) x[end - start + k] *= 1 - k / 384
+            }
+          }
         return b
       })
     const hits = this.slices?.pool.hits
     const pcm =
-      found ?? (this.slices ? this.slices.pool.get(this.slices.key(start, start + frames), render) : render())
+      found ??
+      (this.slices ? this.slices.pool.get(blend + this.slices.key(start, start + frames), render) : render())
     if (this.slices?.pool.hits !== hits) this.stats.reused = (this.stats.reused ?? 0) + 1
     if (!found && this.shared) {
       const group = this.shared
@@ -159,6 +177,7 @@ export class StemStream {
   }
   async prime(pos: number) {
     const i = this.slot(pos)
+    this.entry = i
     const next = (i + 1) % this.count
     // Keep failed reads in the cache until the transport reaches that slot.
     // The scheduler reports each one once and preserves the time of healthy audio.
@@ -218,30 +237,34 @@ export class StemStream {
         this.recovered++
       }
       if (b && t < end) {
+        const blend = this.blend(i)
+        const rampIn = i && t === begin && blend !== 'both'
+        const rampOut = i < this.count - 1 && !blend
         const node = this.ctx.createBufferSource(),
-          g = this.ctx.createGain()
+          g = rampIn || rampOut ? this.ctx.createGain() : undefined
         node.buffer = b
         this.active.add(node)
-        node.connect(g).connect(this.fader)
-        if (i && t === begin) {
+        if (g) node.connect(g).connect(this.fader)
+        else node.connect(this.fader)
+        if (g && rampIn) {
           // A fractional frame may start the source one sample before the
           // automation event. Default unity here doubles that seam sample.
           g.gain.value = 0
           g.gain.setValueAtTime(0, t)
           g.gain.linearRampToValueAtTime(1, t + 0.008)
         }
-        if (i < this.count - 1) {
+        if (g && rampOut) {
           g.gain.setValueAtTime(1, end)
           g.gain.linearRampToValueAtTime(0, end + 0.008)
         }
         const release = () => {
           node.disconnect()
-          g.disconnect()
+          g?.disconnect()
         }
         node.onended = () => {
           this.active.delete(node)
           // Every lane ends at the same seam. These nodes are silent, so
-          // retire them in batches instead of taking 256 graph locks at once.
+          // retire them in batches instead of taking all graph locks at once.
           if (this.wide && !this.dead) setTimeout(release, this.stripe * 5)
           else release()
         }

@@ -8,6 +8,7 @@ registerProcessor('wirelude-rewrite-send', class extends AudioWorkletProcessor {
   }
   constructor(options) {
     super()
+    this.clock = frameTracker(sr, options.processorOptions.createdAtFrame)
     this.id = options.processorOptions.id
     this.graph = options.processorOptions.graph
     this.port.onmessage = () => { this.done = true }
@@ -16,11 +17,12 @@ registerProcessor('wirelude-rewrite-send', class extends AudioWorkletProcessor {
     if (this.done) return false
     const event = loopSpaces.get(this.graph)?.sends?.get(this.id)
     const out = outputs[0][0], levels = values.level
+    const frame = this.clock.observe(currentFrame, out.length)
     for (let i = 0; i < out.length; i++) {
       const base = levels.length === 1 ? levels[0] : levels[i]
       if (this.last !== base) this.target = undefined
       this.last = base
-      if (event && event !== this.event && currentFrame + i >= event.frame) {
+      if (event && event !== this.event && frame + i >= event.frame) {
         this.event = event
         this.target = event.value
         this.value = this.value ?? base
@@ -66,6 +68,7 @@ class LoopKernel extends SignalKernel {
   constructor(options) {
     super(options)
     const { seeds, id, graph, targets, start, offsetSeconds, beatsPerBar } = options.processorOptions
+    this.clock = frameTracker(sr, options.processorOptions.createdAtFrame)
     this.graph = graph
     if (!loopSpaces.has(graph)) loopSpaces.set(graph, new Map())
     this.space = loopSpaces.get(graph)
@@ -151,7 +154,7 @@ class LoopKernel extends SignalKernel {
     }
     return sends
   }
-  send(m, frame = currentFrame) {
+  send(m, frame = Math.max(currentFrame, this.nextFrame ?? 0)) {
     const ids = m.targets || this.targets
     const selected = ids.length
       ? m.all || this.p.all >= 0.5
@@ -190,7 +193,7 @@ class LoopKernel extends SignalKernel {
     }
     if (m.action === 'monitor') {
       return { message: m.before ? 'Monitoring before rewrite.' : 'Monitoring after rewrite.',
-        sends: this.switchSends(m, m.targets || this.targets, currentFrame) }
+        sends: this.switchSends(m, m.targets || this.targets, Math.max(currentFrame, this.nextFrame ?? 0)) }
     }
     if (m.action === 'commit' || m.action === 'match') {
       m.match = m.action === 'match'
@@ -305,6 +308,8 @@ class LoopKernel extends SignalKernel {
     const input = inputs[0],
       output = outputs[0],
       p = this.p
+    const frame = this.clock.observe(currentFrame, output[0].length)
+    this.nextFrame = frame + output[0].length
     const l = input[0],
       r = input[1] || l,
       side = inputs[1]
@@ -331,14 +336,14 @@ class LoopKernel extends SignalKernel {
     const speed = p.rate ?? 1
     const shift = p.pitch ? Math.pow(2, p.pitch / 12) : 1
     for (let i = 0; i < output[0].length; i++) {
-      if (currentFrame + i < this.start) continue
+      if (frame + i < this.start) continue
       if (this.elapsed >= this.changeAt) {
         this.select(this.lastSlot)
         this.changeAt = undefined
       }
       if (this.elapsed >= this.commitAt) {
         try {
-          const result = this.send(this.request || {}, currentFrame + i)
+          const result = this.send(this.request || {}, frame + i)
           if (this.request?.wait) this.port.postMessage({ token: this.request.token, ...result })
         } catch (e) {
           this.port.postMessage({ token: this.request?.token, error: e.message })

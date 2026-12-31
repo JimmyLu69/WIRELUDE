@@ -1,4 +1,4 @@
-import { createFrameTracker } from './output-safety.ts'
+import { frameTrackerSource } from './output-safety.ts'
 import { clockStage } from './stage-clock.ts'
 import { makeStage, stageKinds } from './stage-dsp.ts'
 import { makeSpace, rooms } from './studio-dsp.ts'
@@ -70,8 +70,7 @@ function controls(l: Lane, vca: Lane | undefined, clock: Conductor) {
 // Two fixed banks let us change a live insert without a discontinuity or
 // allocating backing stores in process(). Timing is in render frames.
 const source = `
-const __name = (f) => f
-const frameTracker=(${createFrameTracker.toString()})
+${frameTrackerSource}
 const borrow=(${createKernelPool.toString()})()
 const stageFactory=${makeStage.toString()}
 const roomFactory=${makeSpace.toString()}

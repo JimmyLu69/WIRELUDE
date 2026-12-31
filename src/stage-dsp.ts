@@ -24,6 +24,11 @@ export const stageKinds = [
 ]
 // Pure factory, also embedded in the worklet. Keep all state outside the block loop.
 export type StageSeed = {
+  banks?: Float64Array[]
+  frame?: number
+  randomSeed?: number
+  drift1?: number
+  drift2?: number
   kernel?: Uint8Array
   lines?: Float32Array[]
   pos?: number
@@ -34,14 +39,22 @@ export type SeekStates = WeakMap<import('./production.ts').Processor, StageSeed>
 export function makeStage(sr: number, p: Clocked, seed?: StageSeed) {
   const k = p.kind,
     mix = p.amount
+  // Each effect owns its pre-roll banks. Attach them once when the processor
+  // is built, never allocate or copy histories in the sample loop.
+  let slot = 0
+  function stored(size: number, initial = 0) {
+    if (!seed) return new Float64Array(size).fill(initial)
+    const banks = (seed.banks ??= [])
+    return (banks[slot++] ??= new Float64Array(size).fill(initial))
+  }
   // Stereo-linked spectral dynamics. Recombining the one-pole differences
   // at unity gives the dry input; only bins carrying energy on both sides duck.
   if (k === 'carve') {
     const cuts = [65, 130, 260, 550, 1150, 2800, 7200].map((hz) => 1 - Math.exp((-6.283185 * hz) / sr))
-    const history = new Float64Array(32),
-      control = new Float64Array(8),
-      programme = new Float64Array(8),
-      gain = new Float64Array(8).fill(1)
+    const history = stored(32),
+      control = stored(8),
+      programme = stored(8),
+      gain = stored(8, 1)
     const attack = 1 - Math.exp(-1000 / (sr * (p.attack ?? 6))),
       release = 1 - Math.exp(-1000 / (sr * (p.release ?? 130)))
     const floor = 10 ** ((p.threshold ?? -36) / 20),
@@ -214,7 +227,8 @@ export function makeStage(sr: number, p: Clocked, seed?: StageSeed) {
     }
   }
   if (k === 'nyBus') {
-    let env = 0
+    const envelope = stored(1)
+    let env = envelope[0]
     const a = 1 - Math.exp(-1000 / ((p.attack ?? 4) * sr)),
       r = 1 - Math.exp(-1000 / ((p.release ?? 83) * sr))
     const th = 10 ** ((p.threshold ?? -24) / 20),
@@ -228,17 +242,18 @@ export function makeStage(sr: number, p: Clocked, seed?: StageSeed) {
         L[i] += mix * (Math.tanh(L[i] * g) - L[i])
         R[i] += mix * (Math.tanh(R[i] * g) - R[i])
       }
+      envelope[0] = env
     }
   }
   if (k === 'spectralMatch' || k === 'stereoBands') {
     const widths = k === 'stereoBands'
     const points = widths ? [160, 2700] : [65, 130, 260, 550, 1150, 2800, 7200]
     const coef = points.map((f) => 1 - Math.exp((-6.283 * f) / sr))
-    const memory = Array.from({ length: 4 }, () => new Float64Array(points.length))
-    const scatter = new Float64Array(3)
-    const env = new Float64Array(8),
-      ref = new Float64Array(8),
-      g = new Float64Array(8).fill(1)
+    const memory = Array.from({ length: 4 }, () => stored(points.length))
+    const scatter = stored(3)
+    const env = stored(8),
+      ref = stored(8),
+      g = stored(8, 1)
     const weights = p.bands ?? (widths ? [-10, 1, 4] : [2, 1, -2, -1, 0, 1, 2, 1])
     const depth = p.depth ?? 0.65
     const part = (x: number, j: number, c: number) => {
@@ -427,7 +442,9 @@ export function makeStage(sr: number, p: Clocked, seed?: StageSeed) {
     // follows peaks above both the threshold and their local spectral neighbours.
     const centre = p.frequency ?? 1200,
       q = Math.max(2, p.q ?? 6)
+    const past = stored(4)
     const bands = Array.from({ length: 9 }, (_, j) => {
+      const z = stored(6)
       const hz = centre * 2 ** ((j - 4) / 2)
       const w = (2 * Math.PI * Math.min(sr * 0.45, hz)) / sr
       const a = Math.sin(w) / (2 * q)
@@ -436,22 +453,20 @@ export function makeStage(sr: number, p: Clocked, seed?: StageSeed) {
         b: a / (1 + a),
         c: (2 * Math.cos(w)) / (1 + a),
         d: (1 - a) / (1 + a),
-        yl: 0,
-        zl: 0,
-        yr: 0,
-        zr: 0,
-        energy: 0,
-        cut: 0,
+        state: z,
+        yl: z[0],
+        zl: z[1],
+        yr: z[2],
+        zr: z[3],
+        energy: z[4],
+        cut: z[5],
       }
     })
     const floor = 10 ** ((p.threshold ?? -38) / 10)
     const fast = 1 - Math.exp(-1000 / (sr * (p.attack ?? 8))),
       slow = 1 - Math.exp(-1000 / (sr * (p.release ?? 120)))
     const depth = Math.min(0.9, p.depth ?? 0.72)
-    let x1 = 0,
-      x2 = 0,
-      y1 = 0,
-      y2 = 0
+    let [x1, x2, y1, y2] = past
     return (
       l: Float32Array,
       r: Float32Array,
@@ -490,15 +505,30 @@ export function makeStage(sr: number, p: Clocked, seed?: StageSeed) {
         l[i] -= mix * dl
         r[i] -= mix * dr
       }
+      if (seed) {
+        past[0] = x1
+        past[1] = x2
+        past[2] = y1
+        past[3] = y2
+        for (let j = 0; j < bands.length; j++) {
+          const z = bands[j]
+          z.state[0] = z.yl
+          z.state[1] = z.zl
+          z.state[2] = z.yr
+          z.state[3] = z.zr
+          z.state[4] = z.energy
+          z.state[5] = z.cut
+        }
+      }
     }
   }
-  const low = new Float64Array(2),
-    high = new Float64Array(2),
-    env = new Float64Array(3)
+  const low = stored(2),
+    high = stored(2),
+    env = stored(3)
   const lanes = new Float64Array(6),
     det = new Float64Array(6),
-    kLow = new Float64Array(2),
-    kHigh = new Float64Array(2)
+    kLow = stored(2),
+    kHigh = stored(2)
   const qInv = 1 / (p.q ?? 0.8),
     g = Math.tan((Math.PI * cutoffForDJ()) / sr)
   function cutoffForDJ() {
@@ -518,7 +548,8 @@ export function makeStage(sr: number, p: Clocked, seed?: StageSeed) {
   const grain = Math.max(64, 2 * Math.round((0.036 * sr) / (p.density ?? 1)))
   const maxDelay = Math.ceil(Math.min(8 * sr, Math.max(period, ...(p.periods ?? []).map((x) => x * sr))))
   const ringSize = k === 'grainDelay' ? maxDelay + grain * 6 + 4 : 1
-  const line = [new Float32Array(ringSize), new Float32Array(ringSize)]
+  const line = seed?.lines ?? [new Float32Array(ringSize), new Float32Array(ringSize)]
+  if (seed && k === 'grainDelay') seed.lines = line
   const ratios =
     p.body === 'plate'
       ? [1, 1.59, 2.14, 2.3, 2.65, 3.16]
@@ -529,10 +560,29 @@ export function makeStage(sr: number, p: Clocked, seed?: StageSeed) {
   const pitch = p.grainPitch === undefined ? width : 1 - 2 ** (p.grainPitch / 12)
   let cursor = 0,
     prevTime = -1,
-    randomSeed = 9013,
-    drift1 = 0,
-    drift2 = 0
+    randomSeed = seed?.randomSeed ?? 9013,
+    drift1 = seed?.drift1 ?? 0,
+    drift2 = seed?.drift2 ?? 0
   const random = () => (randomSeed = (Math.imul(randomSeed, 1664525) + 1013904223) | 0) / 2147483648
+  // A bounded seek can start far beyond frame zero. Advance the deterministic
+  // noise generator by composing its steps, without replaying the skipped audio.
+  if (seed?.frame && seed.randomSeed === undefined) {
+    const draws = k === 'grainDelay' ? Math.ceil(seed.frame / (grain / 2)) : 0
+    let skip = k === 'modalBody' && p.exciter === 'air' ? seed.frame * 2 : Math.max(0, draws - 2)
+    let multiplier = 1664525,
+      increment = 1013904223
+    while (skip > 0) {
+      if (skip % 2) randomSeed = (Math.imul(randomSeed, multiplier) + increment) | 0
+      increment = Math.imul(multiplier + 1, increment)
+      multiplier = Math.imul(multiplier, multiplier)
+      skip = Math.floor(skip / 2)
+    }
+    for (let i = Math.max(0, draws - 2); i < draws; i++) {
+      const drift = random() * (p.scatter ?? 0) * grain
+      if (i % 2) drift2 = drift
+      else drift1 = drift
+    }
+  }
   const read = (x: Float32Array, k: number) => {
     const at = (k + ringSize * 8) % ringSize,
       j = Math.floor(at)
@@ -540,8 +590,8 @@ export function makeStage(sr: number, p: Clocked, seed?: StageSeed) {
   }
   const radius = Math.exp(-6.91 / (sr * (p.decay ?? 0.85)))
   const resonances = modes.map((v) => 2 * radius * Math.cos((2 * Math.PI * cutoff * v) / sr))
-  const z1 = new Float64Array(12),
-    z2 = new Float64Array(12)
+  const z1 = stored(12),
+    z2 = stored(12)
   // 4x drive. Low-pass the saturated waveform before decimation. Delay dry by
   // the same 16 sub-samples as the FIR centre.
   const coeff = new Float64Array(33)
@@ -555,7 +605,7 @@ export function makeStage(sr: number, p: Clocked, seed?: StageSeed) {
   }
   const fir = [new Float64Array(64), new Float64Array(64)],
     dry = [new Float64Array(8), new Float64Array(8)]
-  let frame = 0
+  let frame = seed?.frame ?? 0
   const bias = p.cabinet === 'bright' ? 0.24 : p.cabinet === 'closed' ? -0.13 : 0.06
   const dc = Math.tanh(bias)
   return (
@@ -685,6 +735,12 @@ export function makeStage(sr: number, p: Clocked, seed?: StageSeed) {
         l[i] += (left - l[i]) * mix
         r[i] += (right - r[i]) * mix
       }
+    }
+    if (seed) {
+      seed.frame = frame
+      seed.randomSeed = randomSeed
+      seed.drift1 = drift1
+      seed.drift2 = drift2
     }
   }
 }

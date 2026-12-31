@@ -1,3 +1,4 @@
+import { StemStream } from '../src/stream.ts'
 import { reductionTrace, maskingEQ, pairedExcerpt } from '../src/fx-review.ts'
 import { directSong, localPrints, streamSong, LiveSong } from '../src/live-song.ts'
 import { demoProject } from '../src/demo.ts'
@@ -70,7 +71,12 @@ window.runChecks = async () => {
     const live = new LiveSong(ctx, ctx.destination)
     const p = given(1, [lane('violin', [clip(0, 16, [n(0, 69, 15)])]), lane('piano', [])])
     const [voice, silent] = p.production.timeline.lanes
-    const sync = () => live.sync(p, (t) => t / dt, () => true)
+    const sync = () =>
+      live.sync(
+        p,
+        (t) => t / dt,
+        () => true,
+      )
     await sync()
     const calls = []
     // Count only the output gate automation for this graph.
@@ -112,7 +118,16 @@ window.runChecks = async () => {
       audible: rms(b, 0.75, 1.1),
     }
   })
-  for (const kind of ['tapDelay', 'masterDelay', 'compressorDelay', 'masterCompressor'])
+  for (const kind of [
+    'tapDelay',
+    'masterDelay',
+    'compressorDelay',
+    'masterCompressor',
+    'grainDelay',
+    'bandComp',
+    'nyBus',
+    'deRoom',
+  ])
     await test(kind, async () => {
       const l = lane('violin', [clip(0, 112, [n(0, 64, 3), n(4, 67, 2), n(90, 71, 1, 0.35)])])
       l.from = 'lead'
@@ -129,6 +144,13 @@ window.runChecks = async () => {
       if (kind === 'compressorDelay' || kind === 'masterCompressor')
         l.clips[0].notes.splice(2, 0, n(70, 72, 8, 1), n(78, 67, 2, 1), n(82, 72, 2, 0.18))
       if (kind === 'compressorDelay') l.chain = [compressor, delay]
+      if (['grainDelay', 'bandComp', 'nyBus', 'deRoom'].includes(kind)) {
+        l.clips[0].notes.splice(2, 0, n(70, 72, 8, 1), n(78, 67, 2, 1), n(82, 72, 3, 0.18))
+        l.chain =
+          kind === 'grainDelay'
+            ? [{ kind, at: 0.21, amount: 1, depth: 0.35, scatter: 0.8 }]
+            : [{ ...compressor, kind }]
+      }
       const master = kind === 'masterDelay' ? [delay] : kind === 'masterCompressor' ? [compressor] : []
       const p = given(120, [l, ...Array.from({ length: 3 }, () => lane('piano', []))], master)
       const a = await renderSong(given(7, [l], master))
@@ -413,6 +435,87 @@ window.runChecks = async () => {
       )
       return checkBar(given(4, lanes), lanes[0].id, 1, scope)
     })
+  await test('wideSeam', async () => {
+    const l = lane('violin', [clip(0, 96, [n(30, 69, 32)])])
+    const p = given(6, [l, ...Array.from({ length: 15 }, () => lane('piano', []))])
+    p.production.timeline.changes = [{ bar: 3, bpm: 121.2, beats: 4, unit: 4 }]
+    return checkBar(p, l.id, 3, 'master')
+  })
+  await test('pedalReturn', async () => {
+    const l = lane('piano', [clip(0, 208, [n(0, 46, 148), n(152, 47, 3), n(165, 46, 4)])])
+    Object.assign(l, { pedal: 0.6, softPedal: 0.6, touch: 0, noise: 0.4 })
+    const p = given(13, [l])
+    const opts = { lane: l.id, rawLane: true }
+    const full = await renderSong(p, opts)
+    let max = 0
+    const slice = await renderSong(p, {
+      ...opts,
+      window: { start: 18 * R, frames: 2 * R },
+      onVoice: (f) => (max = Math.max(max, f / R)),
+    })
+    return { max, rms: rms(slice, 1, 1.3), ...diff(full, slice, 18 * R) }
+  })
+  await test('narrowBell', async () => {
+    const notes = [
+      n(0, 68, 3),
+      n(150, 65, 9),
+      n(159, 67, 2),
+      n(164, 67, 7),
+      n(172, 68, 4, 0.18),
+      n(178, 70, 1, 0.2),
+    ]
+    const l = lane('cello', [clip(0, 192, notes)])
+    l.chain = [{ kind: 'equalizer', frequency: 55, q: 16, amount: 1, gain: 17 }]
+    const full = await renderSong(given(12, [l]))
+    const ctx = new OfflineAudioContext(2, 3 * R, R)
+    const live = new LiveSong(ctx, ctx.destination)
+    try {
+      const setup = await live.sync(
+        given(120, [l]),
+        () => 168,
+        () => true,
+        2.4,
+      )
+      const audio = await ctx.startRendering()
+      const offset = 21 * R - Math.round(setup.start * R)
+      return {
+        rms: rms(full, 21.09, 22.8),
+        ...diff(full, audio, offset, setup.start + 0.09, setup.start + 1.8),
+      }
+    } finally {
+      live.stop(ctx.currentTime)
+    }
+  })
+  await test('streamBlend', async () => {
+    const l = lane('violin', [clip(0, 144, [n(20, 68, 20), n(44, 63, 14)])])
+    const p = given(9, [l])
+    const run = async (wide) => {
+      const ctx = new OfflineAudioContext(2, 7 * R, R)
+      const stats = { windows: 0, late: 0, errors: 0, cacheHits: 0 }
+      const stream = new StemStream(ctx, p, l.id, 18, stats, undefined, undefined, undefined, wide)
+      await stream.prime(0)
+      await stream.start(ctx.destination, 0, 0, 7)
+      const audio = await ctx.startRendering()
+      stream.stop(ctx.currentTime)
+      if (stats.errors || stats.late) throw Error(JSON.stringify(stats))
+      return audio
+    }
+    const ref = await run(false),
+      wide = await run(true)
+    return { rms: Math.min(rms(ref, 3, 3.008), rms(ref, 6, 6.008)), ...diff(ref, wide) }
+  })
+  await test('pedalHistory', async () => {
+    const notes = Array.from({ length: 24 }, (_, i) => n(i * 3, 50 + (i % 6), 2, 0.88))
+    const l = lane('piano', [clip(0, 96, notes)])
+    l.pedal = 0.95
+    l.resonance = 0.9
+    const p = given(6, [l]),
+      q = structuredClone(p)
+    q.production.timeline.lanes[0].clips[0].notes.push(n(88, 60, 3))
+    const original = await renderSong(p)
+    const updated = await renderSong(q)
+    return { rms: rms(original, 0.2, 2), ...diff(original, updated, 0, 0.05, 8) }
+  })
   for (const source of ['guitar', 'archtop', 'piano'])
     await test('tail_' + source, async () => {
       const l = lane(source, [clip(0, 240, [n(0, 67, 198), n(202, 72, 2)])])

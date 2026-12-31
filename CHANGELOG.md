@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## [2.6.9] - 2026-12-31
+
+**Playback and rendering fixes** · [Web studio](https://wirelude.vercel.app/) · [Verification and limitations / 修复与复测](docs/2.6.9.md)
+
+- Keep loop recording, slow layers, tape, string voices, plug-in requests and latency capture on the delivered sample clock. Reduce graph changes at 128-track window boundaries. Keep raw clock and device counters visible.
+- Keep the piano's sympathetic strings causal. A later key no longer changes an earlier phrase, and the resonators decay through silence before the next note.
+- Reduce feedback rounding in narrow low-frequency EQ bands. Restore filter, dynamics, sidechain and delay history on seek.
+- Keep grain scatter, frozen buffers and air noise in sync across render windows. Align instrument windows to audio blocks.
+- Fix bar comparisons that missed the final window after a tempo change on wide timelines.
+- Respect group and lane mutes when choosing a melody to protect. Independently check insert gain, threshold, ratio, feedback, delay and decay against the requested slot.
+
+仅修复缺陷。此次更新涵盖 Agent 验收、钢琴踏板、跳播、窄带均衡、长曲分段和实时播放。工程格式与 MCP 调用方式保持不变。
+
 ## [2.6.8] - 2026-12-31
 
 **More reliable playback in large sessions.** [Try WIRELUDE](https://wirelude.vercel.app/) · [Fixes and verification](docs/2.6.8.md)
@@ -356,6 +369,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.6.9]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.9
 [2.6.8]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.8
 [2.6.7]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.7
 [2.6.6]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.6

@@ -25,8 +25,14 @@ type Gate = { from: number; to: number; keys?: number[]; part?: string }
 // Only spans with two closed endpoints (or a constant closed edge) are silent.
 // A single zero point on a fade must not hide the following attack.
 export function noteGates(l: Lane, byId: Map<string, Lane>) {
-  const gates: Gate[] = (l.moves ?? []).filter((m) => m.kind === 'mute')
+  const gates: Gate[] = []
   for (let a: Lane | undefined = l; a; a = a.parent ? byId.get(a.parent) : undefined) {
+    for (const m of a.moves ?? []) {
+      if (m.kind !== 'mute' || (a.source === 'group' && m.keys?.length)) continue
+      // Only a mix clip extracts a named part. Instrument and group moves
+      // affect the whole strip, even after its musical role changes.
+      gates.push({ from: m.from, to: m.to, keys: m.keys, part: a.source === 'mix' ? m.part : undefined })
+    }
     for (const points of [a.automation, a.vca ? byId.get(a.vca)?.automation : undefined]) {
       if (!points?.length) continue
       if (!points[0].value && points[0].step > 0) gates.push({ from: 0, to: points[0].step })
