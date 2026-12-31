@@ -1,3 +1,4 @@
+import { themeHandoffs } from './section-theme.ts'
 import { melodyChoice, resolvePart } from './melodic-role.ts'
 import { conductor } from './conductor.ts'
 import type { Project } from './types.ts'
@@ -245,6 +246,7 @@ export function scoreMap(p: Project) {
   const seen = new Map<string, number>()
   // Upper melodic line, one pitch per onset. The same bar boundaries let
   // a candidate be compared with the source even if its phrase breaks move.
+  const themes = themeHandoffs(events, song?.lanes ?? [], summary.length)
   const melodyByBar = summary.map(() => new Map<number, number>())
   for (const event of events) {
     if (event.role !== 'melody' || event.continuation) continue
@@ -277,8 +279,59 @@ export function scoreMap(p: Project) {
     onGridPct: round((100 * grid) / notes),
     mechanical: notes >= 6 && grid / notes > 0.98 && square / notes - (sum / notes) ** 2 < 0.001,
   }))
+  const map = readMusic(events, summary, sections, harmony(pcs), p.bpm, clock, partial || !!audioOnly)
+  const names = new Map<string, string>((song?.lanes ?? p.tracks).map((l) => [l.id, l.name]))
+  const form = map.form.map((s, i) => {
+    const prior = map.form[i - 1]
+    const entering = s.active.filter((id) => !prior?.active.includes(id)).map((id) => names.get(id) ?? id)
+    const leaving =
+      prior?.active.filter((id) => !s.active.includes(id)).map((id) => names.get(id) ?? id) ?? []
+    const line = [...new Set(themes.owners.slice(s.from - 1, s.to).flat())]
+    const handoff = themes.transfers.find((h) => h.bar >= s.from && h.bar <= s.to)
+    const harmony = [
+      ...new Set(map.harmony.slice(s.from - 1, s.to).flatMap((h) => (h.chord ? [h.chord] : []))),
+    ]
+    const movement = map.arc.slice(s.from - 1, s.to)
+    const peak = movement.reduce((a, b) => (a.activity >= b.activity ? a : b))
+    const change = prior ? s.density - prior.density : 0
+    const feature = !s.active.length
+      ? 'rest'
+      : handoff
+        ? 'response'
+        : entering.length
+          ? 'entry'
+          : leaving.length
+            ? 'exit'
+            : harmony.length >= 2
+              ? 'harmony'
+              : change > 0.1
+                ? 'build'
+                : change < -0.1
+                  ? 'release'
+                  : 'continuation'
+    const detail =
+      feature === 'response'
+        ? [(names.get(handoff!.from) ?? handoff!.from) + ' → ' + (names.get(handoff!.to) ?? handoff!.to)]
+        : feature === 'entry'
+          ? entering
+          : feature === 'exit'
+            ? leaving
+            : feature === 'harmony'
+              ? harmony.slice(0, 5)
+              : feature === 'rest'
+                ? []
+                : line.map((id) => names.get(id) ?? id)
+    return {
+      ...s,
+      feature,
+      detail,
+      leadIds: line,
+      peakBar: s.from + movement.indexOf(peak),
+      densityChange: round(change),
+    }
+  })
   return {
-    music: readMusic(events, summary, sections, harmony(pcs), p.bpm, clock, partial || !!audioOnly),
+    music: { ...map, form, themeTransfers: themes.transfers, leadByBar: themes.owners },
     melodySelection: choice,
     declaredKey: p.key,
     inferredKey: harmony(pcs),

@@ -285,8 +285,10 @@ export async function stemZip(stems: Pick<Stem, 'filename' | 'file'>[], compress
   for (const { filename, file } of stems) {
     const name = new TextEncoder().encode(filename)
     let crc = -1
-    const bytes = new Uint8Array(await file.arrayBuffer())
-    for (let i = 0; i < bytes.length; i++) crc = table[(crc ^ bytes[i]) & 255] ^ (crc >>> 8)
+    for (let start = 0; start < file.size; start += 1048576) {
+      const bytes = new Uint8Array(await file.slice(start, start + 1048576).arrayBuffer())
+      for (let i = 0; i < bytes.length; i++) crc = table[(crc ^ bytes[i]) & 255] ^ (crc >>> 8)
+    }
     let payload = file
     if (compress && typeof CompressionStream !== 'undefined') {
       try {

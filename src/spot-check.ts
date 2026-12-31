@@ -1,4 +1,4 @@
-import { LiveSong } from './live-song.ts'
+import { LiveSong, seekHistorySeconds } from './live-song.ts'
 import { renderSong } from './song-render.ts'
 import { conductor } from './conductor.ts'
 import { sourceNotes, type Lane } from './production.ts'
@@ -93,7 +93,11 @@ export async function checkBar(
     const played = await ctx.startRendering()
     const zero = Math.round(setup.start * rate)
     const full = clock.duration <= (stage === 'source' ? 240 : 60)
-    const refStart = full ? 0 : Math.max(0, lo - 12 * rate)
+    const history =
+      stage === 'source'
+        ? 12
+        : Math.max(12, seekHistorySeconds(q.production!.master, q.production!.timeline!.lanes))
+    const refStart = full ? 0 : Math.max(0, lo - Math.ceil(history * rate))
     const ref = await renderSong(q, {
       ...(stage === 'source' ? { lane: id, rawLane: true } : {}),
       window: full ? undefined : { start: refStart, frames: hi - refStart, mix: stage !== 'source' },

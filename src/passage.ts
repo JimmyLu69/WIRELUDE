@@ -35,6 +35,7 @@ export type Passage = {
   heldLanes?: string[]
   answer?: string
   responseEnd?: number
+  protectEnding?: boolean
   preserveCadence?: boolean
   returnHome?: boolean
   targetLane?: string

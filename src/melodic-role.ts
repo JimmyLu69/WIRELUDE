@@ -16,10 +16,26 @@ export function canAssign(l: Lane) {
 // Use an upper line only when its sustained monophony and pitch movement
 // distinguish it from a busier lower part. A high chord pad is not a solo.
 export function melodyChoice(lanes: Lane[]) {
-  const active = audibleLanes(lanes).filter((l) => !l.frozen && canAssign(l))
+  const audible = audibleLanes(lanes).filter(
+    (l) =>
+      !l.frozen &&
+      l.clips.some(
+        (c) =>
+          c.gain > 0 &&
+          !c.samples.length &&
+          (c.notes.some(
+            (n) => n.step < c.offset + c.length / c.stretch && n.step + n.length > c.offset && n.velocity > 0,
+          ) ||
+            (!c.localNotes && !c.notes.length && (!!l.from || ['lead', 'mix', 'pad'].includes(l.source)))),
+      ),
+  )
+  const active = audible.filter(canAssign)
   const manual = active.filter((l) => l.musicalRole === 'melody')
   if (manual.length) return { basis: 'manual', ids: manual.map((l) => l.id) }
-  if (active.length < 2 || lanes.some((l) => l.from === 'lead' || l.source === 'lead' || l.source === 'mix'))
+  if (
+    active.length < 2 ||
+    audible.some((l) => l.from === 'lead' || l.source === 'lead' || l.source === 'mix')
+  )
     return
   const lines = active
     .filter((l) => !l.musicalRole && !l.from)

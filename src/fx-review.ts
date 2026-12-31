@@ -6,6 +6,137 @@ import { validateProject } from './core.ts'
 import type { Project, Edit } from './types.ts'
 import type { Processor } from './production.ts'
 const db = (power: number) => 10 * Math.log10(Math.max(1e-12, power))
+import { melodyChoice, resolvePart } from './melodic-role.ts'
+import { audibleLanes } from './production.ts'
+import { conflicts, fingerprint, type Fingerprint } from './mix-analysis.ts'
+// Measure the *actual* pre/post energy change, including wet mix and makeup.
+// This is a net reduction trace, not a readout of the detector's control voltage.
+export function reductionTrace(before: AudioBuffer, after: AudioBuffer) {
+  const hop = Math.max(1, Math.round(0.025 * before.sampleRate))
+  const stride = Math.max(1, Math.ceil(before.length / (hop * 240)))
+  const values: number[] = []
+  let max = 0,
+    at = 0
+  for (let start = 0, i = 0; start < before.length; start += hop, i++) {
+    let a = 0,
+      b = 0
+    const end = Math.min(before.length, start + hop)
+    for (let ch = 0; ch < 2; ch++) {
+      const x = before.getChannelData(ch),
+        y = after.getChannelData(ch)
+      for (let j = start; j < end; j++) {
+        a += x[j] * x[j]
+        b += y[j] * y[j]
+      }
+    }
+    const d =
+      a / (2 * (end - start)) > 1e-8 ? Math.max(0, Math.min(96, 10 * Math.log10(a / Math.max(b, 1e-16)))) : 0
+    if (d > max) {
+      max = d
+      at = start / before.sampleRate
+    }
+    const k = Math.floor(i / stride)
+    values[k] = Math.max(values[k] ?? 0, Math.round(d * 100) / 100)
+  }
+  return { max, at, values, seconds: (stride * hop) / before.sampleRate }
+}
+export function pairedExcerpt(pair: {
+  dry: AudioBuffer
+  wet: AudioBuffer
+  reduction: ReturnType<typeof reductionTrace>
+}) {
+  const { dry, wet, reduction } = pair,
+    rate = dry.sampleRate
+  const size = Math.min(dry.length, rate * 4)
+  let anchor = reduction.at * rate
+  if (!anchor) {
+    const x = dry.getChannelData(0)
+    let peak = 0
+    for (let j = 0; j < x.length; j += 8)
+      if (Math.abs(x[j]) > peak) {
+        peak = Math.abs(x[j])
+        anchor = j
+      }
+  }
+  const from = Math.min(dry.length - size, Math.max(0, Math.round(anchor - size * 0.35)))
+  const out = new AudioBuffer({ numberOfChannels: 2, sampleRate: rate, length: size * 2 })
+  for (const [k, b] of [dry, wet].entries())
+    for (let c = 0; c < 2; c++) {
+      const x = b.getChannelData(c),
+        y = out.getChannelData(c)
+      for (let i = 0; i < size; i++)
+        y[k * size + i] = x[from + i] * Math.min(1, i / (rate * 0.008), (size - 1 - i) / (rate * 0.008))
+    }
+  return out
+}
+export async function maskingEQ(p: Project) {
+  const production = structuredClone(p.production)
+  if (!production?.timeline) throw Error('Choose separate instrument lanes')
+  const lanes = production.timeline.lanes
+  const choice = melodyChoice(lanes)
+  const records = new Map<string, Fingerprint>()
+  const audible = audibleLanes(lanes).filter((l) => l.source !== 'mix')
+  const role = (id: string) =>
+    resolvePart(
+      lanes.find((l) => l.id === id)!,
+      choice,
+    )
+  const eligible = new Set(
+    audible
+      .toSorted((a, b) => +(role(b.id) === 'lead') - +(role(a.id) === 'lead'))
+      .slice(0, 16)
+      .map((l) => l.id),
+  )
+  await renderSong(p, {
+    onLane: (l, b) => {
+      if (eligible.has(l.id)) records.set(l.id, fingerprint(b))
+    },
+  })
+  for (const hit of conflicts(records)) {
+    const owner =
+      [hit.a, hit.b].find((id) => role(id) === 'lead') ?? [hit.a, hit.b].find((id) => role(id) === 'drums')
+    if (!owner) continue
+    const target = lanes.find((l) => l.id === (owner === hit.a ? hit.b : hit.a))!
+    if (
+      target.locked ||
+      target.frozen ||
+      role(target.id) === 'lead' ||
+      target.chain.length >= 24 ||
+      hit.overlapPct < 2 ||
+      target.chain.some((f) => f.kind === 'dynamicEq' && f.key === owner && !f.bypass)
+    )
+      continue
+    const hz = Math.max(40, Math.min(16000, Math.round(hit.hz)))
+    const fx: Processor = {
+      kind: 'dynamicEq',
+      frequency: hz,
+      q: 1.5,
+      gain: -Math.min(5, 1.5 + hit.overlapPct * 0.06),
+      threshold: Math.max(-60, Math.min(-12, hit.sharedDb - 4)),
+      ratio: 3,
+      attack: 7,
+      release: 160,
+      amount: 0.82,
+      key: owner,
+    }
+    target.chain.push(fx)
+    try {
+      validateProject({ ...p, production })
+    } catch {
+      target.chain.pop()
+      continue
+    }
+    return {
+      hit,
+      target: target.name,
+      detector: lanes.find((l) => l.id === owner)!.name,
+      fx,
+      edits: [{ op: 'production', value: production }] as Edit[],
+    }
+  }
+  throw Error('No untreated simultaneous masking found on an editable backing lane')
+}
+
 function level(b: AudioBuffer) {
   let energy = 0,
     peak = 0
@@ -27,7 +158,8 @@ export function ducking(p: Project) {
     ['bass', 'drums'],
     ['pad', 'lead'],
   ]) {
-    const role = (l: (typeof lanes)[number]) => l.from ?? l.source
+    const choice = melodyChoice(lanes)
+    const role = (l: (typeof lanes)[number]) => resolvePart(l, choice)
     const source = lanes.find((l) => role(l) === key && !l.mute && l.volume > 0)
     if (!source) continue
     for (const l of lanes) {
@@ -125,6 +257,7 @@ export function spectrum(b: AudioBuffer) {
   return Array.from(energy, (n) => db(n / (b.length * b.numberOfChannels)))
 }
 function matched(a: AudioBuffer, b: AudioBuffer, k: AudioBuffer) {
+  const reduction = reductionTrace(a, b)
   const input = spectrum(a),
     output = spectrum(b),
     key = k === a ? input : spectrum(k)
@@ -150,7 +283,7 @@ function matched(a: AudioBuffer, b: AudioBuffer, k: AudioBuffer) {
       for (let i = 0; i < y.length; i++) y[i] *= gain
     }
   }
-  return { bands, dry: a, wet: b, key: k, gainDb: 20 * Math.log10(gains[1] / gains[0]) }
+  return { reduction, bands, dry: a, wet: b, key: k, gainDb: 20 * Math.log10(gains[1] / gains[0]) }
 }
 export function differenceSignal(pair: { dry: AudioBuffer; wet: AudioBuffer; gainDb: number }) {
   const b = clone(pair.wet)

@@ -110,16 +110,20 @@ export function playability(p: Project) {
       if (
         guitar &&
         ['slide', 'hammer', 'pull'].includes(n.style) &&
-        (!i || frets[i]?.string !== frets[i - 1]?.string)
+        (!i ||
+          frets[i]?.string !== frets[i - 1]?.string ||
+          (n.style === 'hammer' && n.pitch <= events[i - 1].pitch) ||
+          (n.style === 'pull' && n.pitch >= events[i - 1].pitch))
       )
         technique++
       if (wind) {
         const t = clock.at(n.step),
           end = clock.at(n.step + n.length)
         if (t - last > breathGap) start = t
-        if (end - start > (l.breathSeconds ?? 6)) {
-          breath++
-          start = end
+        if (end - start > (l.breathSeconds ?? 6) + 1e-6) {
+          const units = Math.ceil((end - start - 1e-6) / (l.breathSeconds ?? 6)) - 1
+          breath += units
+          start += units * (l.breathSeconds ?? 6)
         }
         if (last > t + 0.05) technique++
         last = Math.max(last, end)

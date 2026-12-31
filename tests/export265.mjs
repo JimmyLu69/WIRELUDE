@@ -51,7 +51,7 @@ try {
   )
   const progress = []
   const result = await client.callTool(
-    { name: 'wirelude_render', arguments: { revision: r, game: { introBars: 1, tailSeconds: 2 } } },
+    { name: 'wirelude_render', arguments: { revision: r, game: { bars: 2, introBars: 1, tailSeconds: 2 } } },
     undefined,
     { onprogress: (x) => progress.push(x.progress) },
   )
@@ -66,6 +66,10 @@ try {
   assert.equal(m.layers.length, 3)
   assert.equal(files['loop0.wav'].length, 44 + 6 * 122880)
   assert.match(new TextDecoder().decode(files['UnrealCues.csv']), /layer0,2.56,2.56/)
+  assert.equal(files['sequence0.wav'].length, 44 + 6 * (245760 + 122880))
+  assert.equal(m.sequenceLoopStartFrame, 245760)
+  assert.equal(m.sequenceLoopEndFrameExclusive, 368640)
+  assert.match(new TextDecoder().decode(files['UnrealCues.csv']), /sequence0,5.12,2.56/)
   assert(files['WireludeScore.cs'] && files['wirelude_score.gd'])
   assert.equal(progress.at(-1), 100)
   assert.equal(JSON.parse((await cli('read')).stdout).revision, r)

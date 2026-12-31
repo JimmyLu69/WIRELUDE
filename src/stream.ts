@@ -31,6 +31,15 @@ export class StemStream {
   private stagger = ((stripe++ * 53) % 128) * 0.003
   private scheduledUntil = 0
   private extra = false
+  private leadSeconds() {
+    // Keep render jitter in the prefetch budget even after a few fast hits.
+    const recent = this.times.slice(-16).sort((a, b) => a - b)
+    const p95 = (recent[Math.ceil(0.95 * recent.length) - 1] ?? 0) / 1000
+    return Math.min(
+      2.75,
+      this.stagger + Math.max(this.extra ? 1.85 : 0.85, this.cost * 2 + 0.6, p95 * 1.4 + 0.35),
+    )
+  }
   private stableWindows = 0
   private maxSourceFrames = 0
   metrics() {
@@ -47,6 +56,7 @@ export class StemStream {
       recovered: this.recovered,
       prepare: this.extra ? 2 : 1,
       cached: this.cache.size,
+      targetMs: Math.round(1000 * this.leadSeconds()),
       aheadMs: Math.max(0, Math.round(1000 * (this.scheduledUntil - this.ctx.currentTime))),
       bytes: Math.min(this.frames, Math.ceil(this.frames / this.count) + 384) * 8 * this.cache.size,
       stepSeconds: this.cursor,
@@ -246,13 +256,7 @@ export class StemStream {
       }
       this.timer = setTimeout(
         () => void this.schedule(next, end),
-        Math.max(
-          0,
-          (end -
-            this.ctx.currentTime -
-            Math.min(2.75, this.stagger + Math.max(this.extra ? 1.85 : 0.85, this.cost * 2 + 0.6))) *
-            1000,
-        ),
+        Math.max(0, (end - this.ctx.currentTime - this.leadSeconds()) * 1000),
       )
     } catch (err) {
       if (!this.dead) {

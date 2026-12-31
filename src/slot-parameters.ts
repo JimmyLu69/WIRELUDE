@@ -48,11 +48,11 @@ export function parseSettings(text: string) {
   const specs: [Param, string, string, number, number][] = [
     ['gain', 'gain|增益', 'db|分贝', -18, 18],
     ['threshold', 'threshold|阈值|閾值', 'db|分贝', -70, 0],
-    ['attack', 'attack|起音', 'ms|毫秒', 0.1, 250],
-    ['release', 'release|释放|釋放', 'ms|毫秒', 1, 2000],
+    ['attack', 'attack|起音', 'ms|毫秒|s|秒', 0.1, 250],
+    ['release', 'release|释放|釋放', 'ms|毫秒|s|秒', 1, 2000],
     ['frequency', 'frequency|freq|频率|頻率|中心频率', 'khz|hz|千赫兹|赫兹', 20, 18000],
-    ['q', '\\bq\\b|品质因数', '', 0.15, 18],
-    ['ratio', 'ratio|压缩比', '(?::1)?', 1, 30],
+    ['q', '\\bq(?:值)?|品质因数', '', 0.15, 18],
+    ['ratio', 'ratio|压缩比', '(?:[:：]\\s*\\d+(?:\\.\\d+)?)?', 1, 30],
     ['at', 'delay time|delay|延迟时间|延迟', 'ms|毫秒|s|秒', 0.001, 2],
     ['decay', 'decay|衰减时间', 'ms|毫秒|s|秒', 0.1, 12],
     ['depth', 'depth|深度|feedback|反馈', '%', 0, 1],
@@ -67,10 +67,24 @@ export function parseSettings(text: string) {
       'gi',
     )
     const hits = [...text.matchAll(re)]
-    if (!hits.length) continue
+    if (!hits.length) {
+      if (
+        new RegExp('(?:' + pattern + ')\\s*(?:to|at|=|设为|调到|设置为|为)?\\s*[+\\-−]?\\d', 'i').test(text)
+      )
+        throw Error('Specify ' + field + ' in ' + units[field])
+      continue
+    }
     const [_, raw, u] = hits[0]
+    const rest = text.slice(hits[0].index! + hits[0][0].length)
+    if ((field === 'ratio' && /^\s*[:：]/.test(rest)) || (/^[a-z%]/i.test(rest) && !/\s$/.test(hits[0][0])))
+      throw Error('Invalid ' + field + ' unit')
     const n =
       Number(raw.replace('−', '-')) *
+      (field === 'ratio' && u
+        ? 1 / Number(u.slice(1).trim())
+        : /^(attack|release)$/.test(field) && /^(s|秒)$/i.test(u)
+          ? 1000
+          : 1) *
       (/^(?:k|千)/i.test(u)
         ? 1000
         : /^(?:at|decay)$/.test(field) && /ms|毫秒/i.test(u)

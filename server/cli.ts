@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { playback, readSession, writeSession } from './client.ts'
+import { playback, readSession, writeSession, request } from './client.ts'
 
 const usage = `node --import tsx server/cli.ts <command>
   compare <revision>                    Compare current draft with committed mix
@@ -15,7 +15,7 @@ const usage = `node --import tsx server/cli.ts <command>
   listen <revision> [--propose|--preview|--compare] [--export] [--target -16] [--ceiling -1.5] [--passes 0..3] [--focus bass]
                                        Measure, adjust and re-render. No session writes without --propose.
   timeline [bars]                       Empty band timeline as a production edit (1–1024 bars, default 8)
-  render <revision> [preview] [--game] [--intro 2] [--tail 4] [--out folder]
+  render <revision> [preview] [--game] [--bars 40] [--intro 2] [--tail 4] [--out folder]
                                        WAV with levels, or game ZIP. Intro in bars, tail in seconds.
 
 edits = a JSON array, its file path, or - for stdin. Pattern steps 0–127. Timeline in sixteenths up to 16384 steps in 4/4, subject to a 20-minute limit.
@@ -68,7 +68,30 @@ async function main([command, arg, data, ...rest]: string[]) {
         budget > 8
       )
         throw Error(usage)
-      return (await import('./render.ts')).analyzeStudio(revision, 'music', { goal, budget })
+      const start = Date.now()
+      const progress = setInterval(
+        () => console.error('Analyzing audio · ' + Math.round((Date.now() - start) / 1000) + 's'),
+        5000,
+      )
+      try {
+        const result = budget
+          ? await (await import('./render.ts')).analyzeStudio(revision, 'music', { goal, budget })
+          : await request<object>('score-report', { revision, goal })
+              .then((r) => ({ revision, ...r }))
+              .catch(async (e) => {
+                if (!/personal samples|Not found/i.test(e.message)) throw e
+                return (await import('./render.ts')).analyzeStudio(revision, 'music', { goal, budget })
+              })
+        console.error(
+          '100% Analysis complete · ' +
+            (Date.now() - start) +
+            ' ms' +
+            ('analysisCache' in result ? ' · ' + result.analysisCache : ''),
+        )
+        return result
+      } finally {
+        clearInterval(progress)
+      }
     }
     case 'listen': {
       const opts: Record<string, unknown> = { revision }
@@ -95,7 +118,7 @@ async function main([command, arg, data, ...rest]: string[]) {
     }
     case 'render': {
       const flags = data == null ? [] : [data, ...rest]
-      const game: { introBars?: number; tailSeconds?: number } = {}
+      const game: { bars?: number; introBars?: number; tailSeconds?: number } = {}
       let zip = false,
         out: string | undefined,
         preview = false
@@ -104,11 +127,12 @@ async function main([command, arg, data, ...rest]: string[]) {
         if (f === 'preview' || f === '--preview') preview = true
         else if (f === '--game') zip = true
         else if (f === '--out' && flags[0]) out = flags.shift()
+        else if (f === '--bars' && flags.length) game.bars = Number(flags.shift())
         else if (f === '--intro' && flags.length) game.introBars = Number(flags.shift())
         else if (f === '--tail' && flags.length) game.tailSeconds = Number(flags.shift())
         else throw Error(usage)
       }
-      if (!zip && Object.keys(game).length) throw Error('Use --game with --intro or --tail')
+      if (!zip && Object.keys(game).length) throw Error('Use --game with --bars, --intro or --tail')
       return (await import('./render.ts')).bounce(revision, preview, {
         game: zip ? game : undefined,
         out,

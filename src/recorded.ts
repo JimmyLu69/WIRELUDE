@@ -119,7 +119,10 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
         osc.start(when)
         osc.stop(when + gate + 0.08)
       }
-      const level = 10 ** ((h.trimDb ?? 0) / 20) * gain * 0.54 * v ** 0.84
+      const touch = lane.touch ?? 0
+      const attackGain = kit && mic === 'overhead' ? 1 + touch * (h.limb ?? 0) * 0.037 : 1
+      const releaseGain = off && piano ? 1 - touch * 0.65 * (h.pedal ?? 0) : 1
+      const level = 10 ** ((h.trimDb ?? 0) / 20) * gain * 0.54 * v ** 0.84 * attackGain * releaseGain
       amp.gain.value = kit && mic === 'overhead' && lane.phaseFlip ? -level : level
       if (
         !kit &&
@@ -132,7 +135,12 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
         const ramp = style === 'hammer' ? 0.009 : style === 'pull' ? 0.016 : style === 'slide' ? 0.035 : 0.024
         amp.gain.linearRampToValueAtTime(level, when + Math.min(gate * 0.35, ramp))
       }
-      if (!off) amp.gain.setTargetAtTime(0, when + gate, style === 'mute' ? 0.013 : piano ? 0.086 : 0.044)
+      if (!off)
+        amp.gain.setTargetAtTime(
+          0,
+          when + gate,
+          style === 'mute' ? 0.013 : piano ? 0.086 + touch * 0.075 * (h.pedal ?? 0) ** 2 : 0.044,
+        )
       if (kit && (root === 44 || root === 46)) hats.push(amp)
       if (!off && ((piano && lane.softPedal) || (!kit && !piano && (lane.palm || lane.pickPoint != null)))) {
         const eq = ctx.createBiquadFilter()
@@ -187,7 +195,11 @@ export async function recordedPlayer(ctx: OfflineAudioContext, lane: Lane, desti
     }
     if (kit) {
       play('close', lane.closeMic ?? 1)
-      play('overhead', (lane.overhead ?? 0.45) + 0.2 * (lane.bleed ?? 0.12))
+      play(
+        'overhead',
+        (lane.overhead ?? 0.45) +
+          (0.2 + (lane.touch ?? 0) * (root >= 42 ? 0.12 : 0.035)) * (lane.bleed ?? 0.12),
+      )
     } else if (piano) {
       const position = h.pedal ?? lane.pedal
       play('dry', Math.sqrt(1 - position))

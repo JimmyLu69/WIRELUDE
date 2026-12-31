@@ -105,6 +105,10 @@ export function scopedClauses(raw: string) {
     )
     let prefix = ''
     return clauses.map((s) => {
+      if (
+        /^(?:最后|最後)[\d一二两三四五六七八]+拍|^(?:leave|keep) (?:the )?(?:last|final) \w+ beats?/i.test(s)
+      )
+        return s
       const relative = s.match(
         /^(?:in\s+|only\s+|只在|在)?((?:(?:the\s+)?(?:first|last|final)\s+(?:[\da-z]+\s+)?bars?\b|(?:最后|最後|开头|開頭|前|后|後)\s*[\d一二三四五六七八九十两兩]*\s*小[节節]|第[\d一二三四五六七八九十两兩]+小[节節](?:[、和与及]第?[\d一二三四五六七八九十两兩]+小[节節])+|bars?\s+\d+(?:\s+(?:and|&)\s+(?:bar\s+)?\d+)+))/i,
       )
@@ -150,6 +154,7 @@ export function mixRequest(s: string): Passage['mixer'] {
   const level = s.match(/(\d+(?:\.\d+)?)\s*%/)
   const amount = Number(level?.[1] ?? 0) / 100
   const absoluteWidth =
+    !/\bby\s*[\d.]+\s*%/i.test(s) &&
     /立体声宽度|\bstereo width\b/i.test(s) &&
     /(?:设为|设置为|设成|调到|设到|調到|为|\bto\b|\bat\b|\bset\b|\bmake\b|width\s*\d)/i.test(s)
   if (amount > (absoluteWidth ? 2 : 1)) throw Error('Use 0–100%')

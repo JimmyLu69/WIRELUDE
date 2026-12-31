@@ -1822,12 +1822,14 @@ if (portable && location.hash === '#render') {
       let blob: Blob
       let summary = {}
       if (game) {
-        const pack = await gameLayers(p, { ...game, progress })
+        const pack = await gameLayers(p, { ...game, archive: true, progress })
         blob = await exportGame(pack, defaultMatrix, 0.25, false)
         summary = {
           layers: pack.layers.length,
+          seconds: pack.plan.duration,
+          bars: pack.plan.bars.length,
           loopStartFrame: pack.loopStartFrame,
-          loopEndFrameExclusive: pack.buffers[0].length,
+          loopEndFrameExclusive: pack.frames,
           tailSeconds: pack.tailSeconds,
           signalPath: 'Before group and master processing',
         }

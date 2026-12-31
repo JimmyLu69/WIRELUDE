@@ -269,11 +269,27 @@ export function auditPlan(p: Project, plan: Passage[], rows: ReturnType<typeof n
   const clock = conductor(p.production?.timeline ?? { bars: p.patch?.bars ?? 8 }, p.bpm)
   const guarded = new Set(plan.flatMap((o) => o.protectedBars ?? []))
   const choice = melodyChoice(p.production?.timeline?.lanes ?? [])
+  const owners = plan.some((o) => o.preserveMelody || o.exclude?.includes('lead'))
+    ? scoreMap(p).music.leadByBar
+    : undefined
   const offending = rows.filter((r) => {
     const lane = p.production?.timeline?.lanes.find((l) => l.id === r.lane)
     const role = r.track !== 'project' ? r.track : lane ? resolvePart(lane, choice) : r.track
     if (r.lane && plan.some((o) => o.heldLanes?.includes(r.lane!))) return true
     const bar = r.step == null ? undefined : clock.barAt(r.step) + 1
+    if (
+      owners &&
+      bar != null &&
+      r.lane &&
+      owners[bar - 1]?.includes(r.lane) &&
+      plan.some(
+        (o) =>
+          (o.preserveMelody || o.exclude?.includes('lead')) &&
+          r.step! >= (o.from ?? 0) &&
+          r.step! < (o.to ?? Infinity),
+      )
+    )
+      return true
     if (r.mixMove) {
       const m = r.mixMove
       if (
@@ -317,7 +333,7 @@ export function auditPlan(p: Project, plan: Passage[], rows: ReturnType<typeof n
     return !plan.some(
       (o) =>
         r.step! >= (o.from ?? 0) - 1e-6 &&
-        r.step! < (o.to ?? Infinity) &&
+        r.step! < ((o.protectEnding ? o.responseEnd : undefined) ?? o.to ?? Infinity) &&
         (!o.targetLane || o.targetLane === r.lane) &&
         !!r.mixMove === !!o.mixer &&
         (!o.parts?.length || o.parts.some((part) => part === role)) &&
@@ -356,7 +372,8 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
   const repeat = text.match(/前\s*([\d一二三四五六七八九十两兩]+)\s*小[节節]|first\s+([\da-z]+)\s+bars?/i)
   const heldLanes = new Set<string>()
   let preserveCadence = false
-  let lastBeats = 0
+  let lastBeats = 0,
+    protectEnding = false
   const raw = normalizeRanges(
     normalizeBrief(text, score.sections.length, barCount).replace(
       /half (?:a )?bar before bar (\d+)/gi,
@@ -391,6 +408,8 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
       /^(?:最后|最後)([\d一二两三四五六七八]+)拍(?:留白|不动|保留)$|^(?:leave|keep) (?:the )?(?:last|final) (\w+) beats? (?:empty|clear|unchanged|free)$/i,
     )
     if (ending) {
+      if (lastBeats) throw Error('Specify one ending instruction')
+      protectEnding = /不动|保留|unchanged/i.test(phrase)
       lastBeats = barCount(ending[1] ?? ending[2])
       if (lastBeats < 1) throw Error('Choose the number of final beats')
       continue
@@ -600,6 +619,7 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
           if (limit < bar.start || limit <= (range.from ?? 0))
             throw Error('Leave fewer beats in the response')
           o.responseEnd = limit
+          o.protectEnding = protectEnding
         }
         heldLanes.add(o.answer)
       }

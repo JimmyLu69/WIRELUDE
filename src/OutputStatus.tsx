@@ -174,7 +174,9 @@ export function OutputStatus({ engine }: { engine: Engine }) {
             {engine.performanceLog().racks.map((row) => (
               <div key={row.id}>
                 <small>
-                  {row.name} · {row.budgetPct}% · {row.frozen ? '❄ ' : ''}
+                  {row.warning && <strong role="status">⚠ {row.warning.toUpperCase()} </strong>}
+                  {row.name} · {row.budgetPct}% · {row.mean.toFixed(2)} ms · FX {row.latency} · ↶{' '}
+                  {row.preRoll.toFixed(1)} s · {row.frozen ? '❄ ' : ''}
                   {row.id !== 'Master' && !row.frozen && (
                     <button
                       aria-pressed={row.pinned}
@@ -188,8 +190,8 @@ export function OutputStatus({ engine }: { engine: Engine }) {
                       {' '}
                       · PCM p95 {row.window.p95.toFixed(1)} / p99 {row.window.p99.toFixed(1)} ms · Δ{' '}
                       {row.window.margin?.toFixed(0) ?? '—'} ms · +{row.window.prepare} · ⚠{' '}
-                      {row.window.errors} ↻ {row.window.recovered} · +{row.window.aheadMs} ms ·{' '}
-                      {(row.window.bytes / 1048576).toFixed(1)}
+                      {row.window.errors} ↻ {row.window.recovered} · +{row.window.aheadMs} /{' '}
+                      {row.window.targetMs} ms · {(row.window.bytes / 1048576).toFixed(1)}
                       {' MiB · PCM ≤ '}
                       {row.window.maxSourceSeconds.toFixed(2)} s /{' '}
                       {(row.window.maxSourceBytes / 1048576).toFixed(1)} MiB{' '}

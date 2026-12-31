@@ -6,6 +6,8 @@ import {
   insertList,
   soloMove,
   inspectInserts,
+  maskingEQ,
+  pairedExcerpt,
   ducking,
   compensate,
   printCheck,
@@ -36,6 +38,29 @@ export function InsertDesk({ p, run, stage, listen }: DeskProps) {
         {w('Insert comparison', '效果器对比')} · {w('Export check', '导出检查')}
       </summary>
       <div className="wl-row">
+        <button
+          onClick={() =>
+            run(async () => {
+              const m = await maskingEQ(p)
+              await stage(
+                m.edits,
+                (
+                  'Dynamic EQ · ' +
+                  m.detector +
+                  ' → ' +
+                  m.target +
+                  ' · ' +
+                  m.fx.frequency +
+                  ' Hz @ ' +
+                  m.hit.seconds.toFixed(2) +
+                  ' s'
+                ).slice(0, 78),
+              )
+            })
+          }
+        >
+          {w('Locate masking & preview EQ', '定位遮蔽并试听动态 EQ')}
+        </button>
         <button
           onClick={() =>
             run(async () => {
@@ -203,6 +228,7 @@ export function InsertDesk({ p, run, stage, listen }: DeskProps) {
           </div>
           {pair && (
             <div className="wl-row">
+              <button onClick={() => listen(pairedExcerpt(pair))}>{w('Play A then B', '连续听 A/B')}</button>
               <button onClick={() => listen(pair.dry)}>A · {w('Dry', '干声')}</button>
               <button onClick={() => listen(pair.wet)}>B · {w('Matched', '等响')}</button>
               <button onClick={() => listen(differenceSignal(pair))}>Δ · B − A</button>
@@ -246,6 +272,30 @@ export function InsertDesk({ p, run, stage, listen }: DeskProps) {
                 )
               })}
             </svg>
+          )}
+          {pair && (
+            <div>
+              <small>
+                {w('Net gain reduction', '净增益衰减')} · {pair.reduction.max.toFixed(2)} {'dB @'}{' '}
+                {pair.reduction.at.toFixed(2)} {'s · 25 ms RMS'}
+              </small>
+              <svg viewBox="0 0 360 50" width="100%" role="img" aria-label="Net gain reduction">
+                <path d="M0 3H360M0 25H360M0 47H360" stroke="currentColor" opacity=".18" />
+                <polyline
+                  fill="none"
+                  stroke="var(--blue)"
+                  strokeWidth="1.8"
+                  points={pair.reduction.values
+                    .map(
+                      (v, i, a) =>
+                        (i * 360) / Math.max(1, a.length - 1) +
+                        ',' +
+                        (3 + (44 * v) / Math.max(6, pair.reduction.max)),
+                    )
+                    .join(' ')}
+                />
+              </svg>
+            </div>
           )}
           {info?.list.map((f) => (
             <small key={f.id + '/' + f.i}>

@@ -239,6 +239,7 @@ export function bank(ctx: BaseAudioContext, level: number, param = 'level') {
     }
     held.add(update)
     play(cents, t, t + duration, undefined, () => {
+      if (offline && 'length' in ctx && Number(ctx.length) > ctx.sampleRate * 10) shaper.disconnect()
       held.delete(update)
       animating.delete(animate)
       if (!animating.size) {

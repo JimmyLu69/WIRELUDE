@@ -1,4 +1,4 @@
-import { gestureCurve, takeOrdinal } from './types.ts'
+import { gestureCurve, sustainOffset, takeOrdinal } from './types.ts'
 import { renderPack } from './packs.ts'
 import { recordedPlayer } from './recorded.ts'
 import {
@@ -232,15 +232,63 @@ export function acousticTrace(notes: PerformanceNote[], lane: Lane, dt: number, 
     })
   })
 }
+// Static sustained bows can be sought by advancing sample phase. Dynamic
+// bends and overlaps keep the complete envelope instead.
+export function seekBow(l: Lane, n: Pick<PerformanceNote, 'style' | 'expression'>) {
+  return (
+    ['violin', 'strings', 'cello'].includes(l.source) &&
+    !l.bank &&
+    !l.pack &&
+    !l.releaseSample &&
+    !l.voiceMode &&
+    !l.voiceOffsets &&
+    !l.polyphony &&
+    !l.touch &&
+    !l.glideMs &&
+    !n.expression?.length &&
+    (l.ensemble ?? 1) === 1 &&
+    ['natural', 'sustain'].includes(n.style ?? l.style)
+  )
+}
 export const breathGap = 0.18
 export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
   let seed = 3457,
     slot = 0,
     previous = -1
   const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) | 0) / 2147483648
-  const sorted = notes.toSorted((a, b) => a.step - b.step || a.pitch - b.pitch)
+  let sorted = notes.toSorted((a, b) => a.step - b.step || a.pitch - b.pitch)
   const strings = ['guitar', 'electricBass', 'archtop', 'pickedbass'].includes(lane.source)
   const wind = ['pipe', 'winds', 'clarinet', 'trumpet', 'shakuhachi', 'dizi'].includes(lane.source)
+  const automaticBreaths = new Set<PerformanceNote>()
+  if (wind) {
+    const max = (lane.breathSeconds ?? 6) / dt
+    let start = -Infinity,
+      last = -Infinity,
+      events = 0
+    sorted = sorted.flatMap((note) => {
+      if ((note.step - last) * dt > breathGap || note.step >= start + max - 1e-6) start = note.step
+      const end = note.step + note.length
+      last = end
+      if (end <= start + max + 1e-6) return [note]
+      const parts: PerformanceNote[] = []
+      for (let at = note.step; at < end - 1e-6;) {
+        if (++events > 16384) throw Error('Split long wind phrases into separate clips')
+        if (at >= start + max - 1e-6) start = at
+        const to = Math.min(end, start + max)
+        parts.push({
+          ...note,
+          step: at,
+          length: to - at,
+          ...(note.expression
+            ? { expression: curveFrom(note.expression, at - note.step)?.filter((x) => x.at <= to - at) }
+            : {}),
+        })
+        if (at > note.step) automaticBreaths.add(parts.at(-1)!)
+        at = to
+      }
+      return parts
+    })
+  }
   const positions = strings
     ? fingering(
         sorted.map((n) => ({ ...n, style: n.style ?? lane.style })),
@@ -310,8 +358,8 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
     )
     const last = sorted[i - 1]
     const gap = last ? (n.step - last.step - last.length) * dt : Infinity
-    const inhale = wind && (gap > breathGap || t - breathStart >= (lane.breathSeconds ?? 6))
-    if (inhale) breathStart = t
+    const inhale = wind && (gap > breathGap || n.step * dt - breathStart >= (lane.breathSeconds ?? 6) - 1e-6)
+    if (inhale) breathStart = n.step * dt
     const piano = lane.source === 'piano' || lane.source === 'feltkeys'
     if (piano || lane.source === 'modalKeys') v *= 1 - 0.36 * (lane.softPedal ?? 0)
     if (strings) {
@@ -338,6 +386,16 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
     if (!slur && slot === 0) bow++
     const fatigue = wind ? Math.min(1, (t - breathStart) / (lane.breathSeconds ?? 6)) : 0
     const travel = positions[i]?.travel ?? 0
+    const repeat = last && n.pitch === last.pitch && stroke < 0.32
+    if (touch) {
+      // Contact and effort vary by hand, register and distance. Keep timing deterministic.
+      if (piano && last && n.pitch === last.pitch && gap < 0.11) v *= 1 - 0.08 * touch
+      if (strings && positions[i])
+        v *= 1 - touch * (0.05 * Math.min(1, travel / 7) + 0.02 * (positions[i]!.string % 2))
+      if (kit && repeat) v *= 1 - touch * (0.05 + 0.09 * Math.max(0, 1 - stroke / 0.2))
+      if (bowing && style === 'pizzicato') v *= 1 - touch * (repeat ? 0.07 : 0.015) * (1 + limb * 0.35)
+      if (wind && !inhale) v *= 1 - touch * 0.06 * fatigue * fatigue
+    }
     const ghost = kit && n.pitch === 38 && v < 0.45 && stroke < 0.3
     if (touch)
       v = Math.min(
@@ -356,6 +414,7 @@ export function phrased(notes: PerformanceNote[], lane: Lane, dt: number) {
       ...(n.trimDb != null ? { trimDb: n.trimDb } : {}),
       ...(touch ? { limb, travel, pedal, fatigue, ghost } : {}),
       ...({ sourceIndex: i } as { sourceIndex?: number }),
+      ...(automaticBreaths.has(n) ? { breathSplit: true } : {}),
       connected: slur,
       inhale,
       bowDown: n.bowDown ?? bow % 2 === 1,
@@ -713,7 +772,12 @@ export async function renderPlayer(
   let rendering: Promise<AudioBuffer> | undefined
   let boundary = 4
   const batch =
-    live &&
+    (live ||
+      (!lane.bank &&
+        !lane.pack &&
+        ['strings', 'cello', 'violin', 'winds', 'clarinet', 'trumpet', 'harp', 'doubleBass'].includes(
+          lane.source,
+        ))) &&
     frames > rate * 10 &&
     notesWithTime.length > 24 &&
     lane.source !== 'feltkeys' &&
@@ -731,7 +795,10 @@ export async function renderPlayer(
   try {
     for (const [i, h] of notesWithTime.entries()) {
       const { index, turn, n, count, bowed, down, pressure, amplitude } = planTake(lane, h, turns)
-      const { pitch, t, v, style } = h
+      let { t } = h
+      const { pitch, v, style } = h
+      const elapsed = t < 0 && t + h.length > 0 && seekBow(lane, h) ? -t : 0
+      if (elapsed) t = 0
       trim = 10 ** ((h.trimDb ?? 0) / 20)
       const resumeStroke = t < 0 && bowed && style === 'tremolo' && t + h.length > 0 && n > 1
       if (t < 0 && !resumeStroke) {
@@ -814,7 +881,7 @@ export async function renderPlayer(
         if (piano || pluck || bowed || brass || kit) {
           const slide = pluck ? Math.min(1, (h.travel ?? 0) / 5) : 0
           const len = piano ? 0.09 : kit ? 0.44 : brass ? 0.22 : 0.08 + slide * 0.075
-          const when = piano ? t + h.length + (h.damper ?? 0) : t
+          const when = piano ? t + h.length + (h.damper ?? 0) : pluck ? Math.max(0, t - slide * 0.032) : t
           const level =
             touch *
             v *
@@ -868,7 +935,7 @@ export async function renderPlayer(
           }
         }
       }
-      const duration = h.length + (lane.source === 'piano' ? (h.damper ?? 0) : 0)
+      const duration = h.length - elapsed + (lane.source === 'piano' ? (h.damper ?? 0) : 0)
       const bank = patches.get('bank')
       const curveAt = (offset: number) => curveFrom(h.expression, offset)
       if (bank) {
@@ -919,12 +986,14 @@ export async function renderPlayer(
             const curve = curveAt(at - t)
             patches.get(key)!.trigger!(start, gate, pitch, amp, {
               [takeOrdinal]: turn + k * count + player,
+              [sustainOffset]: elapsed,
               pitch,
               step: start / dt,
               velocity: amp,
               [gestureCurve]: curve,
               bend: spread * 0.19 + (curve?.[0]?.bend ?? 0),
-              pressure: curve?.[0]?.pressure,
+              pressure:
+                curve?.[0]?.pressure ?? (touch && bowed ? Math.min(1, h.pressure * touch) : undefined),
               ...(bowed && h.connected && previous && style !== 'legato'
                 ? {
                     bendStart: Math.max(-2, Math.min(2, previous - pitch)),
@@ -990,6 +1059,12 @@ export async function renderPlayer(
         mode.type = 'bandpass'
         mode.frequency.value = f
         mode.Q.value = 32 + lane.pedal * 52
+        if (lane.touch)
+          for (const point of lane.pedalCurve ?? []) {
+            const t = point.step * dt - origin / rate
+            if (t <= 0) mode.Q.value = 32 + point.value * 52
+            else mode.Q.setTargetAtTime(32 + point.value * 52, t, 0.025)
+          }
         level.gain.value = 0
         for (const h of notesWithTime)
           if (
@@ -1004,7 +1079,11 @@ export async function renderPlayer(
               h.t,
               0.012,
             )
-            level.gain.setTargetAtTime(0, h.t + h.length + (h.damper ?? 0), 0.042)
+            level.gain.setTargetAtTime(
+              0,
+              h.t + h.length + (h.damper ?? 0),
+              0.042 + (lane.touch ?? 0) * 0.09 * (h.pedal ?? 0) ** 2,
+            )
           }
         air.connect(mode).connect(level).connect(ctx.destination)
       }

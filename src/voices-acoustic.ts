@@ -1,5 +1,5 @@
 import extra from './articulations.json'
-import { takeOrdinal } from './types.ts'
+import { sustainOffset, takeOrdinal } from './types.ts'
 import { catalog } from './acoustic-catalog.ts'
 import {
   bank,
@@ -296,7 +296,17 @@ export function createAcoustic(ctx: BaseAudioContext, p: Record<string, number>)
       fine.connect(src.detune)
       voice.cents.connect(src.detune)
       src.connect(gain(ctx, selected.weight)).connect(amp)
-      const offset = link.join ? Math.min(0.07, z.buffer.duration * 0.12) : bow === 2 ? 0.01 : 0
+      let offset = link.join ? Math.min(0.07, z.buffer.duration * 0.12) : bow === 2 ? 0.01 : 0
+      if (note?.[sustainOffset]) {
+        offset += note[sustainOffset]! * src.playbackRate.value
+        if (src.loop && offset >= src.loopEnd)
+          offset = src.loopStart + ((offset - src.loopStart) % (src.loopEnd - src.loopStart))
+        else if (!src.loop && offset >= z.buffer.duration) {
+          fine.disconnect(src.detune)
+          src.disconnect()
+          continue
+        }
+      }
       play(src, t, t + length + release, offset || undefined, () => fine.disconnect(src.detune))
     }
   })

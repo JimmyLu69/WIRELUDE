@@ -23,6 +23,16 @@ export function musicalReading(score: MapView) {
   }))
   return {
     context: thematicContext(score),
+    handoffs: m.themeTransfers,
+    sections: m.form.map(({ from, to, feature, detail, densityChange, peakBar, leadIds }) => ({
+      from,
+      to,
+      feature,
+      detail,
+      densityChange,
+      peakBar,
+      leadIds,
+    })),
     melodySelection: score.melodySelection,
     key: score.inferredKey,
     partial: score.partial,
@@ -135,7 +145,23 @@ export function reviewDirections(
     const intent = o.answer
       ? changed.length > 0
       : o.mixer
-        ? signal?.passed === true &&
+        ? (signal?.passed === true ||
+            (signal?.move.kind === 'insert' &&
+              signal.move.slot != null &&
+              signal.move.amount ===
+                p.production?.timeline?.lanes.find((l) => l.id === signal.lane)?.chain[signal.move.slot]
+                  ?.amount &&
+              !signal.move.settings &&
+              p.production?.timeline?.lanes
+                .find((l) => l.id === signal.lane)
+                ?.moves?.some(
+                  (m) =>
+                    m.kind === 'insert' &&
+                    m.slot === signal.move.slot &&
+                    m.from === signal.move.from &&
+                    m.to === signal.move.to &&
+                    m.amount !== signal.move.amount,
+                ))) &&
           changed.some(
             (x) =>
               x.mixMove?.kind === o.mixer!.kind &&

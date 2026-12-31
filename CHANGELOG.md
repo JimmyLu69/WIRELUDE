@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## [2.6.7] - 2026-12-31
+
+**Keep the melody intact and get to the next audition faster.** [Try WIRELUDE](https://wirelude.vercel.app/) · [Ten fixes and verification](https://github.com/JimmyLu69/WIRELUDE/blob/v2.6.7/docs/2.6.7.md) · [Agent guide](https://github.com/JimmyLu69/WIRELUDE/blob/v2.6.7/docs/agents.md)
+
+- Follow a theme when another instrument takes over. Muted and empty lanes no longer steal the lead. A request to keep the last two beats preserves their notes and expression. A request for silence clears the specified part.
+- Read compact EQ values, time units and compression ratios. Verify relative stereo width and restore a wet setting without losing other overrides. Audition matched excerpts and inspect the reduction curve.
+- Schedule breaths against conductor time, including long held notes. Refine repeated piano notes, pedal resonance, bow pressure, pizzicato dynamics and drum hits with the touch control. Flag unusual guitar articulations.
+- Restore feedback across long seeks. Inspect FX latency, pre-roll and streaming headroom. Batch more instruments, skip unrelated voices on stem export and reuse read-only CLI analysis in the local service.
+- Pick the last bar of a game loop. Review layer gains and export a clean first traversal plus a repeat with tails. Larger ZIP exports spool completed layers. Unity, Godot and Unreal assets include the corresponding loop boundaries.
+- Report intent, phrase warnings, note retention and listening votes separately. This release closes the current feature cycle. Subsequent maintenance releases focus on bug fixes and regression tests.
+
+中文更新 · 修复 10 个涉及旋律保护、指令范围、效果参数、换气、跳播和游戏循环的问题。改进主题交接识别、乐器演奏细节和长曲渲染。可在导出前核对每一轨的状态增益，指定循环终点，分别交付首遍和带余音的循环。此版后进入修复期。
+
 ## [2.6.6] - 2026-12-31
 
 **From a phrase to a playable game loop.** [Try the web studio](https://wirelude.vercel.app/) · [Guide and twelve regression cases](docs/2.6.6.md) · [Connect an agent](docs/agents.md)
@@ -326,6 +339,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.6.7]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.7
 [2.6.6]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.6
 [2.6.4]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.4
 [2.6.3]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.6.3

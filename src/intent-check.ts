@@ -62,11 +62,33 @@ export function auditWords(p: Project, raw: string, rows: ReturnType<typeof note
     (m) => Number(m[1]) * (m[2] ? 1000 : 1),
   )
   const width = raw.match(/(?:stereo width|立体声宽度)\s*(?:to|设为|设成|调到)\s*(\d+(?:\.\d+)?)\s*%/i)
+  const keepEnd = raw.match(
+    /(?:最后|最後)([\d一二两三四五六七八]+)拍(?:不动|保留)|(?:keep|leave) (?:the )?(?:last|final) (\w+) beats? unchanged/i,
+  )
+  const beats = keepEnd ? toInt(keepEnd[1] ?? keepEnd[2]) : 0
+  const relWidth = raw.match(/(?:narrow(?:er)?|reduce)\b[^,，;。]*?\bby\s*([\d.]+)\s*%/i)
+  const q = raw.match(/\bQ\s*(?:=|to)?\s*([\d.]+)/i)
   for (const row of rows) {
     const move = row.mixMove
     const a = row.step == null ? undefined : clock.barAt(row.step) + 1
     const z = move ? clock.barAt(move.to - 1e-6) + 1 : a
     const fault = (reason: string) => violations.push({ id: row.id, bar: a ?? 0, reason })
+    if (
+      beats > 0 &&
+      !/第|bars?\s+\d+\s*-/i.test(raw) &&
+      row.step != null &&
+      row.step >= clock.span - (beats * 16) / clock.markers.at(-1)!.unit
+    )
+      fault('protected final beats')
+    if (
+      move?.kind === 'width' &&
+      relWidth &&
+      clauses.length === 1 &&
+      Math.abs(move.amount + Number(relWidth[1]) / 100) > 1e-5
+    )
+      fault('relative width')
+    if (move?.kind === 'insert' && q && clauses.length === 1 && move.settings?.q !== Number(q[1]))
+      fault('missing requested Q')
     if (a != null && z != null) {
       if (expected && (a < expected.first || z > expected.last)) fault('outside written range')
       if (blocked.size)

@@ -52,6 +52,8 @@ async function readBody(req: IncomingMessage) {
 export function createHandler(directory: string, web?: RequestListener, harness?: Harness): RequestListener {
   const store = openStore(directory)
   const history = versions(directory)
+  // Reports never contain PCM. Private, draft and candidate renders bypass this endpoint.
+  const reports = new Map<string, { work: Promise<object>; expires: number }>()
   let monitor: unknown = null
   let preferences: { at: number; roles: Record<string, string> } | undefined
   const clients = new Set<ServerResponse>()
@@ -140,6 +142,41 @@ export function createHandler(directory: string, web?: RequestListener, harness?
             .strict()
             .parse(await readBody(req))
           return json(res, await manageUpdate(data.install))
+        }
+        if (path === '/api/score-report' && !origin) {
+          const { revision, goal } = z
+            .object({
+              revision: z.number().int().nonnegative(),
+              goal: z.enum(['balanced', 'warm', 'clear', 'punch', 'natural']),
+            })
+            .strict()
+            .parse(await readBody(req))
+          const { readOnlyAnalysis, rendererBuild } = await import('./render.ts')
+          const build = await rendererBuild()
+          const session = store.read()
+          if (revision !== session.revision) throw Error('Stale revision')
+          const key = JSON.stringify([revision, goal, build])
+          for (const [k, r] of reports) if (r.expires < Date.now()) reports.delete(k)
+          let entry = reports.get(key)
+          const hit = !!entry
+          if (!entry) {
+            if (reports.size >= 5) reports.delete(reports.keys().next().value!)
+            const next = { work: readOnlyAnalysis(session.project, goal), expires: Infinity }
+            reports.set(key, next)
+            next.work.then(
+              () => {
+                next.expires = Date.now() + 120000
+              },
+              () => {
+                if (reports.get(key) === next) reports.delete(key)
+              },
+            )
+            entry = next
+          }
+          const result = await entry.work
+          if (build !== (await rendererBuild()) || revision !== store.read().revision)
+            throw Error('Stale revision or changed renderer')
+          return json(res, { ...result, analysisCache: hit ? 'hit' : 'miss' })
         }
         if (path === '/api/capabilities' && !origin) {
           const report = z

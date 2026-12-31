@@ -121,7 +121,7 @@ export function develop(
       last = pitch
     }
     for (const c of lane.clips) {
-      const range = sourceWindow(c, lo, hi)
+      const range = sourceWindow(c, lo, scope.protectEnding ? replyEnd : hi)
       if (!range) continue
       const line: PerformanceNote[] = notes.flatMap((n) => {
         const step = (n.step - c.at) / c.stretch + c.offset
@@ -140,7 +140,13 @@ export function develop(
             )
           }),
         )
-      if (line.length) result.push({ op: 'region', lane: lane.id, clip: c.id, ...range, notes: line })
+      if (
+        line.length ||
+        (scope.responseEnd != null &&
+          !scope.protectEnding &&
+          sourceNotes(p, lane, c).some((n) => n.step >= range.from && n.step < range.to))
+      )
+        result.push({ op: 'region', lane: lane.id, clip: c.id, ...range, notes: line })
     }
     if (!result.length) throw Error('A writable note clip must cover the response')
     return result
@@ -234,6 +240,13 @@ export function develop(
         (score.music.harmony[m.bar]?.cadence ||
           score.music.changes.some((c) => c.cadence && c.start <= pos && pos < c.end) ||
           pos >= hi - beat)
+      ) {
+        out.push(n)
+        continue
+      }
+      if (
+        (scope.preserveMelody || scope.exclude?.includes('lead')) &&
+        score.music.leadByBar[m.bar]?.includes(id)
       ) {
         out.push(n)
         continue

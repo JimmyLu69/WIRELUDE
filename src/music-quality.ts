@@ -75,6 +75,19 @@ export function qualityCard(p: Project, before: Score, after: Score, intent: num
   const previous = new Set(before.music.melody.map((l) => l.id))
   return {
     intent,
+    checks: {
+      directionPass: intent === 100,
+      completeScore: !before.partial && !after.partial,
+      phrasing: {
+        breaths: real.reduce((sum, l) => sum + l.breath, 0),
+        technique: real.reduce((sum, l) => sum + l.technique, 0),
+        range: real.reduce((sum, l) => sum + l.range, 0),
+      },
+      themes: after.music.themeTransfers.length,
+      unchangedLines: themes.filter((t) => t.noteF1Pct === 100 && t.velocityDeviation === 0).length,
+      changedLines: themes.filter((t) => t.noteF1Pct != null && t.noteF1Pct < 100).map((t) => t.id),
+      ballotCount: votes.length,
+    },
     melody: {
       themes,
       newVoices: lines.filter((l) => !previous.has(l.id)).map((l) => ({ id: l.id, added: l.totalOnsets })),

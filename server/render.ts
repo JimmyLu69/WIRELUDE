@@ -40,6 +40,9 @@ async function sessionFor(revision: number, preview: boolean, propose = false) {
   if (preview && !s.draft) throw Error('No draft to measure')
   if (propose && s.draft) throw Error('Review the existing draft before proposing a mix')
   const p = validateProject(preview ? s.draft?.project : s.project)
+  return renderable(p)
+}
+function renderable(p: Project) {
   const personal =
     !!p.production?.timeline?.lanes.some((l) => l.pack && !l.frozen) ||
     productionSamples(p).length > 0 ||
@@ -107,8 +110,28 @@ async function withRenderer<T>(work: (tab: Page) => Promise<T>) {
   }
 }
 
-// Six read-only views can share one analysis. Never cache private audio, drafts or trial renders.
-let recent: { key: string; at: number; report: object } | undefined
+export async function readOnlyAnalysis(project: Project, goal: string) {
+  const { p, personal } = renderable(validateProject(project))
+  if (personal) throw Error('Measure personal samples in the studio')
+  return studioReport(p, 'music', { goal, budget: 0 })
+}
+function studioReport(p: Project, mode: 'mix' | 'diagnose' | 'music', options: object) {
+  return withRenderer((tab) =>
+    tab.evaluate(
+      async ({ p, mode, options }) => {
+        const run = (
+          window as Window & { studioAnalysis?: (p: Project, mode: string, opts: object) => Promise<object> }
+        ).studioAnalysis
+        if (!run) throw Error('Rebuild the studio')
+        return run(p, mode, options)
+      },
+      { p, mode, options },
+    ),
+  )
+}
+export async function rendererBuild() {
+  return (await stat(join(root, 'dist', 'index.html'))).mtimeMs
+}
 export async function analyzeStudio(
   revision: number,
   mode: 'mix' | 'diagnose' | 'music',
@@ -123,30 +146,25 @@ export async function analyzeStudio(
     return { revision, ...report }
   }
   if (other) options = { ...options, compareWith: other.p }
-  const key =
-    !compare && mode === 'music' && 'budget' in options && options.budget === 0
-      ? JSON.stringify([revision, p, options, (await stat(join(root, 'dist', 'index.html'))).mtimeMs])
-      : ''
-  if (key && recent?.key === key && Date.now() - recent.at < 30000) return { revision, ...recent.report }
-  const result = await withRenderer((tab) =>
-    tab.evaluate(
-      async ({ p, mode, options }) => {
-        const run = (
-          window as Window & { studioAnalysis?: (p: Project, mode: string, opts: object) => Promise<object> }
-        ).studioAnalysis
-        if (!run) throw Error('Rebuild the studio')
-        return run(p, mode, options)
-      },
-      { p, mode, options },
-    ),
-  )
+  const plain =
+    !compare &&
+    mode === 'music' &&
+    'budget' in options &&
+    options.budget === 0 &&
+    Object.entries(options).every(([k, v]) => v === undefined || k === 'budget' || k === 'goal')
+  const result = plain
+    ? await request<object>('score-report', {
+        revision,
+        goal: ('goal' in options ? options.goal : undefined) ?? 'balanced',
+      })
+    : await studioReport(p, mode, options)
   if ((await readSession()).revision !== revision) throw Error('Stale revision after analysis')
-  if (key) recent = { key, report: result, at: Date.now() }
   return { revision, ...result }
 }
 
 export const gameSchema = z
   .object({
+    bars: z.number().int().min(1).max(1024).optional(),
     introBars: z.number().int().min(0).max(1023).optional(),
     tailSeconds: z.number().min(0).max(12).optional(),
   })

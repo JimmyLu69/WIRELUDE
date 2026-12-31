@@ -9,6 +9,7 @@ import {
   states,
   exportGame,
   gameLayers,
+  gameLayout,
   stateGains,
   cuePlan,
   type CuePack,
@@ -251,6 +252,16 @@ export function GameScore({
     (v): v is number[] => Array.isArray(v) && v.every((n) => !!states[n]),
   )
   const [introBars, intro] = useState(0)
+  const [endBar, endAt] = useState(0)
+  const [postRoll, tail] = useState(4)
+  const layout = useMemo(() => {
+    try {
+      return gameLayout(p, endBar || undefined).layers
+    } catch {
+      // An incomplete end-bar entry can be outside the score during typing.
+      return []
+    }
+  }, [p, endBar])
   const pack = useRef<CuePack | undefined>(undefined)
   const bank = useBank(open)
   const pending = useRef<Promise<CuePack> | undefined>(undefined)
@@ -350,6 +361,22 @@ export function GameScore({
           </label>
         ))}
       </div>
+      {layout.length > 0 && layout.length <= 16 && (
+        <details>
+          <summary>
+            {cueName(state)} · {layout.length} × WAV
+          </summary>
+          {layout.map(({ lane, role, name }, i) => (
+            <div key={i} className="wl-row" title={lane.id}>
+              <code>layer{i}.wav</code>
+              <span>
+                {name} · {partName(IDS[role])}
+              </span>
+              <strong>{Math.round(matrix[state][role] * 100)}%</strong>
+            </div>
+          ))}
+        </details>
+      )}
       <div className="wl-row">
         <input
           placeholder={w('Combat', '战斗')}
@@ -361,7 +388,15 @@ export function GameScore({
         <button
           onClick={() =>
             run(async () => {
-              const value = introBars ? await gameLayers(p, { introBars }) : await get()
+              const value =
+                pack.current && !introBars && !endBar && postRoll === 4
+                  ? pack.current
+                  : await gameLayers(p, {
+                      archive: true,
+                      introBars,
+                      bars: endBar || undefined,
+                      tailSeconds: postRoll,
+                    })
               download(await exportGame(value, matrix, fade, beat, path), 'Wirelude-score.zip')
             })
           }
@@ -379,6 +414,28 @@ export function GameScore({
             onChange={(e) => intro(Number(e.target.value))}
           />{' '}
           bars
+        </label>
+        <label>
+          {w('Last bar', '循环终点小节')}{' '}
+          <input
+            type="number"
+            min={1}
+            max={p.production?.timeline?.bars ?? p.patch?.bars ?? 8}
+            placeholder={String(p.production?.timeline?.bars ?? p.patch?.bars ?? 8)}
+            value={endBar || ''}
+            onChange={(e) => endAt(Number(e.target.value))}
+          />
+        </label>
+        <label>
+          {w('Tail (s)', '尾音（秒）')}{' '}
+          <input
+            type="number"
+            min={0}
+            max={12}
+            step={0.25}
+            value={postRoll}
+            onChange={(e) => tail(Number(e.target.value))}
+          />
         </label>
         <small>{w('Stems before groups and master', '分层不含组处理和母带')}</small>
       </div>

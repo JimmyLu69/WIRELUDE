@@ -290,7 +290,7 @@ export function Coach({
                 <option value="">{w('All bars', '全部小节')}</option>
                 {form.map((f) => (
                   <option key={f.from} value={f.label + '/' + f.occurrence}>
-                    {localDecision(f.label)} · {f.from}–{f.to}
+                    {localDecision(f.label)} · {f.from}–{f.to} {f.detail.slice(0, 2).join(' / ')}
                   </option>
                 ))}
               </select>
@@ -577,7 +577,28 @@ export function Coach({
               )}
               {report.score.music.form.map((r) => (
                 <span key={r.from} title={r.active.join(' · ')}>
-                  {r.from}–{r.to} {localDecision(r.label)} · {Math.round(r.confidence * 100)}%
+                  {r.from}–{r.to} {localDecision(r.label)} · {Math.round(r.confidence * 100)}%{' · '}
+                  {
+                    (
+                      {
+                        entry: w('Enter', '进入'),
+                        exit: w('Exit', '退出'),
+                        response: w('Response', '回应'),
+                        harmony: w('Harmony', '和声'),
+                        rest: w('Rest', '休止'),
+                        build: w('Build', '增强'),
+                        release: w('Release', '收束'),
+                        continuation: w('Continue', '延续'),
+                      } as Record<string, string>
+                    )[r.feature]
+                  }{' '}
+                  {r.detail.join(' · ')}{' '}
+                  {r.active.length > 0 && (
+                    <small>
+                      {' '}
+                      · {w('Peak', '峰值')} {r.peakBar}
+                    </small>
+                  )}
                 </span>
               ))}
             </div>

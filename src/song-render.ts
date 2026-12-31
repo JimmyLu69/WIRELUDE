@@ -15,7 +15,7 @@ import { latencyFrames } from './latency.ts'
 import { applyProcessor } from './async-dsp.ts'
 import { inspectSignal, stereo, type Diagnostic } from './production-fx.ts'
 import { convolve } from './studio-dsp.ts'
-import { renderPlayer } from './players.ts'
+import { renderPlayer, seekBow } from './players.ts'
 import { IDS, type Project } from './types.ts'
 import { decodeSample } from './samples.ts'
 import { renderPattern } from './audio.ts'
@@ -184,6 +184,48 @@ export type RenderOptions = {
   window?: { start: number; frames: number; mix?: boolean }
   signal?: AbortSignal
 }
+// Write the performance in conductor seconds before articulating it. Audio clips
+// continue to use the sample stretcher; a wind player's breath is wall-clock time.
+export function conductorPhrase(
+  lane: Lane,
+  c: Clip,
+  notes: ReturnType<typeof sourceNotes>,
+  dt: number,
+  clock?: Conductor,
+) {
+  if ((!clock && c.stretch === 1) || c.reverse || c.trimHead || c.trimTail || lane.pack || lane.bank)
+    return { lane, c, notes, clock }
+  const at = (s: number) => (clock ? clock.at(s) / dt : s)
+  const base = c.at - c.offset * c.stretch
+  const map = (s: number) => at(base + s * c.stretch) - at(base)
+  const start = at(c.at),
+    end = at(c.at + c.length)
+  const voice = lane.pedalCurve
+    ? { ...lane, pedalCurve: lane.pedalCurve.map((x) => ({ ...x, step: map(x.step) })) }
+    : lane
+  return {
+    lane: voice,
+    clock: undefined,
+    c: {
+      ...c,
+      offset: map(c.offset),
+      at: start,
+      length: end - start,
+      stretch: 1,
+      fadeIn: at(c.at + c.fadeIn) - start,
+      fadeOut: end - at(c.at + c.length - c.fadeOut),
+    },
+    notes: notes.map((n) => ({
+      ...n,
+      step: map(n.step),
+      length: map(n.step + n.length) - map(n.step),
+      ...(n.expression
+        ? { expression: n.expression.map((e) => ({ ...e, at: map(n.step + e.at) - map(n.step) })) }
+        : {}),
+    })),
+  }
+}
+
 export async function renderSong(p: Project, opts: RenderOptions = {}) {
   const w = opts.window
   if (!w?.start) return renderRange(p, opts)
@@ -214,15 +256,19 @@ export async function renderSong(p: Project, opts: RenderOptions = {}) {
     history = Math.max(history, needed)
   }
   if (!history) return renderRange(p, opts)
-  const full = await renderRange(p, {
-    ...opts,
-    window: { ...w, start: w.start - history, frames: w.frames + history },
-  })
+  const full = await renderRange(
+    p,
+    {
+      ...opts,
+      window: { ...w, start: w.start - history, frames: w.frames + history },
+    },
+    history,
+  )
   const result = stereo(w.frames, rate)
   for (let ch = 0; ch < 2; ch++) result.copyToChannel(full.getChannelData(ch).subarray(history), ch)
   return result
 }
-async function renderRange(p: Project, opts: RenderOptions) {
+async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
   const rate = opts.rate ?? 48000,
     dt = 15 / p.bpm,
     prod = p.production,
@@ -306,15 +352,17 @@ async function renderRange(p: Project, opts: RenderOptions) {
       const work = pad ? stereo(b.length + pad, b.sampleRate) : b
       if (pad) for (let ch = 0; ch < 2; ch++) work.copyToChannel(b.getChannelData(ch), ch)
       if (opts.seekStates && fx.amount && ['tapDelay', 'fdn', 'irMorph'].includes(fx.kind)) {
-        const seed: StageSeed = {}
+        const seed: StageSeed = opts.seekStates.get(fx) ?? {}
         const process = makeStage(rate, clockStage(fx, clock, p.bpm), seed)
+        // Local automation needs pre-roll, but the previous chunk already fed
+        // those frames into the persistent feedback lines.
         process(
-          work.getChannelData(0),
-          work.getChannelData(1),
-          work.length,
+          work.getChannelData(0).subarray(overlap),
+          work.getChannelData(1).subarray(overlap),
+          work.length - overlap,
           undefined,
           undefined,
-          offsetFrame / rate,
+          (offsetFrame + overlap) / rate,
         )
         opts.seekStates.set(fx, seed)
       } else
@@ -370,15 +418,62 @@ async function renderRange(p: Project, opts: RenderOptions) {
     return !anySolo || l.source === 'group'
   }
   const ordered = laneOrder(lanes)
-  // Isolated stems need only their contributors. Retain the graph for sidechains and groups.
-  const stem = opts.lane ? byId.get(opts.lane) : undefined
-  const renderLanes =
-    stem &&
-    stem.source !== 'group' &&
-    !stem.chain.some((f) => f.key) &&
-    !lanes.some((l) => l.parent === stem.id || l.send === stem.id)
-      ? [stem]
-      : ordered
+  // Trace audio, sends and control dependencies backwards. A muted strip may
+  // still be a required key, and a closed bus can feed another processor.
+  const needed = new Set<string>()
+  if (opts.lane) needed.add(opts.lane)
+  else {
+    for (const l of lanes)
+      if (opts.inspect || (!l.mute && inSolo(l) && (!l.parent || l.send))) needed.add(l.id)
+    for (const fx of prod?.master ?? []) if (fx.key && !fx.bypass) needed.add(fx.key)
+  }
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const l = ordered[i]
+    if (!l.mute && inSolo(l) && ((l.parent && needed.has(l.parent)) || (l.send && needed.has(l.send))))
+      needed.add(l.id)
+    if (needed.has(l.id)) for (const f of l.chain) if (f.key && !f.bypass) needed.add(f.key)
+  }
+  const renderLanes = ordered.filter((l) => needed.has(l.id))
+  // Run independent strips on separate Web Audio render threads. Keep the
+  // summation order fixed and cap in-flight PCM even on memory-limited devices.
+  if (
+    !opts.window &&
+    !opts.lane &&
+    !opts.inspect &&
+    !opts.seekStates &&
+    frames > rate * 10 &&
+    renderLanes.length > 1 &&
+    !prod?.master.some((f) => f.key) &&
+    renderLanes.every(
+      (l) => !l.parent && !l.send && !l.vca && l.source !== 'group' && !l.chain.some((f) => f.key),
+    )
+  ) {
+    const batch = Math.min(5, Math.max(1, Math.floor((144 * 1024 * 1024) / (frames * 8))))
+    const patternCache = opts.patternCache ?? new PatternCache()
+    let done = 0
+    opts.progress?.(0, renderLanes.length)
+    for (let i = 0; i < renderLanes.length; i += batch) {
+      const group = renderLanes.slice(i, i + batch)
+      const stems = await Promise.all(
+        group.map(async (lane) => {
+          const b = await renderRange(p, {
+            ...opts,
+            patternCache,
+            lane: lane.id,
+            onLane: undefined,
+            progress: undefined,
+          })
+          opts.progress?.(++done, renderLanes.length)
+          return b
+        }),
+      )
+      for (const [j, lane] of group.entries()) {
+        opts.onLane?.(lane, stems[j])
+        add(out!, stems[j])
+      }
+    }
+    return apply(out!, prod?.master ?? [], 'master')
+  }
   let completed = 0
   for (const lane of renderLanes) {
     opts.progress?.(completed++, renderLanes.length)
@@ -388,8 +483,12 @@ async function renderRange(p: Project, opts: RenderOptions) {
     const b = buses.get(lane.id) ?? stereo(frames, rate)
     buses.delete(lane.id)
     // Isolated drum keys share the original performance and window origin.
-    async function drawVoice(target: AudioBuffer, c: Lane['clips'][number], keys?: number[]) {
-      const notes = sourceNotes(p, lane, c)
+    const originalClock = clock,
+      strip = lane
+    async function drawVoice(target: AudioBuffer, clip: Clip, keys?: number[]) {
+      const performance = conductorPhrase(strip, clip, sourceNotes(p, strip, clip), dt, originalClock)
+      const { lane, notes, clock } = performance
+      let c = performance.c
       // Allow releases after the last note, preserving explicit trims and fades.
       if (
         extra &&
@@ -428,7 +527,11 @@ async function renderRange(p: Project, opts: RenderOptions) {
             !lane.bank &&
             !lane.pack &&
             !lane.releaseSample &&
-            (['drumRoom', 'membrane'].includes(lane.source) ||
+            (seekBow(lane, n) ||
+              (['winds', 'clarinet', 'trumpet', 'pipe', 'dizi', 'shakuhachi'].includes(lane.source) &&
+                (lane.breathSeconds ?? 6) <= 6 &&
+                !lane.human) ||
+              ['drumRoom', 'membrane'].includes(lane.source) ||
               (['violin', 'strings', 'cello'].includes(lane.source) && (n.style ?? lane.style) === 'tremolo'))
           if (!resumable) origin = Math.min(origin, n.step - 0.04 / dt)
         }
@@ -557,7 +660,7 @@ async function cachedVoice(
   origin = 0,
   keys?: number[],
 ) {
-  if (l.bank || l.pack || l.releaseSample || length * 8 > 32 * 1024 * 1024)
+  if (l.bank || l.pack || l.releaseSample || length * 8 > 192 * 1024 * 1024)
     return renderPlayer(l, notes, dt, length, rate, origin, keys)
   const {
     name,
@@ -572,6 +675,8 @@ async function cachedVoice(
     automation,
     panAutomation,
     sendAutomation,
+    moves,
+    musicalRole,
     parent,
     send,
     sendGain,
@@ -599,7 +704,7 @@ async function cachedVoice(
   if (current && !memo.has(key)) {
     memo.set(key, audio)
     memoBytes += audio.length * 8
-    while (memoBytes > 128 * 1024 * 1024 || memo.size > 256) {
+    while (memoBytes > 256 * 1024 * 1024 || memo.size > 256) {
       const first = memo.keys().next().value!
       memoBytes -= memo.get(first)!.length * 8
       memo.delete(first)

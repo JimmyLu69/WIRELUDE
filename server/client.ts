@@ -6,7 +6,7 @@ export async function request<T>(path: string, input?: unknown): Promise<T> {
     method: input ? 'POST' : 'GET',
     headers: input ? { 'Content-Type': 'application/json' } : undefined,
     body: JSON.stringify(input),
-    signal: AbortSignal.timeout(path === 'measure' ? 300_000 : 8_000),
+    signal: AbortSignal.timeout(path === 'measure' || path === 'score-report' ? 300_000 : 8_000),
     redirect: 'error',
   }).catch(() => {
     throw new Error(`Cannot connect to WIRELUDE at ${baseURL}. Run npm run dev in the project first.`)

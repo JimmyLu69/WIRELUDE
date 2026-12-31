@@ -66,7 +66,7 @@ export function automate(p: Project, o: Passage): Edit[] {
   }
   if (m.kind === 'insert') {
     const fx = l.chain[m.slot!]
-    if (l.source === 'mix' || !fx || fx.bypass || (!m.settings && fx.amount === m.amount) || m.keys?.length)
+    if (l.source === 'mix' || !fx || fx.bypass || m.keys?.length)
       throw Error('Choose one active insert on a dedicated instrument lane')
     if (m.settings) {
       if (!fx.amount) throw Error('Set the insert wet amount above zero first')
@@ -118,7 +118,16 @@ export function automate(p: Project, o: Passage): Edit[] {
     )
       throw Error('Already set on this passage. No changes made.')
     moves[index] = m
-  } else moves.push(m)
+  } else {
+    if (
+      m.kind === 'insert' &&
+      !m.settings &&
+      l.chain[m.slot!]?.amount === m.amount &&
+      !moves.some((a) => a.kind === 'insert' && a.slot === m.slot && a.from < m.to && a.to > m.from)
+    )
+      throw Error('Already set on this passage. No changes made.')
+    moves.push(m)
+  }
   return [{ op: 'production', value: production }]
 }
 

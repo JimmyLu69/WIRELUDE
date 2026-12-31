@@ -9,6 +9,31 @@ import { processEffect } from './production-fx.ts'
 import { autoPrint, LiveRack, prepareRack, realtime, splitInserts } from './live-rack.ts'
 import { conductor } from './conductor.ts'
 import { StemStream } from './stream.ts'
+// Estimate the audible feedback horizon for transport and for offline spot checks.
+export function seekHistorySeconds(master: Lane['chain'], lanes: Lane[]) {
+  const history = (chain: typeof master) =>
+    chain.reduce(
+      (t, f) =>
+        t +
+        (!f.amount || f.bypass
+          ? 0
+          : f.kind === 'fdn'
+            ? (f.decay ?? 2.4) * 1.5
+            : f.kind === 'tapDelay'
+              ? Math.max(
+                  3,
+                  (f.at ?? 0.18) *
+                    (2 +
+                      Math.ceil(12 / Math.max(0.12, -Math.log(Math.max(0.001, 0.877 * (f.depth ?? 0.35)))))),
+                )
+              : f.kind === 'irMorph'
+                ? 0.35
+                : 0),
+      0,
+    )
+  return Math.min(192, history(master) + Math.max(0, ...lanes.map((l) => history(splitInserts(l).live))))
+}
+
 // Percent of the 128-frame render quantum, rounded to 0.1 percentage point.
 export function blockBudget(ms: number, rate: number) {
   return Math.round((ms * rate) / 128) / 10
@@ -169,6 +194,8 @@ type Strip = {
 export class LiveSong {
   private patterns = new PatternCache()
   private slices = new PatternCache(36 * 1024 * 1024)
+  private masterFrames = 0
+  private warmSeconds = 0
   private context?: { byID: Map<string, Lane>; duration: number; bytes: number }
   private freezeReason(id: string) {
     const env = this.context,
@@ -233,7 +260,30 @@ export class LiveSong {
         errorDb: undefined,
       })
     return list
-      .map((x) => ({ ...x, budgetPct: blockBudget(x.mean, this.ctx.sampleRate) }))
+      .map((x) => {
+        const budgetPct = blockBudget(x.mean, this.ctx.sampleRate)
+        const latency =
+          x.id === 'Master'
+            ? this.masterFrames
+            : (this.context?.byID.get(x.id)?.chain ?? []).reduce(
+                (s, f) => s + (f.bypass ? 0 : latencyFrames(f)),
+                0,
+              )
+        const deadline = x.window?.margin
+        return {
+          ...x,
+          budgetPct,
+          latency,
+          preRoll: this.warmSeconds,
+          warning: x.invalid
+            ? 'invalid'
+            : deadline != null && deadline < 180
+              ? 'buffer'
+              : budgetPct >= 80
+                ? 'cpu'
+                : undefined,
+        }
+      })
       .sort((a, b) => b.mean + b.p99 * 0.15 - (a.mean + a.p99 * 0.15))
   }
   async restore(p: Project, id: string, position: (t: number) => number, valid: () => boolean) {
@@ -383,6 +433,7 @@ export class LiveSong {
     const clock = conductor(timeline, p.bpm),
       { span, duration } = clock
     const master = p.production!.master.filter((f) => !f.bypass)
+    this.masterFrames = master.reduce((s, f) => s + latencyFrames(f), 0)
     const ir = await loadImpulses(this.ctx, [...master, ...lanes.flatMap((l) => splitInserts(l).live)])
     if (!valid() || this.dead) return
     const printed = localPrints(p)
@@ -518,35 +569,22 @@ export class LiveSong {
     let states: import('./stage-dsp.ts').SeekStates | undefined
     const rate = this.ctx.sampleRate
     if (!this.changes && prime > 0) {
-      const history = (chain: typeof master) =>
-        chain.reduce(
-          (t, f) =>
-            t +
-            (!f.amount || f.bypass
-              ? 0
-              : f.kind === 'fdn'
-                ? (f.decay ?? 2.4) * 1.5
-                : f.kind === 'tapDelay'
-                  ? Math.max(3, (f.at ?? 0.18) * 16)
-                  : f.kind === 'irMorph'
-                    ? 0.35
-                    : 0),
-          0,
-        )
-      const seconds = Math.min(
-        8,
-        prime,
-        history(master) + Math.max(0, ...lanes.map((l) => history(splitInserts(l).live))),
-      )
+      const seconds = Math.min(prime, seekHistorySeconds(master, lanes))
+      this.warmSeconds = seconds
       const frames = Math.round(seconds * rate)
       if (frames) {
         states = new WeakMap()
-        await renderSong(p, {
-          rate,
-          seekStates: states,
-          patternCache: this.patterns,
-          window: { mix: true, start: Math.round(prime * rate) - frames, frames },
-        })
+        for (let left = frames; left > 0;) {
+          if (!valid() || this.dead) return
+          const chunk = Math.min(left, rate * 8)
+          await renderSong(p, {
+            rate,
+            seekStates: states,
+            patternCache: this.patterns,
+            window: { mix: true, start: Math.round(prime * rate) - left, frames: chunk },
+          })
+          left -= chunk
+        }
         if (!valid() || this.dead) return
       }
     }

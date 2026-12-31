@@ -261,7 +261,7 @@ server.registerTool(
   'wirelude_render',
   {
     description:
-      'Export a local stereo WAV with integrated LUFS, true peak, peak and RMS. Set game={} for PCM layers, folded tails, Unity/Godot scripts and Unreal data. Intro in bars, tail in seconds. Game stems precede group/master. Offline built player, no live devices or private samples. WAV up to 20 minutes.',
+      'Export a local stereo WAV with integrated LUFS, true peak, peak and RMS. Set game={} for PCM layers, folded tails, Unity/Godot scripts and Unreal data. Set game.bars to end after that many bars including the intro. game.introBars plays once, game.tailSeconds folds into repeats. Game stems precede group/master. Offline built player, no live devices or private samples. WAV up to 20 minutes.',
     inputSchema: { revision, preview: z.boolean().optional(), game: gameSchema.optional() },
     annotations: { readOnlyHint: false, openWorldHint: false, destructiveHint: false },
   },

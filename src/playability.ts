@@ -81,13 +81,19 @@ export function playability(p: Project) {
             warn(m.reason ?? m.risk, m.alternative)
         }
         if (['guitar', 'archtop', 'electricBass', 'pickedbass'].includes(lane.source)) {
+          if (i && h.style === 'hammer' && h.pitch <= plan[i - 1].pitch)
+            warn('Hammer-on should rise', { style: 'pull' })
+          if (i && h.style === 'pull' && h.pitch >= plan[i - 1].pitch)
+            warn('Pull-off should fall', { style: 'hammer' })
           if (!h.position) warn('Outside the fretboard')
           else if (h.position.collision) warn('String is already sounding')
           else if (h.position.travel > 10 && i && h.t - plan[i - 1].t < 0.13) warn('Fast position change')
         }
         if (['winds', 'pipe', 'clarinet', 'trumpet', 'dizi', 'shakuhachi'].includes(lane.source)) {
           if (h.inhale) breaths++
-          if (h.length > (lane.breathSeconds ?? 6)) warn('Long wind note needs a breath')
+          if (h.breathSplit) warn('Long wind note needs a breath', { inserted: true, restMs: 75 })
+          else if (!plan[i + 1]?.breathSplit && h.length > (lane.breathSeconds ?? 6) * 1.16)
+            warn('Long wind note needs a breath')
           if (i && h.t === plan[i - 1].t) warn('Simultaneous notes on a solo wind')
         }
         if (['strings', 'violin', 'cello', 'erhu'].includes(lane.source) && !h.connected) bows++

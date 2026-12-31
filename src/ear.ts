@@ -67,12 +67,13 @@ export async function listenScore(p: Project, deep = true, priority: string[] = 
   if (clock.duration > 240) throw Error('Choose a score up to 240 seconds')
   const stems = new Map<string, Fingerprint>(),
     names = new Map<string, string>()
-  const lead = new Set<string>()
+  const music = scoreMap(p).music
+  const lead = new Set<string>(music.leadByBar.flat())
   const sources = audibleLanes(p.production?.timeline?.lanes ?? [])
   const weight = (l: (typeof sources)[number]) =>
     priority.includes(l.id) || priority.includes(l.from ?? l.source)
       ? 3
-      : l.from === 'lead' || l.source === 'lead'
+      : lead.has(l.id) || l.from === 'lead' || l.source === 'lead'
         ? 2
         : l.source === 'bass' || l.from === 'bass'
           ? 1
@@ -119,14 +120,18 @@ export async function listenScore(p: Project, deep = true, priority: string[] = 
       }
     }
   }
-  const music = scoreMap(p).music,
-    shape = spatial(audio, clock.bars),
+  const shape = spatial(audio, clock.bars),
     m = measureMaster(audio)
   const rows = conflicts(stems)
   const clash = rows.find((r) => lead.has(r.a) || lead.has(r.b)) ?? rows[0]
-  const rival = clash ? (lead.has(clash.a) ? clash.b : clash.a) : undefined
+  const candidate = clash ? (lead.has(clash.a) ? clash.b : clash.a) : undefined
+  const rival = candidate && !lead.has(candidate) ? candidate : undefined
   const sections = music.form.map((s) => ({
     name: s.label,
+    feature: s.feature,
+    detail: s.detail,
+    peakBar: s.peakBar,
+    leadIds: s.leadIds,
     index: s.occurrence,
     from: s.from,
     to: s.to,
