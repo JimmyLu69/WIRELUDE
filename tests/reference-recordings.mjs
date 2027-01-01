@@ -20,7 +20,7 @@ const bundle = await build({
  import { voiceFamily, chooseVoices, leadOptions, backingOptions, sectionalVoice } from './src/reference-voices.ts'
  import { referenceSketch } from './src/reference-sketch.ts'
  import { conductor } from './src/conductor.ts'
- import { sourceNotes } from './src/production.ts'
+ import { audibleLanes, sourceNotes, sourceWindow } from './src/production.ts'
  import { demoProject } from './src/demo.ts'
  import { applyEdits } from './src/core.ts'
  window.audit=async()=>{
@@ -41,11 +41,15 @@ const bundle = await build({
       const sketch=referenceSketch(p,296,direction,16)
       const project=applyEdits(demoProject(),sketch.edits)
       const song=project.production.timeline,c=conductor(song,project.bpm),m=c.markers[0]
-      const played=song.lanes.flatMap(l=>{
-        const onsets=l.clips.flatMap(clip=>sourceNotes(project,l,clip)
-          .filter(n=>n.step>=clip.offset && n.step<clip.offset+clip.length && n.velocity>0)
-          .map(n=>({at:clip.at+n.step-clip.offset,pitch:n.pitch,v:n.velocity})))
-        if(l.mute||!l.volume||!onsets.length)return []
+      const played=audibleLanes(song.lanes).flatMap(l=>{
+        const onsets=l.clips.flatMap(clip=>{
+          const range=sourceWindow(clip,0,Infinity)
+          if(!range)return []
+          return sourceNotes(project,l,clip)
+            .filter(n=>n.step>=range.from && n.step<range.to && n.velocity>0)
+            .map(n=>({at:clip.at+(n.step-clip.offset)*clip.stretch,pitch:n.pitch,v:n.velocity}))
+        }).sort((a,b)=>a.at-b.at)
+        if(!onsets.length)return []
         const bins=Array.from({length:8},(_,i)=>{
           const line=onsets.filter(n=>Math.floor(c.barAt(n.at)*8/song.bars)===i)
           if(!line.length)return null
@@ -97,8 +101,8 @@ try {
     await page.locator('input').setInputFiles(path)
     const measurements = await page.evaluate(() => window.audit())
     const checks = measurements.map((m) => {
-      const pulse = r.bpm == null || (m.bpm != null && Math.abs(m.bpm - r.bpm) <= 2)
-      const meter = r.meter == null || m.meter === r.meter
+      const pulse = r.bpm == null ? null : m.bpm != null && Math.abs(m.bpm - r.bpm) <= 2
+      const meter = r.meter == null ? null : m.meter === r.meter
       const seconds =
         r.bpm && r.meter ? ((r.meter === '6/8' ? 2 : r.meter === '3/4' ? 3 : 4) * 16 * 60) / r.bpm : null
       const arranged = m.clocks.every(
@@ -135,7 +139,7 @@ try {
         performed: directions.balanced,
         directions,
         arranged,
-        pass: pulse && meter && family !== false && m.tempoConsistent && arranged,
+        pass: pulse !== false && meter !== false && family !== false && m.tempoConsistent && arranged,
       }
     })
     const top = (role, n) =>
@@ -180,23 +184,20 @@ const perturbations = results
   )
 for (const k of ['lead1', 'backing1', 'answer1', 'pulse', 'meterOK', 'familyOK'])
   summary['variants_' + k] = count(perturbations.map((m) => m[k]))
-summary.combined = count(
-  perturbations.map((m) =>
-    m.lead1 == null || m.backing1 == null
-      ? null
-      : m.lead1 && m.backing1 && m.pulse && m.meterOK && m.arranged,
-  ),
-)
+// Missing labels are unscored. A missing prediction on a labelled example
+// is a miss. All joint counts must check the same rendered clock.
+const clockMatch = (m) =>
+  m.pulse == null || m.meterOK == null ? null : m.pulse && m.meterOK && m.tempoConsistent && m.arranged
+const joint = (m, lead, backing) => {
+  const clock = clockMatch(m)
+  return clock == null || lead == null || backing == null ? null : clock && lead && backing
+}
+const firstChoice = (m) => joint(m, m.lead1, m.backing1)
+summary.combined = count(perturbations.map(firstChoice))
 for (const role of ['lead', 'backing', 'texture', 'answer']) {
   summary['played_' + role] = count(perturbations.map((m) => m.performed[role]))
 }
-summary.scoredPerformance = count(
-  perturbations.map((m) =>
-    m.performed.backing == null
-      ? null
-      : m.performed.lead && m.performed.backing && m.pulse && m.meterOK && m.arranged,
-  ),
-)
+summary.scoredPerformance = count(perturbations.map((m) => joint(m, m.performed.lead, m.performed.backing)))
 // Report optional roles only where they were labelled. Omitting a reply
 // in the sparse arrangement may be deliberate, so show each direction.
 const whole = results.map((r) => r.checks[0])
@@ -213,19 +214,13 @@ summary.lineages = lineages.map((lineage) => {
   const family = results.filter((r) => r.lineage === lineage).map((r) => r.checks[0])
   return {
     lineage,
-    combined: count(
-      family.map((m) =>
-        m.lead1 == null || m.backing1 == null
-          ? null
-          : m.lead1 && m.backing1 && m.pulse && m.meterOK && m.arranged,
-      ),
-    ),
+    combined: count(family.map(firstChoice)),
   }
 })
 summary.clockAndVoices = { both: 0, clockOnly: 0, voicesOnly: 0, neither: 0 }
 for (const m of whole) {
-  if (m.lead1 == null || m.backing1 == null) continue
-  const clock = m.pulse && m.meterOK && m.arranged
+  const clock = clockMatch(m)
+  if (clock == null || m.lead1 == null || m.backing1 == null) continue
   const voices = m.performed.lead && m.performed.backing
   summary.clockAndVoices[clock ? (voices ? 'both' : 'clockOnly') : voices ? 'voicesOnly' : 'neither']++
 }
@@ -241,11 +236,7 @@ summary.unknown = {
   pulse: whole.filter((m) => m.bpm == null).length,
   meter: whole.filter((m) => !m.meter).length,
 }
-summary.labelledTiming = count(
-  whole.map((m, i) =>
-    records[i].bpm == null || records[i].meter == null ? null : m.pulse && m.meterOK && m.arranged,
-  ),
-)
+summary.labelledTiming = count(whole.map(clockMatch))
 console.log(summary)
 await mkdir('artifacts', { recursive: true })
 await writeFile(
@@ -255,7 +246,7 @@ await writeFile(
 assert.equal(summary.fixed.hits, summary.fixed.total, 'Fixed tempo, meter, family or project clock mismatch')
 if (single) {
   assert(
-    summary.combined.total === records.length,
+    records.every((r) => r.lead?.length && r.backing?.length),
     'Provide lead and accompaniment labels for each recording',
   )
   console.log('Exploratory full recordings', summary.combined.total)

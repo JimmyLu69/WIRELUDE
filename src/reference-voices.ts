@@ -19,7 +19,7 @@ function keyEvidence(d: Details) {
   return (
     0.22 * bound((d.palette.keys - 0.54) / 0.25) +
     0.22 * bound((separation - 0.085) / 0.2) +
-    0.16 * bound((d.mix.body - 0.25) / 0.23) +
+    0.16 * bound(((d.tone?.body ?? d.mix.body) - 0.25) / 0.23) +
     0.15 * bound((0.22 - rake) / 0.17) +
     0.12 * bound((0.19 - slide) / 0.16) +
     0.08 * bound((0.79 - vibrato) / 0.4) +
@@ -45,8 +45,6 @@ export function ensembleLayers(d: Details) {
     d.tone.sub < 0.1 ||
     p.bass * c.lowPulse < 0.32 ||
     p.synth < 0.46 ||
-    p.keys < 0.7 ||
-    p.sustain < 0.49 ||
     d.harmony.seventh < 0.4
   )
     return
@@ -61,15 +59,40 @@ export function ensembleLayers(d: Details) {
   const held = 0.45 * bed + 0.3 * p.strings + 0.25 * (d.expression?.vibrato ?? 0)
   const brass = c.brilliance * 0.5 + avg((x) => x.kit ?? 0) * 0.3 + avg((x) => x.reed ?? 0) * 0.2
   const pitched = (attack > held || (c.brilliance > 0.55 && brass > 0.46)) && layers > 0.57
-  const lead: Voice = pitched ? (p.synth > 0.55 ? 'lead' : 'feltkeys') : held > 0.45 ? 'strings' : 'piano'
+  // Repeated, connected high phrases can enter over the keyboard attacks.
+  // Compare wind and bow evidence in the same passages as the upper line.
+  // A high chord stab or a single pickup is insufficient.
+  const upper = b.filter((_, i) => {
+    const line = d.lines?.[i]
+    return line && line.clarity > 0.45 && line.center > 0.55 && line.short < 0.6
+  })
+  // Summing the channels can change the global sustain and vibrato scores.
+  // Use local evidence for a wind lead before testing the full chord bed.
+  const wind =
+    layers > 0.57 &&
+    p.synth <= 0.55 &&
+    p.keys > p.synth &&
+    articulation > 0.42 &&
+    upper.length >= b.length / 2 &&
+    upper.filter((part) => (part.reed ?? 0) > Math.max(0.2, part.bow ?? 0)).length >= 2
+  if (!wind && (p.keys < 0.7 || p.sustain < 0.49)) return
+  const lead: Voice = wind
+    ? 'winds'
+    : pitched
+      ? p.synth > 0.55
+        ? 'lead'
+        : 'feltkeys'
+      : held > 0.45
+        ? 'strings'
+        : 'piano'
   const pad: Voice =
-    pitched && (attack > 0.43 || brass > 0.5) ? 'guzheng' : lead === 'piano' ? 'strings' : 'feltkeys'
+    pitched && !wind && (attack > 0.43 || brass > 0.5) ? 'guzheng' : lead === 'piano' ? 'strings' : 'feltkeys'
   const answer: Voice = brass > 0.49 ? 'trumpet' : response > 0.38 ? 'harp' : 'winds'
   return {
     lead,
     pad,
     answer,
-    texture: pitched ? 'feltkeys' : 'winds',
+    texture: wind ? 'strings' : pitched ? 'feltkeys' : 'winds',
     bass: 'bass',
     drums: 'membrane',
     percussion: 'drums',
@@ -98,6 +121,19 @@ function acousticParts(d: Details) {
     return { family: 'reed', lead: 'clarinet', pad: 'strings' } as const
   if (c.decay > 0.4 && d.tone.width < 0.35 && p.drums > 0.55 && p.sustain < 0.46)
     return { family: 'chip', lead: 'lead', pad: 'modalKeys' } as const
+  // A connected high line can carry bow modulation over a very strong
+  // bass pulse. Require repeated local bows, not just global vibrato.
+  const bowed = b.filter((v) => (v.bow ?? 0) > 0.5 && (v.bow ?? 0) > (v.reed ?? 0)).length
+  if (
+    bowed > b.length / 2 &&
+    x.vibrato > 0.69 &&
+    x.separation < 0.19 &&
+    p.strings > 0.5 &&
+    p.strings < 0.65 &&
+    f.center > 0.54 &&
+    c.decay < 0.29
+  )
+    return { family: 'bowed', lead: 'violin', pad: 'strings' } as const
   // An upper-register rake over a metrical bass can be a plucked
   // melody. A hammer response suggests a different accompanying voice.
   if (
@@ -122,14 +158,33 @@ function acousticParts(d: Details) {
     layers > 0.48 &&
     (x.vibrato > 0.45 || (bed > 0.6 && f.center > 0.54))
   ) {
+    // Strong bows suppress the average hammer score. Check for separate
+    // attacks under the melody when the chord bed decays between notes.
+    const strikes = b.filter((v) => (v.hammer ?? 0) > 0.2 && (v.sustain ?? 1) < 0.55)
+    const comping = p.keys > p.strings && bed < 0.5 && strikes.length >= Math.max(2, b.length / 3)
     return {
       family: 'bowed',
       lead: 'strings',
-      pad: hammer > 0.62 ? 'feltkeys' : hammer > 0.42 && keys > 0.58 ? 'piano' : 'strings',
+      pad: hammer > 0.62 ? 'feltkeys' : comping || (hammer > 0.42 && keys > 0.58) ? 'piano' : 'strings',
     } as const
   }
   // Pedalled keys under a soft, polyphonic bed lack sustained bow
   // movement, even where the overall spectrum looks like strings.
+  if (
+    p.keys > 0.57 &&
+    d.tone.body > 0.49 &&
+    c.brilliance < 0.2 &&
+    !hollow &&
+    hammer > 0.42 &&
+    bow < 0.15 &&
+    x.vibrato < 0.28 &&
+    f.short < 0.35
+  )
+    return {
+      family: 'keys',
+      lead: 'feltkeys',
+      pad: bed > 0.4 && p.synth > 0.35 ? 'pad' : 'modalKeys',
+    } as const
   if (keys > 0.64 && d.tone.body > 0.49 && bow < 0.19 && c.brilliance < 0.4 && f.short < 0.35)
     return { family: 'keys', lead: 'piano', pad: 'feltkeys' } as const
   if (
@@ -158,6 +213,7 @@ export function voiceFamily(detail: Details) {
   const c = detail.color
   if (!c || !detail.phrasing) return
   const layered = ensembleLayers(detail)
+  if (layered?.lead === 'winds') return 'reed'
   if (layered) return layered.lead === 'strings' ? 'bowed' : layered.lead === 'lead' ? 'chip' : 'keys'
   const acoustic = acousticParts(detail)
   if (acoustic) return acoustic.family

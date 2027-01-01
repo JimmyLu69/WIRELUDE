@@ -533,8 +533,16 @@ function recurringRuns(events: CellNote[]) {
   }
   return best
 }
-export function phraseRepetition(events: CellNote[]) {
-  if (events.length < 4) return 0
+export function phraseRepetition(notes: CellNote[], barTicks = 16) {
+  if (notes.length < 4) return 0
+  // Keep the actual meter, but measure windows from the first attack.
+  // A pickup or a shifted clip must not split identical runs differently
+  // in either the short-cell counts or the overlapping five-note windows.
+  const origin = notes[0].at
+  const events = notes.map((n) => ({
+    ...n,
+    bar: Math.floor((n.at - origin + 1e-7) / barTicks),
+  }))
   // Track short cells across instruments and bar lines. A single return
   // is allowed. Overused onset grids are weaker evidence than pitches.
   const byBar = new Map<number, typeof events>()
@@ -546,12 +554,13 @@ export function phraseRepetition(events: CellNote[]) {
     spans.at(-1)!.push(e)
   }
   // A pickup or a final cadence is not evidence against all earlier phrases.
-  const runs = spans.filter((x) => x.length >= 4 && x.length <= 13).length >= 3
+  const phrase = (xs: CellNote[]) => xs.length >= 2 && xs.length <= 13
+  const runs = spans.filter(phrase).length >= 3
   let group = 0
   const separated = runs
     ? spans.flatMap((xs) => {
         const base = group
-        const whole = xs.length >= 4 && xs.length <= 13
+        const whole = phrase(xs)
         group += 2 + (whole ? 0 : xs.at(-1)!.bar - xs[0].bar)
         return xs.map((x) => ({ ...x, bar: base + (whole ? 0 : x.bar - xs[0].bar) }))
       })
@@ -853,7 +862,7 @@ export function writing(take: Take, style: Style) {
       .slice(1)
       .map((n, i) => +(melody[i].at + melody[i].length > n.at + 0.15 && melody[i].velocity > 0.5)),
   )
-  const repetition = phraseRepetition(melody)
+  const repetition = phraseRepetition(melody, barTicks)
   const musicality =
     melody.length >= 2
       ? Math.round(100 * (1 - bound(0.52 * awkward + 0.3 * dissonance + 0.18 * parallel + 0.14 * repetition)))

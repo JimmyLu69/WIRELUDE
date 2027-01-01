@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## [2.10.3] - 2027-01-02
+
+[Open Reference Studio](https://wirelude.vercel.app/#reference) · [Verification and limits](docs/2.10.3.md) · [中文说明](docs/reference-studio.md)
+
+Maintenance fixes only. Existing sessions and agent tools keep their formats.
+
+- Recover the whistle-like lead in *Band* with the existing winds voice. Preserve the keyboard accompaniment across mono, trimmed and quieter inputs. Correct soft piano, violin and string ensemble misclassifications.
+- Keep the chosen instruments when borrowing another performance's phrasing or mix. Correct zero-weight handoffs, reordered duplicate profiles and proportionally scaled tempo weights.
+- Keep dense short motifs at the same repetition score when moved across bar lines. Preserve separated two- and three-note returns.
+- Check the played parts and arrangement clock consistently. Joint matches rose from 18/20 to 19/20 on the fixed projects and from 2/6 to 5/6 on the additional renders. These recordings informed the fixes. Two single-onset examples still lack a measurable pulse.
+
 ## [2.10.2] - 2027-01-02
 
 [Reference Studio](https://wirelude.vercel.app/#reference) · [Verification and limits](docs/2.10.2.md) · [中文说明](docs/reference-studio.md)

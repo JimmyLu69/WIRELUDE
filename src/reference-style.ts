@@ -617,7 +617,19 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
   if (!refs.length) throw Error('empty')
   // Establish one canonical summation and tie order independent of file
   // name, random UUID, or drag order. Explicit source choices still win.
-  const keys = new Map(refs.map((r) => [r, JSON.stringify(r.profile)]))
+  // A saved profile can have the same measurements in a different field
+  // order. Sort object keys recursively, preserving musical array order.
+  const keyOf = (p: Style) =>
+    JSON.stringify(p, (_, v) =>
+      v && typeof v === 'object' && !Array.isArray(v)
+        ? Object.fromEntries(
+            Object.keys(v)
+              .sort()
+              .map((k) => [k, v[k]]),
+          )
+        : v,
+    )
+  const keys = new Map(refs.map((r) => [r, keyOf(r.profile)]))
   const compare = (a: Reference, b: Reference) => {
     const evidence = (r: Reference) =>
       r.profile.confidence + (r.profile.rhythm?.certainty ?? 0) + (r.profile.rhythm?.manualMeter ? 2 : 0)
@@ -814,7 +826,7 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
       const sum = (items: Reference[]) => items.reduce((s, r) => s + r.weight, 0)
       // Moving off zero must not flip a dominant pulse. Crossfade the
       // octave interpretation only as the competing vote becomes material.
-      const ratio = sum(near) / Math.max(1, sum(far))
+      const ratio = far.length ? sum(near) / sum(far) : 1
       const amount = bound((ratio - 0.1) / 0.7)
       const anchor = far.length && amount < 0.5 ? far[0] : near[0]
       if (far.length) {
@@ -964,7 +976,24 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
       }
     }
     const auto = ensemble()
-    const singleTone = tone.pinned || (tone.list.length === 1 && refs.some((r) => r.weights?.tone != null))
+    // A zero on an already silent source must not turn the remaining
+    // performance into a pinned solo and suppress its sectional handoffs.
+    const requested = (role: Role) => {
+      const { which } = inputs(refs, sources, role)
+      return refs.some((r) => {
+        const explicit = r.weights?.[which]
+        return explicit != null && (explicit > 0 || r.weight > 0)
+      })
+    }
+    // Borrowing phrasing or rhythm must not reclassify the only instrument
+    // source using the other recording's vibrato, pulse or chord density.
+    const borrowed =
+      tone.list.length === 1 &&
+      [groove, drums, bass, harmonic, phrasing].some((group) =>
+        group.list.some((r) => keys.get(r) !== keys.get(tone.list[0])),
+      )
+    const selectedTone = tone.pinned || (tone.list.length === 1 && requested('tone'))
+    const singleTone = selectedTone || borrowed
     const band = singleTone ? locked(tone) : auto?.parts
     const strongest = (role: 'drums' | 'bass', g: Group, score: (p: Style) => number) => {
       const selected = g.list.reduce((a, b) =>
@@ -974,8 +1003,6 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
       const p = selected.profile
       return p.detail && p.rhythm ? chooseVoices(p, p.detail, 'balanced', p.rhythm) : undefined
     }
-    const requested = (k: 'drums' | 'bass') =>
-      refs.some((r) => r.weights?.[inputs(refs, sources, k).which] != null)
     const low = bass.pinned
       ? locked(bass)
       : (auto || requested('bass')) && strongest('bass', bass, (p) => p.bass)
@@ -1001,7 +1028,9 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
             }
           : prior?.players
             ? { players: prior.players, inferred: true, duet: prior.duet, support: prior.support }
-            : {}),
+            : borrowed && !selectedTone && !prior?.parts.lead
+              ? { inferred: true }
+              : {}),
         parts: { ...prior?.parts, ...parts } as NonNullable<Details['identity']>['parts'],
       }
     } else if (tone.list.length === 1) detail.identity = tone.leader.detail?.identity

@@ -102,6 +102,165 @@ function band() {
   Object.assign(k.color!, { brilliance: 0.31, lowPulse: 0.29 })
   return [synth, keys, bow]
 }
+test('A soft hammer and sustained backing do not imply a clarinet solo', () => {
+  const p = source('soft').profile
+  const d = p.detail!
+  Object.assign(d.palette, { synth: 0.4, keys: 0.7 })
+  Object.assign(d.tone!, { body: 0.62 })
+  Object.assign(d.expression!, { vibrato: 0.1, rake: 0.86 })
+  Object.assign(d.color!, { brilliance: 0.12, hollow: 0.02 })
+  Object.assign(d.phrasing!, { short: 0.16 })
+  for (const part of d.backing!) Object.assign(part, { hammer: 0.6, bow: 0.08, reed: 0.3 })
+  const voices = chooseVoices(p, d, 'balanced', p.rhythm!)
+  assert.deepEqual([voices.lead, voices.pad], ['feltkeys', 'pad'])
+  for (const part of d.backing!) Object.assign(part, { hammer: 0.05, reed: 0.68 })
+  Object.assign(d.color!, { hollow: 0.45 })
+  d.palette.winds = 0.4
+  assert.equal(voiceFamily(d), 'reed')
+})
+
+test('Repeated bow attacks over a pulsed bass distinguish a high solo from synthesis', () => {
+  const p = band()[0].profile
+  const d = p.detail!
+  Object.assign(d.palette, { strings: 0.59, sustain: 0.38, synth: 0.48 })
+  Object.assign(d.phrasing!, { center: 0.67 })
+  Object.assign(d.color!, { brilliance: 0.7 })
+  const play = () => chooseVoices(p, d, 'balanced', p.rhythm!)
+  for (const part of d.backing!) Object.assign(part, { bow: 0.18, reed: 0.3 })
+  d.backing![0].bow = 0.8
+  assert.equal(play().lead, 'lead')
+  for (const part of d.backing!.slice(1, 6)) part.bow = 0.7
+  assert.deepEqual([play().lead, play().pad], ['violin', 'strings'])
+})
+
+test('Attacks under a sustained lead can belong to a separate decaying chord bed', () => {
+  const p = source('ensemble').profile
+  const d = p.detail!
+  const play = () => chooseVoices(p, d, 'balanced', p.rhythm!)
+  d.backing!.forEach((part, i) =>
+    Object.assign(part, { bow: 0.64, hammer: i % 2 ? 0.3 : 0.04, sustain: 0.44 }),
+  )
+  assert.deepEqual([play().lead, play().pad], ['strings', 'piano'])
+  for (const part of d.backing!) part.sustain = 0.65
+  assert.deepEqual([play().lead, play().pad], ['strings', 'strings'])
+})
+
+test('Explicit silence leaves unpinned handoffs intact and borrowed phrasing leaves the soloist intact', () => {
+  const [s, k, c] = band()
+  const d = c.profile.detail!
+  d.backing!.forEach((v, i) => Object.assign(v, { bow: i < 2 ? 0.14 : 0.65, reed: i < 2 ? 0.61 : 0.16 }))
+  k.weight = 0
+  k.weights = { tone: 0, bass: 0, drums: 0 }
+  assert.deepEqual(blendReferences([c, k]), blendReferences([c]))
+  const borrowed = blendReferences([c, k], { ...automatic, phrasing: k.id })
+  assert.deepEqual(borrowed.detail!.expression, k.profile.detail!.expression)
+  assert.equal(chooseVoices(borrowed, borrowed.detail!, 'balanced', borrowed.rhythm!).lead, 'strings')
+  assert.equal(sectionalVoice(borrowed.detail!, 0), 'winds')
+  const before = blendReferences([s])
+  const after = blendReferences([s, k], { ...automatic, mix: k.id })
+  assert.deepEqual(after.detail!.tone, before.detail!.tone)
+  assert.equal(voiceFamily(after.detail!), voiceFamily(before.detail!))
+})
+
+test('Reordering fields on reimport cannot split the weight of the same source', () => {
+  const [a, b] = band()
+  a.weight = 65
+  b.weight = 80
+  const half = { ...b, weight: 40 }
+  const copy = structuredClone({ ...half, id: 'reopened' })
+  const color = copy.profile.detail!.color!
+  copy.profile.detail!.color = {
+    lowPulse: color.lowPulse,
+    hollow: color.hollow,
+    decay: color.decay,
+    brilliance: color.brilliance,
+  }
+  assert.deepEqual(blendReferences([a, b]), blendReferences([half, a, copy]))
+  for (const scale of [1, 0.01, 0.001]) {
+    Object.assign(a.profile, { bpm: 180, confidence: 0.75 })
+    Object.assign(b.profile, { bpm: 90, confidence: 0.75 })
+    a.weight = 65 * scale
+    b.weight = 80 * scale
+    assert.equal(blendReferences([a, b]).bpm, 90)
+  }
+})
+
+test('Continuous ostinatos score identically at every pickup in simple and compound bars', () => {
+  for (const ticks of [12, 16]) {
+    for (let length = 2; length <= 12; length++) {
+      for (const period of [ticks / 2, ticks]) {
+        const run = (offset: number, varied: boolean) =>
+          Array.from({ length: 8 }, (_, j) =>
+            Array.from({ length }, (_, i) => {
+              const at = offset + j * period + (i * (period - 2)) / length
+              const pitch = varied ? 56 + ((i * 7 + j * j + i * j * 3) % 15) : 60 + ((i * 5) % 8) + (j % 4)
+              return { bar: Math.floor(at / ticks), at, pitch, length: 0.5 }
+            }),
+          ).flat()
+        const repeat = phraseRepetition(run(0, false), ticks)
+        const varied = phraseRepetition(run(0, true), ticks)
+        assert(repeat >= 0.45 && repeat > varied)
+        for (let shift = 0; shift < ticks; shift++) {
+          for (const change of [false, true]) {
+            const score = phraseRepetition(run(shift + 0.125, change), ticks)
+            assert(Math.abs(score - (change ? varied : repeat)) < 1e-8)
+          }
+        }
+      }
+    }
+  }
+})
+
+test('Two and three note turns separated by rests survive all bar offsets', () => {
+  for (const n of [2, 3]) {
+    const score = (shift: number, loops: number) =>
+      phraseRepetition(
+        Array.from({ length: loops }, (_, s) =>
+          Array.from({ length: n }, (_, i) => {
+            const at = shift + s * 48 + i * 5
+            return { at, bar: Math.floor(at / 16), pitch: 64 + s + 3 * i, length: 1 }
+          }),
+        ).flat(),
+      )
+    for (let shift = 0; shift < 16; shift++) {
+      assert.equal(score(shift, 2), 0)
+      assert(score(shift, 8) > 0.7)
+      assert.equal(score(shift, 8), score(0, 8))
+    }
+  }
+})
+
+test('A sustained high wind entry stays above hammer accompaniment, even after an instrumental intro', () => {
+  const [s] = band()
+  const p = s.profile
+  const d = p.detail!
+  Object.assign(d.palette, { synth: 0.5, strings: 0.58 })
+  Object.assign(d.expression!, { vibrato: 0.2, separation: 0.3 })
+  d.color!.brilliance = 0.5
+  for (const part of d.backing!)
+    Object.assign(part, { hammer: 0.7, reed: 0.3, bow: 0.12, reply: 0.43, layers: 0.67, sustain: 0.54 })
+  d.lines = d.backing!.map(() => ({ ...d.phrasing!, center: 0.4 }))
+  const play = () => chooseVoices(p, d, 'balanced', p.rhythm!)
+  d.lines[2].center = 0.65
+  assert.equal(play().lead, 'feltkeys')
+  for (const line of d.lines.slice(3, 7)) line.center = 0.65
+  assert.equal(voiceFamily(d), 'reed')
+  assert.deepEqual([play().lead, play().pad], ['winds', 'feltkeys'])
+  assert(
+    melodyParts(referenceSketch(p, 296, 'balanced', 16)).some((v) => v.source === 'winds' && v.notes > 0),
+  )
+  Object.assign(d.palette, { keys: 0.66, sustain: 0.44 })
+  d.expression!.vibrato = 0.93
+  assert.deepEqual([play().lead, play().pad], ['winds', 'feltkeys'])
+  Object.assign(d.palette, { keys: 0.82, sustain: 0.6 })
+  d.expression!.vibrato = 0.2
+  for (const line of d.lines) line.short = 0.8
+  assert.equal(play().lead, 'feltkeys')
+  for (const line of d.lines) line.short = 0.3
+  for (const part of d.backing!) part.bow = 0.55
+  assert.equal(play().lead, 'feltkeys')
+})
+
 test('A bass-heavy ensemble keeps independent lead, backing and reply evidence', () => {
   const [s] = band(),
     p = s.profile,
