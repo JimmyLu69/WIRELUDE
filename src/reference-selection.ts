@@ -24,10 +24,10 @@ function eventsOf(take: Take, lane: Lane) {
     .sort((a, b) => a.at - b.at)
 }
 const leadOf = (take: Take) =>
-  eventsOf(
-    take,
-    timeline(take).lanes.find((l) => l.musicalRole === 'melody')!,
-  )
+  timeline(take)
+    .lanes.filter((l) => l.musicalRole === 'melody')
+    .flatMap((l) => eventsOf(take, l))
+    .sort((a, b) => a.at - b.at)
 type Events = ReturnType<typeof eventsOf>
 function lines(events: Events) {
   const plain = events.filter(
@@ -200,6 +200,12 @@ function candidates(take: Take) {
     const paths = voicedLines(events, foreground)
     return paths.map((voice) => ({ voice, foreground, ambiguous: paths.length > 2 }))
   })
+  const leads = parts.filter((p) => p.foreground)
+  if (leads.length > 1) {
+    const melody = leads.flatMap((p) => p.events).sort((a, b) => a.at - b.at)
+    if (melody.every((n, i) => !i || n.at > melody[i - 1].at))
+      result.push({ voice: melody, foreground: true, ambiguous: false })
+  }
   let incomplete = false
   const fragments = parts.filter((p) => p.events.length < 5)
   if (fragments.length > 2) {
@@ -447,6 +453,27 @@ export function motion(events: Events) {
     center: bound((mean(events.map((n) => n.pitch)) - 48) / 36),
   }
 }
+// Count repeated pitch contours with the same onset grid. A motif can
+// return once; repeated loops and mechanical two-note oscillations cost more.
+export function phraseRepetition(events: Pick<Events[number], 'at' | 'pitch' | 'bar'>[]) {
+  if (events.length < 5) return 0
+  const counts = new Map<string, number>()
+  let repeats = 0,
+    loops = 0
+  for (let i = 4; i < events.length; i++) {
+    const line = events.slice(i - 4, i + 1)
+    if (line[4].bar - line[0].bar > 2) continue
+    const key = line
+      .slice(1)
+      .map((n, j) => [n.pitch - line[j].pitch, Math.round((n.at - line[j].at) * 2)].join('/'))
+      .join(',')
+    const seen = counts.get(key) ?? 0
+    counts.set(key, seen + 1)
+    if (seen) repeats += seen === 1 ? 0.25 : 1
+    if (line.slice(2).every((n, j) => n.pitch === line[j].pitch)) loops++
+  }
+  return bound((repeats + loops) / (events.length - 4))
+}
 // Inspect the performed timeline, including fractional starts and local clips.
 // Style distance and musicality never reward matching ordered source pitches.
 export function writing(take: Take, style: Style) {
@@ -481,7 +508,7 @@ export function writing(take: Take, style: Style) {
         bar.space += n.length
       }
       if (l.name === 'Response') bar.responses++
-      bar[i < 4 && l.from ? l.from : 'extra']++
+      bar[l.musicalRole === 'melody' ? 'lead' : i < 4 && l.from ? l.from : 'extra']++
       if (l.from === 'drums' && n.pitch === 36) kicks.push(n.at)
       if (l.from === 'bass') bass.push(n.at)
       if (l.from === 'pad' && i < 4) chords.push(n)
@@ -571,7 +598,16 @@ export function writing(take: Take, style: Style) {
     melody.length >= 2
       ? Math.round(100 * (1 - bound(0.52 * awkward + 0.3 * dissonance + 0.18 * parallel)))
       : null
-  return { phrase, form, groove, layers, musicality, short: observed.short, reprise }
+  return {
+    phrase,
+    form,
+    groove,
+    layers,
+    musicality,
+    short: observed.short,
+    reprise,
+    repetition: phraseRepetition(melody),
+  }
 }
 export function shortlist(
   style: Style,
@@ -592,6 +628,7 @@ export function shortlist(
       w.phrase * 0.32 +
       w.form * 0.32 +
       w.reprise * relation +
+      0.34 * w.repetition +
       w.groove * 0.12 +
       w.layers * 0.08 +
       (100 - (w.musicality ?? 50)) * 0.0016

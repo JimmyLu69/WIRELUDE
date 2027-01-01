@@ -4,7 +4,8 @@ import { build } from 'esbuild'
 import { chromium } from 'playwright'
 import { strict as assert } from 'node:assert'
 import { pathToFileURL } from 'node:url'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
 const bundle = await build({
   entryPoints: ['tests/reference-corpus.js'],
   bundle: true,
@@ -29,7 +30,7 @@ try {
       const flip = randomInt(2)
       rounds.push({
         id: name,
-        order: flip ? ['2.9.5', 'legacy'] : ['legacy', '2.9.5'],
+        order: flip ? [version, 'legacy'] : ['legacy', version],
         audio: flip ? [clips[0], clips[2], clips[1]] : clips,
       })
     }

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { pulseEstimate } from './hearing.ts'
+import { spectrum } from './voices-analog.ts'
 export const ratio = z.number().finite().min(0).max(1)
 export const meters = ['4/4', '3/4', '6/8'] as const
 export const rhythmSchema = z
@@ -166,6 +167,95 @@ function continuousCycles(audio: AudioBuffer) {
     .filter((g) => g != null)
     .filter((g) => g.main.length >= 8)
 }
+// Soft bass notes can carry the meter without producing broadband peaks.
+// Compare the rise of individual low partials across continuous windows.
+// A single accent every bar is not enough to establish its subdivisions.
+export function harmonicPulse(x: Float32Array, y: Float32Array, rate: number) {
+  if (rate < 2000 || x.length !== y.length) return
+  const stride = Math.max(1, Math.round(rate / 4000))
+  const hop = Math.round(rate / 100)
+  const n = 256,
+    window = Float64Array.from({ length: n }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n))
+  const width = Math.min(800, Math.floor((x.length / 4 - stride * n) / hop))
+  if (width < 640) return
+  const band = Math.min(32, Math.floor((220 * n * stride) / rate))
+  const input = new Float64Array(n)
+  const sections = Array.from({ length: 4 }, (_, k) => {
+    const first = Math.floor(((k + 0.5) * x.length) / 4 - (width * hop + stride * n) / 2)
+    const prev = [new Float64Array(band), new Float64Array(band)]
+    const flux = new Float64Array(width)
+    for (let frame = 0; frame < width; frame++) {
+      for (let i = 0, pos = first + frame * hop; i < n; i++) {
+        let sum = 0
+        for (let j = 0; j < stride; j++, pos++) sum += x[pos] + y[pos]
+        input[i] = (window[i] * sum) / stride
+      }
+      const { real, imag } = spectrum(input)
+      let power = 0
+      const last = prev[frame % 2]
+      for (let j = 2; j < band; j++) {
+        const amp = Math.hypot(real[j], imag[j])
+        power += Math.max(0, amp - last[j]) ** 2
+        last[j] = amp
+      }
+      if (frame >= 2) flux[frame] = Math.sqrt(power)
+    }
+    const v = flux.map((z, i) => {
+      let base = 0
+      for (let j = Math.max(i - 12, 0); j <= Math.min(width - 1, i + 12); j++) base += flux[j]
+      return Math.max(0, z - (0.68 * base) / 25)
+    })
+    const onset = v.map((z, i) => (2 * z + (v[i - 1] ?? 0) + (v[i + 1] ?? 0)) / 4)
+    const energy = onset.reduce((a, b) => a + b * b, 0)
+    const cache = new Map<number, number>()
+    return (lag: number) => {
+      if (energy < 1e-9) return 0
+      if (!cache.has(lag)) {
+        let sum = 0
+        for (let i = lag; i < width; i++) sum += onset[i] * onset[i - lag]
+        cache.set(lag, (sum / energy) * Math.min(1.7, width / (width - lag)))
+      }
+      return cache.get(lag)!
+    }
+  })
+  const candidate = (bpm: number) => {
+    const beat = (60 * rate) / (hop * bpm)
+    const strengths = sections.map((corr) => {
+      const at = (b: number) => corr(Math.round(b * beat))
+      const slope = (b: number) => at(b) - 0.5 * (at(b - 0.21) + at(b + 0.21))
+      const [a, b, c, d, e, f] = [1, 2, 3, 4, 5, 6].map(slope)
+      const three = (c + f) * 0.5 - (b + d) * 0.5
+      const pulse = (2 * a + b + c + d + e) / 6
+      const score = pulse + 0.25 * Math.max(0, three) + 0.18 * Math.min(a, b)
+      return { score, three, inner: (a + b) / 2, paired: b - a }
+    })
+    return {
+      bpm,
+      strengths,
+      score: mean(strengths.map((v) => v.score)),
+      three: mean(strengths.map((v) => v.three)),
+    }
+  }
+  const list = Array.from({ length: 121 }, (_, i) => candidate(60 + i)).sort((a, b) => b.score - a.score)
+  // A strong once-per-bar bass can win at half-bar speed. Prefer three
+  // beats only if the intervening attacks also agree across the recording.
+  const pair = list[0]
+  const triple = list.find(
+    (v) =>
+      Math.abs(v.bpm - 1.5 * pair.bpm) <= 1 &&
+      v.three > 0.1 &&
+      v.score > 0.74 * pair.score &&
+      v.strengths.filter((s) => s.three > 0.05).length >= 3,
+  )
+  const best = triple && mean(pair.strengths.map((v) => v.paired)) > 0.08 ? triple : pair
+  if (best.score < 0.12 || best.strengths.filter((v) => v.score > 0.08 && v.inner > 0.025).length < 3) return
+  return {
+    bpm: best.bpm,
+    confidence: Math.min(0.68, 0.22 + best.score),
+    meter: best.three > 0.1 ? ('3/4' as const) : ('4/4' as const),
+  }
+}
+
 // Sparse attacks in separate four-second excerpts can agree on an alias.
 // Cross-check the pulse on longer, continuous regions. A replacement needs
 // independent support from energy and high-frequency changes.

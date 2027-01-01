@@ -5,7 +5,7 @@ import { verifyLongPulse } from '../src/reference-rhythm.ts'
 import { applyEdits } from '../src/core.ts'
 import { unmetered, voiceFamily } from '../src/reference-arrange.ts'
 import { describeReference, planar, comparisonBpm } from '../src/reference-style.ts'
-import { referenceSketch } from '../src/reference-sketch.ts'
+import { directions, referenceSketch, songLengths } from '../src/reference-sketch.ts'
 import { compareStyles, inspectScore, adjust } from '../src/reference-review.ts'
 import { selectTakes, shortlist, screen } from '../src/reference-selection.ts'
 import { peakGrid, motifIndex, hasEvidence, overlapping } from '../src/reference-distance.ts'
@@ -61,6 +61,29 @@ function example() {
     })
   return p
 }
+test('Free solos recall the eight-part form even when the analyzer finds only three passages', () => {
+  const profile = example()
+  const detail = profile.detail!
+  const repeats = [-1, -1, -1, 1, 2, -1, 4, 0]
+  detail.form.forEach((section, i) => (section.repeat = repeats[i]))
+  const segmented = structuredClone(profile)
+  segmented.detail!.sections = [0, 0.25, 0.875].map((start, i) => ({
+    ...detail.form[i],
+    start,
+    energy: 0.6,
+    color: 'keys',
+    repeat: i === 2 ? 0 : -1,
+  }))
+  assert(unmetered(segmented))
+  for (const direction of directions)
+    for (const bars of songLengths) {
+      const take = referenceSketch(segmented, 9182, direction, bars)
+      assert.equal(take.instruments[2], 'guzheng')
+      const baseline = referenceSketch(profile, 9182, direction, bars)
+      assert.deepEqual(take.phrases, baseline.phrases)
+      assert.equal(applyEdits(demoProject(), take.edits).production!.timeline!.bars, bars)
+    }
+})
 test('Steady tones, a stationary chord, isolated drum pulses and unpitched noise cannot certify originality', () => {
   let state = 23
   const random = () => (state = (state * 16807) % 2147483647) / 1073741824 - 1

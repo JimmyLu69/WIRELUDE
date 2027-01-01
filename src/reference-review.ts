@@ -373,7 +373,14 @@ export function inspectScore(p: Project, target: Style) {
       for (const n of sourceNotes(p, l, c)) {
         const b = bars[clock.barAt(c.at + n.step)]
         if (!b) continue
-        const part = i > 3 ? 'extra' : l.from === 'lead' ? 'melody' : (l.from ?? 'extra')
+        const part =
+          l.musicalRole === 'melody'
+            ? 'melody'
+            : i > 3
+              ? 'extra'
+              : l.from === 'lead'
+                ? 'melody'
+                : (l.from ?? 'extra')
         b[part]++
         if (part === 'pad') b.chordAttacks.add(c.at + n.step)
         if (part === 'melody') {

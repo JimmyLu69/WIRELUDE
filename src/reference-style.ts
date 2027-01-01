@@ -1,7 +1,14 @@
 import { voiceFamily, chooseVoices } from './reference-voices.ts'
 import { analyzeDetails, type Details } from './reference-features.ts'
 import { phraseStats } from './reference-phrasing.ts'
-import { beatMap, recoverFeel, refinePulse, verifyLongPulse, type Rhythm } from './reference-rhythm.ts'
+import {
+  beatMap,
+  harmonicPulse,
+  recoverFeel,
+  refinePulse,
+  verifyLongPulse,
+  type Rhythm,
+} from './reference-rhythm.ts'
 import { fingerprint } from './mix-analysis.ts'
 import { soundProfile } from './hearing.ts'
 import { evidence } from './music-critic.ts'
@@ -240,12 +247,24 @@ export function describeReference(audio: AudioBuffer, region: ReferenceRegion = 
       bpm *= 2
     }
   }
+  const recovered =
+    duration > 32 && !bpm && !feel.speed.some((k) => k !== 1) ? harmonicPulse(x, y, sampleRate) : undefined
+  if (recovered) {
+    bpm = recovered.bpm
+    feel = {
+      ...feel,
+      meter: recovered.meter,
+      certainty: recovered.confidence,
+      division: 2,
+      alternative: null,
+    }
+  }
   // Match the conductor's quarter-note clock. The displayed pulse in 6/8
   // is a dotted quarter, and the spectral index stores seconds.
   if (habits?.guard.grid) habits.guard.grid.bpm = comparisonBpm(bpm, feel.meter)
   const profile: Style = {
     bpm,
-    confidence: bound(disputed ? Math.min(0.6, confidence) : confidence),
+    confidence: recovered?.confidence ?? bound(disputed ? Math.min(0.6, confidence) : confidence),
     rhythm: feel,
     activity: bound(data.attacksPerSecond / 5.5),
     syncopation: bound(sync),
@@ -547,9 +566,45 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
       if (!p.detail || !p.rhythm) return
       return chooseVoices(p, p.detail, 'balanced', p.rhythm)
     }
-    const band = sources.tone ? locked(tone) : undefined
-    const low = sources.bass ? locked(bass) : undefined
-    const kit = sources.drums ? locked(drums) : undefined
+    // Averages can describe an instrument that none of the sources contain.
+    // Keep distinct families for the melody, harmony and rhythm section.
+    // Evaluate the individual recordings before averaging their expression.
+    function ensemble() {
+      if (tone.list.length < 2) return
+      const members = tone.list.flatMap(({ profile: p, weight }) => {
+        if (!p.detail || !p.rhythm || weight < tone.list[0].weight * 0.45) return []
+        const family = voiceFamily(p.detail)
+        if (!family) return []
+        return [
+          {
+            family,
+            voices: chooseVoices(p, p.detail, 'balanced', p.rhythm),
+            weight,
+            presence: weight * p.detail.form.reduce((v, f) => v + f.melody, 0),
+          },
+        ]
+      })
+      if (new Set(members.map((v) => v.family)).size < 2) return
+      const voices = members.filter((v) => !['electronic', 'chip'].includes(v.family))
+      if (!voices.length) return
+      voices.sort((a, b) => b.presence - a.presence)
+      const keys = voices.find((v) => v.family === 'keys')
+      const main = voices.find((v) => v.family !== 'keys' && v.weight >= voices[0].weight * 0.8) ?? voices[0]
+      const harmony = keys && main !== keys ? keys.voices.lead : main.voices.pad
+      return { family: main.family, parts: { ...main.voices, pad: harmony } }
+    }
+    const auto = ensemble()
+    const band = sources.tone ? locked(tone) : auto?.parts
+    const strongest = (g: Group, score: (p: Style) => number) => {
+      const p = g.list.reduce((a, b) =>
+        a.weight * score(a.profile) >= b.weight * score(b.profile) ? a : b,
+      ).profile
+      return p.detail && p.rhythm ? chooseVoices(p, p.detail, 'balanced', p.rhythm) : undefined
+    }
+    const low = sources.bass ? locked(bass) : auto && strongest(bass, (p) => p.bass)
+    const kit = sources.drums
+      ? locked(drums)
+      : auto && strongest(drums, (p) => p.confidence * (p.detail?.palette.drums ?? 0))
     if (band || low || kit) {
       const parts = {
         ...band,
@@ -557,7 +612,7 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
         ...(kit ? { drums: kit.drums, percussion: kit.percussion } : {}),
       }
       detail.identity = {
-        family: band ? voiceFamily(tone.leader.detail!) : undefined,
+        family: auto?.family ?? (band ? voiceFamily(tone.leader.detail!) : undefined),
         parts: parts as NonNullable<Details['identity']>['parts'],
       }
     } else if (tone.list.length === 1) detail.identity = tone.leader.detail?.identity
@@ -581,6 +636,7 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
     confidence: bound(
       groove.mean(
         (p) => p.confidence * (p.bpm && bpm ? 1 - 0.75 * bound(Math.abs(Math.log2(p.bpm / bpm))) : 1),
+        timed.length ? timed : undefined,
       ),
     ),
     activity: bound(drums.mean((p) => p.activity)),

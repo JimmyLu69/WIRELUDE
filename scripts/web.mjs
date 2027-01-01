@@ -125,6 +125,7 @@ const sources = [
   'src/reference-selection.ts',
   'src/reference-sketch.ts',
   'src/reference-style.ts',
+  'src/reference-voices.ts',
   'src/reference-worker.ts',
   'src/score-map.ts',
   'src/slot-parameters.ts',

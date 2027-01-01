@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## [2.9.6] - 2027-01-01
+
+**Reference Studio · Piano, strings and a steadier beat** · [Try it](https://wirelude.vercel.app/#reference) · [Listening notes and checks](docs/2.9.6.md) · [中文指南](docs/reference-studio.md)
+
+- Fix a crash when a returning phrase points to the eight-part form and the recording has fewer detected passages. All three directions now work on the affected full recording at 8, 16 and 32 bars.
+- Recover a soft bass pulse in long recordings when sharp attacks are missing. Sources without a clear tempo no longer dilute the beat confidence of the other recordings.
+- Distinguish sustained strings from bright plucked sounds and pedalled piano from bowed chords. Mixed arrangements can pass the melody between piano and strings while keeping a separate rhythm section.
+- Vary phrase endings and rests. Rank down repeated five-note patterns and check the melody across instrumental handoffs.
+- Set one editable gain trim for the arrangement. In one three-recording comparison, the three new exports measured −19.3 to −18.9 LUFS. Results vary with the recordings and the chosen arrangement.
+
+修复了完整参考曲起草报错、混合后鼓轨无声、弦乐误判为古筝和导出音量偏低等问题。钢琴和弦乐可以分段接奏，主题回归时会改变停顿和句尾。已保存的工程不会自动改写。
+
 ## [2.9.5] - 2027-01-01
 
 **Reference Studio · Mix influences by part and write new melodies** · [Try it](https://wirelude.vercel.app/#reference) · [Measurements](docs/2.9.5.md) · [中文指南](docs/reference-studio.md)
@@ -506,6 +518,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.9.6]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.6
 [2.9.5]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.5
 [2.9.4]: https://github.com/JimmyLu69/WIRELUDE/tree/v2.9.4
 [2.9.3]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.3

@@ -628,16 +628,21 @@ export function phrasePlan(
   density: number,
   swung: number,
   drive: number,
+  position = bar,
 ) {
   const pair = bar % 2,
     bridge = bar % 8 === 4 || bar % 8 === 5
-  const roll = seed((bridge ? 2 : 0) + pair, 31 + drive)
-  const vary = seed(bar, 57 + drive)
+  // Reuse the question on each return, but let the answer, breath
+  // and second half of each phrase develop beyond the first two bars.
+  const opening = bar % 4 === 0
+  const roll = seed(opening ? (bridge ? 2 : 0) : 8 + position, 31 + drive)
+  const vary = seed(position, 57 + drive)
   const pivot = seed(Math.floor(bar / 8) % 2, 42 + drive)
   const low = Math.max(51, Math.min(67, Math.round(48 + 34 * p.center - 6 - 6 * p.span)))
   const high = Math.min(88, low + Math.max(9, Math.round(12 + 10 * p.span)))
   let sign = pivot() > 0.5 ? 1 : -1
   const anchor = (pair ? -1 : 1) * sign
+  const breath = position % 4 === 3 ? (drive === 1 ? 1 : 2) : pair && vary() < 0.54 ? 1 : 0
   const activity = unit(p.motion * 0.48 + p.short * 0.16 + density * 0.36 + drive * 0.13)
   const plan = []
   for (let beat = 0; beat < beats; beat++) {
@@ -645,8 +650,7 @@ export function phrasePlan(
     if (lift) sign *= -1
     const leap = roll() < p.leaps
     const space =
-      (pair === 1 && beat >= Math.max(1, beats - (drive === 1 ? 1 : 2))) ||
-      (beat !== 0 && roll() < 0.065 + (1 - activity) * 0.42)
+      beat >= Math.max(1, beats - breath) || (beat !== 0 && roll() < 0.065 + (1 - activity) * 0.42)
     const offset = beat > 0 && roll() < 0.06 + swung * 0.76
     const grace = roll() < p.burst * activity * 0.83
     const split = !offset && roll() < (activity * 0.55 + drive * 0.19) * (beat === beats - 1 ? 0.42 : 1)

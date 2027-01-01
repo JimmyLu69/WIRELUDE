@@ -28,6 +28,7 @@ export function voiceFamily(detail: Details) {
       0.22 * bound(detail.tone.sub / 0.05) +
       0.18 * bound(detail.palette.synth / 0.28) +
       0.28 * bound(sustainedModulation / 0.46)
+    if (detail.tone.sub > 0.16 && detail.palette.synth > 0.65 && bassBed > 0.48) return 'electronic'
     if (evidence > 0.83 && sustainedModulation > 0.21 && bassBed > 0.25 && detail.tone.sub > 0.018)
       return 'electronic'
   }
@@ -42,6 +43,23 @@ export function voiceFamily(detail: Details) {
   const bowed = 0.5 * detail.palette.strings + 0.25 * detail.palette.sustain + 0.25 * Math.max(vibrato, slide)
   const reed = 0.42 * hollow + 0.38 * detail.palette.winds + 0.2 * (1 - attack)
   if (detail.palette.guitar > 0.52 && attack > 0.66 && lowPulse > 0.22) return 'guitar'
+  // A bright bowed ensemble with connected notes can have very little
+  // bass pulse. Sustain and continuous pitch movement outweigh brightness.
+  if (bowed > 0.68 && sustainedModulation > 0.46 && separation < 0.19 && decay < 0.29) return 'bowed'
+  // Pedalled chords also have a long tail. Require separate attacks,
+  // little glide and a polyphonic body before preferring keys to strings.
+  if (
+    detail.palette.keys > 0.69 &&
+    separation > 0.23 &&
+    slide < 0.09 &&
+    rake < 0.14 &&
+    detail.mix.body > 0.34 &&
+    vibrato < 0.54 &&
+    brilliance < 0.47 &&
+    hollow < 0.19 &&
+    lowPulse > 0.13
+  )
+    return 'keys'
   if (pluck > 0.56 && pluck > brass && lowPulse < 0.24) return 'zither'
   if (brass > 0.66 && brass > Math.max(pluck, bowed, reed)) return 'brass'
   if (bowed > 0.65 && vibrato + slide > 0.35) return 'bowed'
@@ -149,10 +167,23 @@ export function chooseVoices(style: Style, detail: Details, direction: Direction
       voices.answer = 'clarinet'
       voices.drums = 'rustykit'
     } else if (family === 'guitar') voices.lead = 'guitar'
-    else if (family === 'bowed') voices.lead = 'violin'
-    else if (family === 'reed') voices.lead = 'clarinet'
+    else if (family === 'bowed') {
+      const section = p.strings > 0.65 && p.sustain > 0.5 && width > 0.36
+      voices.lead = section ? 'strings' : 'violin'
+      if (section) {
+        voices.answer = 'winds'
+        voices.bass = 'cello'
+        voices.pad = 'feltkeys'
+        voices.texture = 'harp'
+      }
+    } else if (family === 'reed') voices.lead = 'clarinet'
     else if (family === 'keys') {
-      voices.lead = sparse ? 'harp' : 'piano'
+      voices.lead = sparse ? 'feltkeys' : 'piano'
+      if (p.keys > 0.65 && h.seventh > 0.26) {
+        voices.pad = 'feltkeys'
+        voices.bass = 'doubleBass'
+        voices.answer = 'clarinet'
+      }
     }
   }
   return Object.assign(voices, detail.identity?.parts)
