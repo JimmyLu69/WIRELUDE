@@ -209,6 +209,13 @@ test('The same eight onsets are screened in chords, across voices, across short 
   assert.equal(screen(s, [guard]).independence, null)
 })
 
+test('Removing a mute needs an automation target while withdrawing an edit cancels it', () => {
+  const p = score()
+  for (const s of ['取消贝斯静音', '贝斯取消静音', '撤销鼓静音', '取消貝斯靜音'])
+    assert.throws(() => previewPlan(p, s), /existing automation/, s)
+  for (const s of ['取消刚才的指令', '鼓静音，取消', '撤销刚才的改动，鼓静音', '取消贝斯静音，算了'])
+    assert.throws(() => previewPlan(p, s), /已取消这条指令/, s)
+})
 test('Corrections, withdrawals and protected ranges cannot create extra edits', () => {
   const p = score()
   for (const text of [

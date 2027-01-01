@@ -44,14 +44,18 @@ export function plainRequest(raw: string, bars: number) {
   const strict = text !== raw.trim()
   // Normalize corrections before shortcut actions (including named tracks).
   text = text
+    .replace(/撤銷/g, '撤销')
     .replace(/前([\d一二三四五六七八九十两兩]+)小[节節](?:先)?(?:保持原[样樣]|别碰|不要碰)/g, '前$1小节别动')
     .replace(
       /(?:没(?:有)?(?:说|說)(?:要|过要)?|没(?:有)?让你|并不是要|不是要|没(?:有)?必要|无[需须]|無[需須]|不太希望|不建议|不考[虑慮]|(?:暂时|先|可以)不(?=把|让|静音|降低|提高|加|调)|不(?=把|让|静音|降低|提高|加密|调低|调高))/g,
       '不想',
     )
+  // Removing a mute is a mixer request. Let mixRequest require the
+  // existing automation, preserving the original clause for that check.
+  const withdrawal = text.replace(/(?:取消|撤销)(?=[^，,。;；\n]*[静靜]音)/g, '')
   if (
     /取消|撤[回销]|算了|作废|作廢|收回|不想不想|先不做|还是不要|先别改了|never mind|scratch that|cancel (?:it|that)/i.test(
-      text,
+      withdrawal,
     )
   )
     throw Error('已取消这条指令，没有改动。请单独说明需要保留的操作。')

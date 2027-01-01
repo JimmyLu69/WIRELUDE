@@ -1,10 +1,10 @@
 # 参考创作
 
-[本地工作站](http://127.0.0.1:4317/#reference) · [2.9.4 使用和评测说明](2.9.4.md) · [Agent 接入](agents.md)
+[本地工作站](http://127.0.0.1:4317/#reference) · [2.9.5 使用和评测说明](2.9.5.md) · [Agent 接入](agents.md)
 
 想保留一种配器、换另一种演奏方式时，先指定音色来源，再单独选择乐句来源。后者影响重音、连断和停顿。16 和 32 小节会发展新主题，也会在局部乐句撞车时改写相关的伴奏小节。查重会跟踪同时发声、错开起音和跨轨接奏。比对信息不足时，请直接听原音和候选，特别留意内声部与短动机。
 
-## 在 2.9.4 里怎样调混合比例
+## 在 2.9.5 里怎样调混合比例
 
 展开「律动」「配器」「情绪」或某个声部下的「权重」，逐首调比例。例如两首歌的鼓组调成 80 和 20，配器单独选第二首。直接选中的来源优先。点「自动混合」清除这一项的单独权重。两首等权时由拍号和节拍证据决定优先顺序。切换「备选拍速」后重新生成即可试听另一种解读。
 
@@ -56,7 +56,7 @@
 
 ## 评测
 
-运行 `npm run bench:reference:acceptance` 检查完整渲染、长编排成功率与变速、删音、无关旋律和常见伴奏对照。结果写入 `artifacts/reference-acceptance.json`。[版本报告](2.9.4.md)另列旧评分器结果及九份本地原创混音的测量。运行 `npm run bench:reference -- --listen` 前，请先构建播放器。也可直接运行 `node tests/reference-quality.mjs --listen`，打开 `artifacts/reference-listening.html`，给随机顺序的两版分别打分。风格和旋律差异均达到 4/5 才计为通过，音乐性单列。短动机、节奏抖动及多声部遮蔽仍可能导致漏检。
+运行 `npm run bench:reference:acceptance` 检查完整渲染、长编排成功率与变速、删音、无关旋律和常见伴奏对照。结果写入 `artifacts/reference-acceptance.json`。[版本报告](2.9.5.md)另列旧评分器结果及九份本地原创混音的测量。运行 `npm run bench:reference -- --listen` 前，请先构建播放器。也可直接运行 `node tests/reference-quality.mjs --listen`，打开 `artifacts/reference-listening.html`，给随机顺序的两版分别打分。风格和旋律差异均达到 4/5 才计为通过，音乐性单列。短动机、节奏抖动及多声部遮蔽仍可能导致漏检。
 
 每位听众独立打开同一份盲听页，完成后保存一份 JSON。运行 `node scripts/reference-ratings.mjs a.json b.json` 汇总各风格的听众数、两项同时达标率和音乐性均分。「不确定」留在分母中。重复提交同一张表、缺少 A/B 任何一侧或跨面板混用会被拒绝。匿名标识只在当次页面打开期间有效，请按人收集，避免重复计数。
 

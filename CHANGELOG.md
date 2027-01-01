@@ -2,7 +2,23 @@
 
 ## Unreleased
 
+## [2.9.5] - 2027-01-01
+
+**Reference Studio · Mix influences by part and write new melodies** · [Try it](https://wirelude.vercel.app/#reference) · [Measurements](docs/2.9.5.md) · [中文指南](docs/reference-studio.md)
+
+- Set independent weights for groove, drums, bass, instruments, harmony, phrasing, structure, mood and mix. A pinned source takes priority. Equal weights now give the same result in either import order.
+- Cross-check the beat across frequency bands and continuous passages. Keep strong synth cues in mono, offer alternate tempi and compare compatible lead instruments during listening. Eight-bar sketches now respond to articulation, bass placement and dynamics.
+- Trace overlapping voices, rolled chords and phrases handed between instruments. Each take reports its own evidence coverage. Missing evidence leaves the independence score blank. The check can still miss a short or masked phrase.
+- Inspect pre-bus levels by passage in Listen & refine and MCP. Compare style, musicality and melodic difference separately. Aggregate anonymous A/B ratings by style with the new local reporting script.
+- Distinguish withdrawing a request from asking to remove a mute. When an unmute request has no specific automation target, ask the user to select it. Preserve protected bars and resolve bar numbers counted from the end.
+- Trim empty instrument clips before checking the game-layer limit. Reuse earlier renders and offline workers within one export. A local 83-second nine-layer test took 12.68 seconds for the warm render, plus 0.74 seconds for the ZIP. The renderer peaked at 1,842 MiB in that run.
+- On six calibration groups the unchanged evaluator averaged 85.68, up from 85.58. Two additional tracks averaged 80.67 under the revised evaluator. Human listening results are still pending.
+
+This is the stable update from 2.9.3. GitHub stopped the 2.9.4 release during the mute-removal regression check. Its tag is preserved for traceability.
+
 ## [2.9.4] - 2027-01-01
+
+Tag only. The release check stopped before publication. Use 2.9.5 for the complete update.
 
 **Reference Studio · Mix influences by part and write new melodies** · [Try it](https://wirelude.vercel.app/#reference) · [Measurements](docs/2.9.4.md) · [中文指南](docs/reference-studio.md)
 
@@ -490,7 +506,8 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
-[2.9.4]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.4
+[2.9.5]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.5
+[2.9.4]: https://github.com/JimmyLu69/WIRELUDE/tree/v2.9.4
 [2.9.3]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.3
 [2.9.2]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.2
 [2.9.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.1
