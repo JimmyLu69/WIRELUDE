@@ -181,15 +181,28 @@ export function arrange(
     const habits = localLine(detail, index)
     const backing = detail.backing?.[index]
     const section = span ?? form[index]
-    const detailed = bars >= 16 && backing?.swell != null
+    // Short windows attenuate uncertain observations.  They
+    // control articulation independently of the presence of a swell.
+    const detailed = bars >= 16 && !!backing
+    const express = (value: number | undefined) =>
+      value == null
+        ? 0
+        : (value - 0.5) * (bars >= 16 ? 1 : free || drivingCompound ? 0.18 : rock ? 0.25 : 0.32)
+    const touch = backing?.breath ?? expression?.separation
+    const sustain = voices.lead === 'trumpet' ? bound(1 - 2 * (expression?.separation ?? 0.5)) : 0
+    const harmonicRate =
+      bars >= 16 && h.confidence > 0.2
+        ? bound(h.rate + 0.28 * (section.chords - 0.5) * h.confidence + 0.12 * (section.change - 0.5))
+        : h.rate
     const lag = backing?.bassLag != null ? (backing.bassLag - 0.5) / 4 : undefined
-    // Prefer a measured global pocket to a single short bar. Local
-    // offsets need at least two destination bars per observation.
+    // A short passage gets only a small local offset when we have
+    // a reliable global groove.
     const localDelay =
-      lag != null && (detailed || r.feel?.bassDelay == null) && (backing?.lock ?? 0) > 0.35
-        ? 0.45 * (r.feel?.bassDelay ?? 0) + 0.55 * lag
+      lag != null && (backing?.lock ?? 0) > 0.35
+        ? (r.feel?.bassDelay ?? 0) +
+          (lag - (r.feel?.bassDelay ?? 0)) * (detailed || r.feel?.bassDelay == null ? 0.55 : 0.08)
         : (r.feel?.bassDelay ?? 0)
-    const lift = (backing?.swell ?? 0.5) - 0.5
+    const lift = express(backing?.swell)
     const ref = section.repeat >= 0 ? section.repeat : span ? spans!.indexOf(span) : index
     const inSection = span ? bar - Math.max(0, Math.ceil(span.start * bars - 0.5)) : bar % (bars / 8)
     const motif = themes[ref % 4]
@@ -228,15 +241,18 @@ export function arrange(
     const degree = (d: number) => tonic + pivot + scale[wrap(d, 7)] + Math.floor(d / 7) * 12
     const add = (id: Part, at: number, pitch: number, length: number, velocity: number) => {
       if (at < 0 || at >= steps) return
-      if (detailed) {
+      if (backing) {
         // Redistribute energy inside a phrase without moving its boundaries.
         velocity *= 1 + lift * (at / steps - 0.5) * (id === 'pad' || id === 'strings' ? 0.54 : 0.25)
         if (id === 'lead' && length < pulse * 1.8 && !zither)
-          length *= 1 - 0.22 * ((backing?.breath ?? 0.5) - 0.5)
-        if (id === 'bass' && backing?.lowGate != null) length *= 0.84 + 0.27 * backing.lowGate
+          length *= 1 - (0.22 + 0.36 * sustain) * express(touch)
+        if (id === 'bass' && backing?.lowGate != null)
+          length *= (detailed ? 0.975 : 1) + 0.27 * express(backing.lowGate)
+        if (id === 'pad' && !detailed)
+          velocity *= 1 + 0.12 * express(backing.spread) * Math.max(-1, Math.min(1, (pitch - 60) / 12))
         if (id === 'drums' && pitch === 42) {
-          length *= 0.8 + 0.4 * (backing?.airGate ?? 0.5)
-          velocity *= 1 + ((backing?.kitAccent ?? 0.5) - 0.5) * (at % pulse < 0.12 ? 0.26 : -0.28)
+          length *= 1 + 0.4 * express(backing.airGate)
+          velocity *= 1 + express(backing.kitAccent) * (at % pulse < 0.12 ? 0.26 : -0.28)
         }
       }
       const offset = start + at
@@ -274,7 +290,7 @@ export function arrange(
           ? span.bass > 0.015 || span.drums > 0.33
           : section.bass > 0.012 || (!breathe && p.bass > 0.07) || section.drums > 0.17
     const rich = h.confidence > 0.18 || p.keys > 0.5 || p.strings > 0.54
-    const quick = h.rate > 0.62 && count !== 3 && (!habits || (bar % 2 === 1 && bar < bars - 1))
+    const quick = harmonicRate > 0.62 && count !== 3 && (!habits || (bar % 2 === 1 && bar < bars - 1))
     const length = quick ? count / 2 : count
     const cadence =
       bar === bars - 1 || (spanAt(bar + 1) ?? form[Math.floor(((bar + 1) * 8) / bars)])?.role === 'rest'
@@ -310,7 +326,13 @@ export function arrange(
           const recall = section.role === 'return' || section.repeat >= 0
           const call = shape(inSection % 2, beat)
           if (recall && beat < 2) turn = call
-          else if (beat > 0 && (section.role === 'break' || build))
+          else if (inSection % 2 === 1 && beat === count - 1) {
+            // Answer the generated call in contrary motion, retaining
+            // only the reference's phrasing and preferred leap sizes.
+            const reply = shape(Math.max(0, themeBar - 1), 0)
+            turn = -reply
+            cell.jump = -Math.sign(reply || 1) * Math.min(3, Math.max(1, Math.abs(cell.jump)))
+          } else if (beat > 0 && (section.role === 'break' || build))
             cell.jump = -Math.sign(call) * Math.max(1, Math.abs(cell.jump))
           if (recall && beat >= 2 && bar >= bars * 0.75)
             cell.jump = Math.sign(call) * Math.min(2, Math.abs(cell.jump))
@@ -349,7 +371,7 @@ export function arrange(
         else if (
           bar &&
           (!breathe || bar % 2 || h.rate > 0.26) &&
-          random() < Math.min(1, 0.26 + 0.8 * h.rate + 0.25 * (1 - (h.hold ?? 0.25)))
+          random() < Math.min(1, 0.26 + 0.8 * harmonicRate + 0.25 * (1 - (h.hold ?? 0.25)))
         )
           chord = transition()
         if (section.repeat >= 0 && !inSection && !beat)
@@ -986,10 +1008,12 @@ export function arrange(
               : 0.54
     if (habits && role === 'bass') lane.volume = 0.51
     if (detail.backing && role === 'bass') lane.volume *= 0.52 + 0.48 * bound(style.bass / 0.34)
+    if (walking && compound && role === 'pad') lane.volume *= 1 + 0.25 * p.sustain
     if (role === 'lead' && zither) {
       lane.pickPoint = 0.28
       lane.touch = 0.46
     }
+    if (compound && walking && role === 'lead') lane.volume *= 0.96
     if (habits && role === 'drums' && electronic) lane.volume = 0.636
     if (role === 'drums' && (soft || walking)) lane.volume *= 1.13
     if (role === 'bass' && style.bass < 0.16 && detail.backing) lane.volume *= 0.75
@@ -1152,7 +1176,10 @@ export function arrange(
             return note
           }
           const phraseEnd = expressive && (note.step + note.length) % (steps * 2) > steps * 1.8
-          const tail = !next || next.step - note.step > pulse * 1.25 || phraseEnd
+          const tail =
+            !next ||
+            next.step - note.step > pulse * (1.15 + 0.32 * (1 - (expression?.separation ?? 0.68))) ||
+            phraseEnd
           const length = tail
             ? Math.min(note.length, (next?.step ?? 8 * steps) - note.step - pulse * 0.12)
             : note.length
@@ -1160,7 +1187,9 @@ export function arrange(
             ...note,
             length: Math.max(0.1, length),
             style: note.length < 1.6 ? 'staccato' : tail ? 'breath' : lane.style,
-            velocity: bound(note.velocity * (tail ? 0.93 : 1.03)),
+            velocity: bound(
+              note.velocity * (tail ? 0.93 : 1.03) * (1 + 0.22 * ((expression?.accent ?? 0.5) - 0.5)),
+            ),
             ...(expressive && length > pulse * 0.8
               ? {
                   expression: [
@@ -1184,10 +1213,9 @@ export function arrange(
   // attacks can change much faster than the intended crescendo. Estimate
   // the played power in each bar and limit the gain correction at the seam.
   if (
-    orchestral &&
-    !compound &&
     detail.backing &&
-    Math.max(...style.energy) - Math.min(...style.energy) > 0.18
+    ((orchestral && !compound && Math.max(...style.energy) - Math.min(...style.energy) > 0.18) ||
+      drivingCompound)
   ) {
     const power = Array<number>(bars).fill(0)
     const each = (visit: (note: Note, bar: number, volume: number) => void, includePattern = false) => {
@@ -1214,7 +1242,10 @@ export function arrange(
       if (levels[bar])
         n.velocity = Math.max(
           0.03,
-          Math.min(0.99, n.velocity * Math.max(0.75, Math.min(1.28, center / levels[bar]))),
+          Math.min(
+            0.99,
+            n.velocity * Math.max(0.75, Math.min(1.28, (center / levels[bar]) ** (compound ? 0.56 : 1))),
+          ),
         )
     }, true)
   }

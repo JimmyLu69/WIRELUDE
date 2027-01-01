@@ -1,3 +1,4 @@
+import { summarize } from '../scripts/reference-ratings.mjs'
 import { randomInt } from 'node:crypto'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
@@ -28,7 +29,7 @@ try {
       const flip = randomInt(2)
       rounds.push({
         id: name,
-        order: flip ? ['2.9.3', 'legacy'] : ['legacy', '2.9.3'],
+        order: flip ? ['2.9.4', 'legacy'] : ['legacy', '2.9.4'],
         audio: flip ? [clips[0], clips[2], clips[1]] : clips,
       })
     }
@@ -97,6 +98,15 @@ try {
     await page.locator('select').evaluateAll((list) => list.forEach((s) => (s.selectedIndex = 1)))
     await page.getByRole('button', { name: '查看结果' }).click()
     assert.match(await page.locator('output').innerText(), /2\.9/)
+    const ratings = await page.evaluate(
+      async () => await (await fetch(document.querySelector('output a').href)).json(),
+    )
+    const report = summarize([ratings])
+    assert.equal(report.length, 12)
+    assert.throws(() => summarize([ratings, ratings]), /Duplicate/)
+    assert.throws(() => summarize([ratings.slice(1)]), /Incomplete/)
+    const skipped = summarize([ratings.map((r) => ({ ...r, style: null, difference: 5, pass: true }))])
+    assert(skipped.every((r) => !r.targetMet && !r.pass && r.uncertain === 1))
     console.log(path)
   }
   console.log('Six reference exercises passed')

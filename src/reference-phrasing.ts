@@ -518,7 +518,32 @@ export function phraseStats(view: AudioBuffer, spliced: boolean, tempo: number |
   )
   const groups = Array.from({ length: 8 }, () => [] as Observation[])
   for (const [i, f] of frames.entries()) groups[Math.floor((i * 8) / frames.length)].push(f)
-  const backing = groups.map((group) => accompaniment(group, dt, steady?.bpm ?? tempo, level))
+  // Individual bars can have too few bass or cymbal hits. Collect actual
+  // attacks across a short contiguous phrase before declaring them absent.
+  // Do not infer any values for silent bars or across a break.
+  const backing = groups.map((group, i) => {
+    const bpm = steady?.bpm ?? tempo
+    const local = accompaniment(group, dt, bpm, level)
+    if (
+      spliced ||
+      local.swell == null ||
+      [local.bassLag, local.lowGate, local.airGate, local.kitAccent].every((v) => v != null)
+    )
+      return local
+    const sustained = (q: Observation[] | undefined) => q && q.some((f) => f.a > level * 0.12)
+    const phrase = groups
+      .slice(i - Number(!!sustained(groups[i - 1])), i + 1 + Number(!!sustained(groups[i + 1])))
+      .flat()
+    const nearby = accompaniment(phrase, dt, bpm, level)
+    for (const key of ['bassLag', 'lowGate', 'airGate', 'kitAccent'] as const) {
+      if (local[key] != null || nearby[key] == null) continue
+      if (key === 'bassLag' && !(local.lock > 0)) continue
+      if (key === 'lowGate' && !group.some((f) => f.low > level * 0.075)) continue
+      if ((key === 'airGate' || key === 'kitAccent') && !local.kit) continue
+      local[key] = nearby[key]
+    }
+    return local
+  })
   const stacked = mean(backing.map((b) => b.layers)) > 0.28
   const band = stacked && upper.changes.length >= 4 ? 'top' : 'midi'
   const track = band === 'top' ? upper : prominent

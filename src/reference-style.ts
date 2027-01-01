@@ -30,6 +30,9 @@ export type Reference = {
   profile: Style
   levels: number[]
   weight: number
+  // Per-role weights are transient controls. The saved profile contains
+  // the blended descriptors only, without reference names or ids.
+  weights?: Partial<Record<keyof Sources, number>>
 }
 export type Sources = Record<'groove' | 'tone' | 'mood', string> &
   Partial<Record<'drums' | 'bass' | 'harmony' | 'phrasing' | 'structure' | 'mix', string>>
@@ -184,8 +187,9 @@ export function describeReference(audio: AudioBuffer, region: ReferenceRegion = 
     : time.rhythm
   const fixed = duration <= 32 && rhythm.speed.every((v) => v === 1)
   if (fixed && bpm && duration >= 5 && confidence < 0.92) bpm = refinePulse(view, bpm)
+  let disputed = false
   let feel = bpm && fixed ? recoverFeel(view, bpm, rhythm) : rhythm
-  if (duration > 32 && bpm && feel.division === 1 && feel.certainty < 0.3) {
+  if (duration > 32 && bpm && (feel.division === 1 || feel.certainty < 0.3)) {
     const verified = verifyLongPulse(
       x,
       y,
@@ -194,6 +198,7 @@ export function describeReference(audio: AudioBuffer, region: ReferenceRegion = 
       feel.speed.some((s) => s !== 1),
     )
     if (verified !== bpm) {
+      disputed = Math.abs(verified - bpm) > 2
       feel = {
         ...feel,
         speed: Array(8).fill(1),
@@ -240,7 +245,7 @@ export function describeReference(audio: AudioBuffer, region: ReferenceRegion = 
   if (habits?.guard.grid) habits.guard.grid.bpm = comparisonBpm(bpm, feel.meter)
   const profile: Style = {
     bpm,
-    confidence: bound(confidence),
+    confidence: bound(disputed ? Math.min(0.6, confidence) : confidence),
     rhythm: feel,
     activity: bound(data.attacksPerSecond / 5.5),
     syncopation: bound(sync),
@@ -308,7 +313,25 @@ export function referenceExcerpt(audio: AudioBuffer, measurement: ReturnType<typ
 }
 
 export function blendReferences(refs: Reference[], sources: Sources = automatic, align = true): Style {
+  return referenceBlend(refs, sources, align).profile
+}
+export function referenceBlend(refs: Reference[], sources: Sources = automatic, align = true) {
+  const leads = {} as Record<keyof Sources, string>
+  const used = new Set<string>()
   if (!refs.length) throw Error('empty')
+  // Establish one canonical summation and tie order independent of file
+  // name, random UUID, or drag order. Explicit source choices still win.
+  const keys = new Map(refs.map((r) => [r, JSON.stringify(r.profile)]))
+  const compare = (a: Reference, b: Reference) => {
+    const evidence = (r: Reference) =>
+      r.profile.confidence + (r.profile.rhythm?.certainty ?? 0) + (r.profile.rhythm?.manualMeter ? 2 : 0)
+    return (
+      b.weight - a.weight ||
+      evidence(b) - evidence(a) ||
+      (a.profile.bpm ?? Infinity) - (b.profile.bpm ?? Infinity) ||
+      (keys.get(a)! < keys.get(b)! ? -1 : keys.get(a)! > keys.get(b)! ? 1 : 0)
+    )
+  }
   function channel(which: keyof Sources) {
     const parent = {
       drums: 'groove',
@@ -319,16 +342,26 @@ export function blendReferences(refs: Reference[], sources: Sources = automatic,
       mix: 'tone',
     } as const
     const inherited = which in parent ? parent[which as keyof typeof parent] : which
-    const pin = refs.find((r) => r.id === (sources[which] || sources[inherited]))
-    const list = pin ? [pin] : refs.filter((r) => r.weight > 0)
+    const explicit = refs.some((r) => r.weights?.[which] != null)
+    const pin = refs.find((r) => r.id === (sources[which] || (!explicit && sources[inherited])))
+    const weighted = refs.map((r) => ({
+      ...r,
+      weight: r.weights?.[which] ?? (!explicit ? r.weights?.[inherited] : undefined) ?? r.weight,
+    }))
+    for (const [i, r] of weighted.entries()) keys.set(r, keys.get(refs[i])!)
+    const list = pin ? [pin] : weighted.filter((r) => r.weight > 0).sort(compare)
+    if (!list.length && explicit) list.push(...refs.filter((r) => r.weight > 0).sort(compare))
+    if (!list.length && sources[inherited]) list.push(...refs.filter((r) => r.id === sources[inherited]))
     if (!list.length) throw Error('weights')
     const mean = (f: (p: Style) => number, subset = list) => {
-      const weight = (r: Reference) => (pin ? 1 : r.weight)
+      const weight = (r: Reference) => (pin || list.length === 1 ? 1 : r.weight)
       return (
         subset.reduce((v, r) => v + weight(r) * f(r.profile), 0) / subset.reduce((v, r) => v + weight(r), 0)
       )
     }
-    return { mean, list, leader: list.slice().sort((a, b) => b.weight - a.weight)[0].profile }
+    leads[which] = list[0].id
+    for (const r of list) used.add(r.id)
+    return { mean, list, leader: list[0].profile }
   }
   const groove = channel('groove'),
     tone = channel('tone'),
@@ -541,7 +574,7 @@ export function blendReferences(refs: Reference[], sources: Sources = automatic,
         }, timed),
       )
     : null
-  return {
+  const profile: Style = {
     bpm,
     ...(rhythm ? { rhythm } : {}),
     ...(detail ? { detail } : {}),
@@ -559,6 +592,7 @@ export function blendReferences(refs: Reference[], sources: Sources = automatic,
     minor: bound(harmonic.mean((p) => p.minor)),
     energy: Array.from({ length: 8 }, (_, i) => bound(structure.mean((p) => p.energy[i]))),
   }
+  return { profile, leads, used }
 }
 
 export function tempo(s: Style) {

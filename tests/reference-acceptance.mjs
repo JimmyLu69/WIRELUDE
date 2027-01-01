@@ -3,6 +3,7 @@
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
 import { resolve } from 'node:path'
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
@@ -18,6 +19,16 @@ assert(
   'Supply both --guzheng and --brass exactly once',
 )
 const inputs = [...pair, ...paths('holdout').map((path, i) => ({ name: 'holdout-' + (i + 1), path }))]
+// Keep exact copies out of both sides of the evaluation. Remasters and
+// excerpts still need to be grouped by their underlying work by the evaluator.
+const digests = new Set()
+for (const input of inputs) {
+  const hash = createHash('sha256')
+    .update(await readFile(input.path))
+    .digest('hex')
+  assert(!digests.has(hash), 'Repeated audio in calibration or holdout set')
+  digests.add(hash)
+}
 const program = await build({
   stdin: {
     resolveDir: process.cwd(),
@@ -165,6 +176,7 @@ try {
   }
   const core = render.filter((r) => ['jazz', 'rock', 'symphonic', 'game'].includes(r.name))
   const judged = render.filter((r) => !r.name.startsWith('holdout-'))
+  const held = render.filter((r) => r.name.startsWith('holdout-'))
   const mean = (rows, key = 'score') => rows.reduce((a, b) => a + b[key], 0) / rows.length
   const groups = Object.fromEntries(
     [...new Set(render.map((r) => r.name))].map((k) => [k, mean(render.filter((r) => r.name === k))]),
@@ -184,7 +196,26 @@ try {
         )
       : undefined,
     frozenMean: baseline ? mean(judged, 'frozen') : undefined,
-    holdouts: render.filter((r) => r.name.startsWith('holdout-')).length,
+    holdouts: held.length,
+    holdoutTracks: new Set(held.map((r) => r.name)).size,
+    holdoutMean: held.length ? mean(held) : null,
+    evidence: Object.fromEntries(
+      Object.keys(groups).map((name) => {
+        const rows = render.filter((r) => r.name === name)
+        const certain = rows.filter((r) => Number.isFinite(r.independence))
+        return [
+          name,
+          {
+            renders: rows.length,
+            comparable: certain.length,
+            meanStyle: mean(rows),
+            meanCoverage: mean(rows, 'coverage'),
+            meanMusicality: mean(rows, 'musicality'),
+            meanIndependence: certain.length ? mean(certain, 'independence') : null,
+          },
+        ]
+      }),
+    ),
     passed: multi.reduce((n, r) => n + r.clean, 0),
     requested: multi.length * 3,
     pitch,

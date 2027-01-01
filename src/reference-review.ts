@@ -2,7 +2,8 @@ import { sampleSession, type SampleProgress } from './sample-stream.ts'
 import { barEnergy, unmetered } from './reference-arrange.ts'
 import { conflicts, shortlist, screen, writing } from './reference-selection.ts'
 import type { MotifIndex } from './reference-distance.ts'
-import { sourceNotes } from './production.ts'
+import { leadOptions } from './reference-voices.ts'
+import { sourceNotes, type Lane } from './production.ts'
 import { applyEdits } from './core.ts'
 import { conductor } from './conductor.ts'
 import { renderSong } from './song-render.ts'
@@ -95,8 +96,22 @@ export function compareStyles(target: Style, measured: Style, common: Style[] = 
     'reply',
     'layers',
     'sustain',
+    'bassLag',
+    'lowGate',
+    'kitAccent',
+    'airGate',
+    'spread',
+    'swell',
+    'breath',
   ] as const) {
-    const axis = ['texture', 'reply', 'layers', 'sustain'].includes(k) ? 'tone' : 'rhythm'
+    const axis: Axis =
+      k === 'swell' || k === 'kitAccent'
+        ? 'dynamics'
+        : k === 'spread'
+          ? 'harmony'
+          : ['texture', 'reply', 'layers', 'sustain', 'breath', 'airGate'].includes(k)
+            ? 'tone'
+            : 'rhythm'
     const part: number[] = []
     for (let i = 0; i < 8; i++) {
       const read = (s: Style) => s.detail?.backing?.[i]?.[k]
@@ -219,7 +234,13 @@ export function compareStyles(target: Style, measured: Style, common: Style[] = 
   const components = Object.fromEntries(
     Object.entries(errors).map(([axis, values]) => [axis, similarity(values)]),
   ) as Record<Axis, number>
-  const raw = Number(mean(Object.values(components)).toFixed(2))
+  // A beat, instrument or articulation disagreement cannot disappear
+  // altogether in the rounded display of the component means.
+  const raw = Number(
+    mean(
+      Object.values(errors).map((v) => (v.length ? 100 * (1 - bound(mean(v.map(Math.abs)))) : 100)),
+    ).toFixed(2),
+  )
   const coverage = Number(((100 * available) / wanted).toFixed(2))
   const ref = target.detail,
     obs = measured.detail
@@ -440,8 +461,8 @@ const changes = [
   'contrast',
   'headroom',
 ] as const
-export type Correction = (typeof changes)[number] | 'candidate'
-type Move = Exclude<Correction, 'headroom' | 'candidate'>
+export type Correction = (typeof changes)[number] | 'candidate' | 'timbre'
+type Move = Exclude<Correction, 'headroom' | 'candidate' | 'timbre'>
 export function discrepancy(k: Move, target: Style, measured: Style) {
   const a = target.detail,
     b = measured.detail
@@ -474,7 +495,7 @@ export function correction(k: Move, windows: { target: Style; measured: Style }[
 }
 export function adjust(
   sketch: Sketch,
-  kind: Exclude<Correction, 'candidate'>,
+  kind: Exclude<Correction, 'candidate' | 'timbre'>,
   delta: number,
   target: Style,
   region?: { start: number; seconds: number },
@@ -637,6 +658,38 @@ export function adjust(
   return result
 }
 
+// Accumulate channel power at the existing post-lane/pre-bus tap.
+// Retain numbers only. A missing part must not drive a mix correction.
+type Stem = 'drums' | 'bass' | 'lead' | 'harmony'
+export function stemMeters() {
+  const energy: Record<Stem, number> = { drums: 0, bass: 0, lead: 0, harmony: 0 }
+  return {
+    onLane(l: Lane, b: AudioBuffer) {
+      const role: Stem =
+        l.from === 'bass' || l.from === 'drums'
+          ? l.from
+          : l.musicalRole === 'melody' || (l.from === 'lead' && !l.musicalRole)
+            ? 'lead'
+            : 'harmony'
+      let sum = 0
+      for (let c = 0; c < b.numberOfChannels; c++) {
+        const data = b.getChannelData(c)
+        for (let i = 0; i < data.length; i++) sum += data[i] * data[i]
+      }
+      if (b.length) energy[role] += sum / (b.length * b.numberOfChannels)
+    },
+    levels() {
+      return Object.fromEntries(
+        Object.entries(energy).map(([k, p]) => [k, p > 1e-10 ? Math.round(100 * Math.log10(p)) / 10 : null]),
+      ) as Record<Stem, number | null>
+    },
+  }
+}
+function leadLane(s: Sketch) {
+  return s.edits
+    .find((e) => e.op === 'production')
+    ?.value?.timeline?.lanes.find((l) => l.musicalRole === 'melody')
+}
 export async function refineReference(
   project: Project,
   target: Style,
@@ -659,7 +712,8 @@ export async function refineReference(
     for (const part of ranges) {
       signal?.throwIfAborted()
       const start = performance.now()
-      const audio = await renderSong(p, { ...part.opts, signal, samples })
+      const meters = stemMeters()
+      const audio = await renderSong(p, { ...part.opts, signal, samples, onLane: meters.onLane })
       const heard = performance.now()
       renderMs += heard - start
       signal?.throwIfAborted()
@@ -671,7 +725,7 @@ export async function refineReference(
       if (!Number.isFinite(peak) || peak < 1e-5) throw Error('No measurable output in the selected passage')
       const measured = describeReference(audio).profile
       const match = compareStyles(part.target, measured)
-      windows.push({ peak, measured, target: part.target, ...match })
+      windows.push({ peak, measured, stems: meters.levels(), target: part.target, ...match })
       analysisMs += performance.now() - heard
     }
     const measured = windows[0].measured
@@ -704,7 +758,10 @@ export async function refineReference(
       }),
     ) as ReturnType<typeof ensembleMatch>
     const { musicality } = writing(take, target)
+    const lead = leadLane(take)
     const quality = {
+      instrumentCandidates: lead ? leadOptions(target, lead.source) : [],
+      stems: windows.map((w) => w.stems),
       style: Number(mean(windows.map((w) => w.score)).toFixed(2)),
       rawStyle: Number(mean(windows.map((w) => w.raw)).toFixed(2)),
       independence,
@@ -737,7 +794,14 @@ export async function refineReference(
     trial = await evaluate(first, original)
   const before = trial.report
   const baseline = trial.windows.map((w) => w.measured)
-  const attempts: { kind: Correction; score: number; peak: number; kept: boolean; local?: number }[] = []
+  const attempts: {
+    kind: Correction
+    score: number
+    peak: number
+    kept: boolean
+    local?: number
+    instrument?: Lane['source']
+  }[] = []
   async function audition(next: Sketch, kind: Correction, local?: number) {
     const report = trial.report
     if (conflicts(next, guards)) {
@@ -775,7 +839,14 @@ export async function refineReference(
       (quality.musicality ?? 0) >= (report.quality.musicality ?? 0) - 4 &&
       (quality.independence ?? 0) >= (report.quality.independence ?? 0) &&
       tested.windows.every((w, i) => w.score >= trial.windows[i].score - 3)
-    attempts.push({ kind, score, peak, kept, local })
+    attempts.push({
+      kind,
+      score,
+      peak,
+      kept,
+      local,
+      instrument: kind === 'timbre' ? leadLane(next)?.source : undefined,
+    })
     if (kept) {
       trial = tested
       best = next
@@ -789,7 +860,25 @@ export async function refineReference(
       original.alternatives?.map((s) =>
         referenceSketch(target, s.seed, original.direction, original.bars, s.repairs, s.repairBacking),
       ) ?? shortlist(target, original.bars, original.seed, guards, original.direction).map((q) => q.take)
-    for (const candidate of runners.filter((s) => s.seed !== original.seed).slice(0, 2)) {
+    // Compare one alternate instrument on exactly the same notes, at
+    // the same offsets. Keep the existing two-challenger audio budget.
+    const alternate = before.quality.instrumentCandidates[1]
+    if (alternate) {
+      const next = structuredClone(original)
+      const part = leadLane(next)!
+      part.source = alternate
+      part.style = 'natural'
+      for (const clip of part.clips)
+        for (const note of clip.notes) {
+          delete note.style
+          delete note.bowDown
+        }
+      next.instruments = next.edits
+        .find((e) => e.op === 'production')!
+        .value!.timeline!.lanes.map((l) => l.source)
+      await audition(next, 'timbre')
+    }
+    for (const candidate of runners.filter((s) => s.seed !== original.seed).slice(0, alternate ? 1 : 2)) {
       signal?.throwIfAborted()
       await audition(candidate, 'candidate')
     }
@@ -802,6 +891,25 @@ export async function refineReference(
       .filter((k) => !(!guards.length && (k === 'melody' || k === 'orchestration')))
       .filter((k) => !attempts.some((a) => a.kind === k))
       .map((k) => correction(k, windows))
+      .filter(({ kind, local }) => {
+        const role =
+          kind === 'melody'
+            ? 'lead'
+            : kind === 'pocket' || kind === 'bass'
+              ? 'bass'
+              : kind === 'activity'
+                ? 'drums'
+                : kind === 'harmony'
+                  ? 'harmony'
+                  : undefined
+        if (!role) return true
+        return windows.some(
+          (w, i) =>
+            (local == null || i === local) &&
+            w.stems[role] != null &&
+            (kind !== 'pocket' || w.stems.drums != null),
+        )
+      })
     const move =
       report.peak > 0.95
         ? { kind: 'headroom' as const, delta: 0.87 / report.peak }

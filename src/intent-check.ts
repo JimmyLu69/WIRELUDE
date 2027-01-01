@@ -23,7 +23,7 @@ export function auditWords(p: Project, raw: string, rows: ReturnType<typeof note
     .filter(Boolean)
   for (const s of clauses) {
     if (
-      !/do not change anything|don't change anything|protect (?:all )?bars|不要改动|不要动|别动|不许改|不要修改/i.test(
+      !/do not change anything|don't change anything|protect (?:all )?bars|不要改动|不要动|别动|别碰|不要碰|保持原[样樣]|不许改|不要修改/i.test(
         s,
       )
     )
@@ -53,13 +53,31 @@ export function auditWords(p: Project, raw: string, rows: ReturnType<typeof note
   if (
     m &&
     mentions.length === 1 &&
-    !/副歌|主歌|桥段|chorus|verse|bridge|then\b|然后|[。；;\n]|whole|entire|整首|全曲|保护|不动|不要|别动|別動|别改|不改|保留|保持原样|不许改|keep|protect|preserve|leave/i.test(
+    !/副歌|主歌|桥段|chorus|verse|bridge|then\b|然后|[。；;\n]|whole|entire|整首|全曲|保护|不动|不要|别动|别碰|別動|别改|不改|保留|保持原样|不许改|keep|protect|preserve|leave/i.test(
       raw,
     )
   ) {
     const n = toInt(m[2] ?? m[4])
     if (n > 0 && n <= bars)
       expected = /first|前/i.test(m[1] ?? m[3]) ? { first: 1, last: n } : { first: bars - n + 1, last: bars }
+  }
+  const reverse = raw.match(/倒[数數]\s*第?\s*([\d一二两三四五六七八九十]+)\s*(?:个|個)?小[节節]/)
+  if (reverse && mentions.length === 1 && clauses.length === 1 && !/别|不要|不动|保护|保留|保持/.test(raw)) {
+    const n = toInt(reverse[1])
+    if (n > 0 && n <= bars) expected = { first: bars + 1 - n, last: bars + 1 - n }
+  }
+  const prohibited = new Set<string>()
+  for (const s of clauses) {
+    if (
+      !/不想|没(?:有)?(?:让|说|必要)|无[需须]|先不|不是要|不建议|不太希望|不考虑|不把|不让|不静音|取消|撤回/.test(
+        s,
+      ) ||
+      /小节|副歌|主歌|桥段/.test(s)
+    )
+      continue
+    if (/鼓/.test(s)) prohibited.add('drums')
+    if (/贝斯|貝斯|低音/.test(s)) prohibited.add('bass')
+    if (/主旋律/.test(s)) prohibited.add('lead')
   }
   const violations: { id: string; bar: number; reason: string }[] = []
   const cutoffs = Array.from(
@@ -156,6 +174,7 @@ export function auditWords(p: Project, raw: string, rows: ReturnType<typeof note
         if (move.settings?.[field] !== Number(value) * factor) fault('missing requested ' + field)
       }
     }
+    if (prohibited.has(move?.part ?? row.track)) fault('excluded by original wording')
     if (a != null && z != null) {
       if (expected && (a < expected.first || z > expected.last)) fault('outside written range')
       if (blocked.size)

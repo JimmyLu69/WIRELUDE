@@ -202,6 +202,25 @@
   min-height: 36px;
   font-size: 13px;
 }
+.ref-settings .ref-blend {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+.ref-settings .ref-blend details {
+  font-size: 11px;
+  color: var(--secondary);
+}
+.ref-settings .ref-blend summary {
+  cursor: pointer;
+}
+.ref-settings .ref-blend details label {
+  margin: 5px 0;
+}
+.ref-settings .ref-blend output {
+  font-variant-numeric: tabular-nums;
+  min-width: 3ch;
+}
 .ref-blend span {
   background: color-mix(in srgb, var(--blue) 7%, var(--surface));
   color: var(--text);

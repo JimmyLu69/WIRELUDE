@@ -4,12 +4,39 @@ let factory: (() => Worker) | undefined
 export function registerOfflineDSP(make: () => Worker) {
   factory = make
 }
+// Reuse compiled kernels for the lifetime of one offline layer export.
+// Each message starts with fresh filter, feedback and compressor state.
+export class ProcessorPool {
+  private idle: Worker[] = []
+  private closed = false
+  next() {
+    return this.idle.pop() ?? factory!()
+  }
+  release(w: Worker) {
+    w.onmessage = null
+    w.onerror = null
+    if (this.closed || this.idle.length >= 6) w.terminate()
+    else this.idle.push(w)
+  }
+  close() {
+    this.closed = true
+    for (const w of this.idle) w.terminate()
+    this.idle.length = 0
+  }
+}
 // A long synchronous FFT or drive pass must not block input or the transport.
 // Keep the original PCM until the worker returns so a cancelled pass is atomic.
-export async function applyProcessor(b: AudioBuffer, fx: Processor, key?: AudioBuffer, signal?: AbortSignal) {
+export async function applyProcessor(
+  b: AudioBuffer,
+  fx: Processor,
+  key?: AudioBuffer,
+  signal?: AbortSignal,
+  pool?: ProcessorPool,
+) {
   signal?.throwIfAborted()
   if (!factory || b.duration < 1.5 || fx.kind === 'trim') return processEffect(b, fx, key)
-  const worker = factory()
+  const worker = pool?.next() ?? factory()
+  let reusable = false
   let abort: () => void = () => {}
   try {
     const copy = (buffer: AudioBuffer) => [buffer.getChannelData(0).slice(), buffer.getChannelData(1).slice()]
@@ -27,8 +54,10 @@ export async function applyProcessor(b: AudioBuffer, fx: Processor, key?: AudioB
     })
     signal?.throwIfAborted()
     for (let ch = 0; ch < 2; ch++) b.getChannelData(ch).set(result[ch])
+    reusable = true
   } finally {
     signal?.removeEventListener('abort', abort)
-    worker.terminate()
+    if (reusable && pool) pool.release(worker)
+    else worker.terminate()
   }
 }

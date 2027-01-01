@@ -118,7 +118,7 @@ export function scopedClauses(raw: string) {
           /^(?:(?:只(?:把|给|改)?|仅|把|在|从|從|only\s+|in\s+|from\s+)\s*)*(第\s*[\d一二三四五六七八九十两兩]+(?:到第?[\d一二三四五六七八九十两兩]+)?小[节節](?:开始|開始|起)?|bars?\s+[\da-z]+(?:-[\da-z]+)?\b)/i,
         )
       if (
-        /不要|别|別|不动|不改|不变|保留|保[护護]|\b(?:leave|protect|preserve|keep|never|do not|don['’]t|unchanged|alone|intact)\b/i.test(
+        /不想|不需要|不希望|不要|别|別|不动|不改|不变|保留|保持原[样樣]|保[护護]|\b(?:leave|protect|preserve|keep|never|do not|don['’]t|unchanged|alone|intact)\b/i.test(
           s,
         )
       )

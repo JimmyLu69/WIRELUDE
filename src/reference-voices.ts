@@ -27,8 +27,7 @@ export function voiceFamily(detail: Details) {
       0.32 * bound(bassBed / 0.4) +
       0.22 * bound(detail.tone.sub / 0.05) +
       0.18 * bound(detail.palette.synth / 0.28) +
-      0.22 * bound(sustainedModulation / 0.5) +
-      0.06 * bound(detail.tone.width / 0.6)
+      0.28 * bound(sustainedModulation / 0.46)
     if (evidence > 0.83 && sustainedModulation > 0.21 && bassBed > 0.25 && detail.tone.sub > 0.018)
       return 'electronic'
   }
@@ -48,6 +47,26 @@ export function voiceFamily(detail: Details) {
   if (bowed > 0.65 && vibrato + slide > 0.35) return 'bowed'
   if (reed > 0.52) return 'reed'
   if (decay > 0.41 && lowPulse < 0.24 && detail.palette.sustain < 0.49) return 'keys'
+}
+// A second timbre is worth rendering when envelopes and the spectral
+// palette disagree. Pins and distinctive performance families take precedence.
+export function leadOptions(style: Style, lead: Voice): Voice[] {
+  const d = style.detail
+  if (!d || d.identity?.parts.lead || voiceFamily(d) || !d.color || !d.phrasing) return [lead]
+  const p = d.palette
+  const dry = bound(d.color.decay * 2 + (d.expression?.separation ?? 0) / 2)
+  const candidates: [Voice, number][] = [
+    ['piano', p.keys * 0.72 + 0.28 * dry],
+    ['clarinet', 0.6 * p.winds + 0.22 * p.sustain + 0.18 * d.color.hollow],
+    ['guitar', 0.65 * p.guitar + 0.18 * dry + 0.17 * (d.expression?.rake ?? 0)],
+    ['violin', 0.6 * p.strings + 0.23 * p.sustain + 0.17 * (d.expression?.vibrato ?? 0)],
+    ['harp', 0.5 * dry + 0.25 * p.keys + 0.25 * (1 - d.color.lowPulse)],
+  ]
+  if (!['archtop', 'piano', 'guitar', 'feltkeys', 'violin', 'clarinet', 'winds', 'harp'].includes(lead))
+    return [lead]
+  candidates.sort((a, b) => b[1] - a[1])
+  const alt = candidates.find(([v, n]) => v !== lead && n > 0.32 && n >= candidates[0][1] - 0.17)
+  return alt ? [lead, alt[0]] : [lead]
 }
 export function chooseVoices(style: Style, detail: Details, direction: Direction, r: Rhythm) {
   const p = detail.palette,

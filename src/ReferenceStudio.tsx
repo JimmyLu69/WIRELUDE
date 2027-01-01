@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { sampleSession, type SampleProgress } from './sample-stream.ts'
 import { refineReference, type Correction } from './reference-review.ts'
-import { leadIndex } from './reference-selection.ts'
+import { screen } from './reference-selection.ts'
 import { hasEvidence } from './reference-distance.ts'
 import { ReferenceImporter } from './reference-import.ts'
 import { meters, type Rhythm } from './reference-rhythm.ts'
@@ -25,7 +25,7 @@ import { word as w } from './StudioTools.tsx'
 import { download } from './util.ts'
 import {
   automatic,
-  blendReferences,
+  referenceBlend,
   regions,
   type ReferenceRegion,
   maxSources,
@@ -83,6 +83,7 @@ function Score({
   }
   const q = after.quality
   const controls: Record<Correction, string> = {
+    timbre: labels.tone,
     candidate: w('Alternate take', '备选版本'),
     pocket: w('Bass timing', '贝斯落点'),
     bass: w('Bass level', '低音音量'),
@@ -124,6 +125,13 @@ function Score({
         {w('Lead', '主音')} {q.ensemble.lead ?? '—'} · {labels.harmony} {q.ensemble.harmony ?? '—'} ·{' '}
         {labels.dynamics} {q.ensemble.dynamics ?? '—'}
       </small>
+      {q.stems.map((stem, i) => (
+        <small key={i}>
+          {`${windows[i].start.toFixed(1)} s · RMS dBFS`} · {w('Drums', '鼓组')} {stem.drums ?? '—'} ·{' '}
+          {w('Bass', '贝斯')} {stem.bass ?? '—'} · {w('Lead', '主音')} {stem.lead ?? '—'} · {labels.harmony}{' '}
+          {stem.harmony ?? '—'}
+        </small>
+      ))}
       <small>
         {w('Notes screened', '查重音符覆盖率')} {q.references ? q.voiceCoverage + '%' : '—'} ·{' '}
         {w('Evidence coverage', '可比覆盖率')} {q.coverage}% · {w('Analysis confidence', '分析置信度')}{' '}
@@ -152,6 +160,7 @@ function Score({
           .map(
             (a, i) =>
               controls[a.kind] +
+              (a.instrument ? ' ' + w(...instruments[a.instrument]) + ' · ' + a.score : '') +
               (a.kind === 'candidate' ? ' ' + (i + 2) + ' · ' + a.score : '') +
               (a.kept ? ' ✓' : ' ×'),
           )
@@ -210,6 +219,7 @@ function excerptOfSketch(full: AudioBuffer, s: Sketch, part: number) {
   return slice
 }
 const instruments: Record<string, [string, string]> = {
+  pad: ['Pad', '铺底'],
   lead: ['Synth lead', '合成主音'],
   bass: ['Synth bass', '合成贝斯'],
   drums: ['Drum kit', '鼓组'],
@@ -484,24 +494,21 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
   }, [aud])
   const locked = p.tracks.some((t) => t.locked) || p.production?.timeline?.lanes.some((l) => l.locked)
   const unavailable = draft || !!locked
-  const raw = useMemo(
+  const blend = useMemo(
     () =>
       refs.length && (refs.some((r) => r.weight > 0) || (pins.groove && pins.tone && pins.mood))
-        ? blendReferences(refs, pins, align)
+        ? referenceBlend(refs, pins, align)
         : null,
     [refs, pins, align],
   )
+  const raw = blend?.profile
   const originals = sketches.map((s, i) => audits[i]?.original ?? s)
-  const comparable = useMemo(
-    () => sketches.length > 0 && sketches.every((s) => leadIndex(s).exact.size > 0),
-    [sketches],
-  )
-  const audioRefs = refs.filter(
-    (r) => r.region !== 'saved' && (r.weight > 0 || Object.values(pins).includes(r.id)),
-  )
+  const audioRefs = refs.filter((r) => r.region !== 'saved' && blend?.used.has(r.id))
   const guards = audioRefs.flatMap((r) =>
     r.region !== 'saved' && r.guard && hasEvidence(r.guard) ? [r.guard] : [],
   )
+  const results = useMemo(() => sketches.map((t) => screen(t, guards)), [sketches, refs, pins])
+  const comparable = results.length > 0 && results.every((x) => !x.hits.size && x.independence != null)
   const style = raw?.rhythm
     ? {
         ...raw,
@@ -517,6 +524,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
   const [bars, lengthen] = useState<SketchLength>(8)
   const compound = style?.rhythm?.meter === '6/8'
   const bpm = Math.min(compound ? 160 : 200, offset ?? (style ? tempo(style) : 100))
+  const alternate = style?.rhythm?.alternative
   const titles = sketches.map(
     (s) =>
       [w('Balanced', '均衡'), w('Stripped back', '留白'), w('More drive', '推进')][
@@ -611,7 +619,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
     const removed = refs.find((r) => r.id === id)
     if (removed && removed.region !== 'saved') importer.remove(removed.file)
     const remaining = refs.filter((r) => r.id !== id)
-    setRefs(remaining.length === 1 ? [{ ...remaining[0], weight: 50 }] : remaining)
+    setRefs(remaining.length === 1 ? [{ ...remaining[0], weight: 50, weights: undefined }] : remaining)
     pin(
       remaining.length < 2
         ? automatic
@@ -656,33 +664,87 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
   }
   function choice(k: keyof Sources) {
     return (
-      <label key={k}>
-        {sourceNames[k]}
-        <select
-          value={pins[k] ?? ''}
-          disabled={busy}
-          aria-label={sourceNames[k]}
-          onChange={(e) => {
-            reset()
-            pin({ ...pins, [k]: e.currentTarget.value })
-          }}
-        >
-          <option value="">
-            {k === 'drums'
-              ? w('Follow groove', '跟随律动')
-              : k === 'bass' || k === 'mix'
-                ? w('Follow instruments', '跟随配器')
-                : k === 'harmony' || k === 'structure' || k === 'phrasing'
-                  ? w('Follow mood', '跟随情绪')
-                  : w('Auto blend', '自动混合')}
-          </option>
-          {refs.map((r, i) => (
-            <option value={r.id} key={r.id}>
-              {letter(i)} · {r.name}
+      <div key={k} className="ref-blend">
+        <label>
+          {sourceNames[k]}
+          <select
+            value={pins[k] ?? ''}
+            disabled={busy}
+            aria-label={sourceNames[k]}
+            onChange={(e) => {
+              reset()
+              pin({ ...pins, [k]: e.currentTarget.value })
+            }}
+          >
+            <option value="">
+              {refs.some((r) => r.weights?.[k] != null)
+                ? w('Weighted mean', '加权平均')
+                : k === 'drums'
+                  ? w('Follow groove', '跟随律动')
+                  : k === 'bass' || k === 'mix'
+                    ? w('Follow instruments', '跟随配器')
+                    : k === 'harmony' || k === 'structure' || k === 'phrasing'
+                      ? w('Follow mood', '跟随情绪')
+                      : w('Auto blend', '自动混合')}
             </option>
-          ))}
-        </select>
-      </label>
+            {refs.map((r, i) => (
+              <option value={r.id} key={r.id}>
+                {letter(i)} · {r.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {!pins[k] && refs.length > 1 && (
+          <details>
+            <summary>
+              {w('Weight', '权重')}
+              {blend
+                ? ' · ' +
+                  w('Align to strongest', '跟随最高权重') +
+                  ' ' +
+                  letter(refs.findIndex((r) => r.id === blend.leads[k]))
+                : ''}
+            </summary>
+            {refs.map((r, i) => (
+              <label key={r.id}>
+                {letter(i)}
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="5"
+                  disabled={busy}
+                  aria-label={sourceNames[k] + ' · ' + w('Weight', '权重') + ' ' + letter(i)}
+                  value={r.weights?.[k] ?? r.weight}
+                  onChange={(e) => {
+                    const weight = Number(e.currentTarget.value)
+                    if (!weight && !refs.some((x) => x !== r && (x.weights?.[k] ?? x.weight) > 0)) return
+                    reset()
+                    setRefs(refs.map((x) => (x === r ? { ...x, weights: { ...x.weights, [k]: weight } } : x)))
+                  }}
+                />
+                <output>{r.weights?.[k] ?? r.weight}</output>
+              </label>
+            ))}
+            <button
+              type="button"
+              disabled={busy || !refs.some((x) => x.weights?.[k] != null)}
+              onClick={() => {
+                reset()
+                setRefs(
+                  refs.map((x) => {
+                    const weights = { ...x.weights }
+                    delete weights[k]
+                    return { ...x, weights }
+                  }),
+                )
+              }}
+            >
+              {w('Auto blend', '自动混合')}
+            </button>
+          </details>
+        )}
+      </div>
     )
   }
   return (
@@ -956,6 +1018,22 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                       {bpm} BPM
                       {compound ? w(' · dotted quarter (max 160)', ' · 附点四分音符（上限 160）') : ''}
                     </output>
+                    {alternate &&
+                      alternate >= 60 &&
+                      alternate <= (compound ? 160 : 180) &&
+                      Math.abs(alternate - bpm) > 2 && (
+                        <button
+                          type="button"
+                          className="ref-auto"
+                          disabled={busy}
+                          onClick={() => {
+                            reset()
+                            override(alternate)
+                          }}
+                        >
+                          {w('Alternate pulse', '备选拍速')} {alternate}
+                        </button>
+                      )}
                     {offset != null && (
                       <button
                         disabled={busy}
@@ -1159,9 +1237,11 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                 {w('References checked for repeated phrases', '已比对相似乐句的参考曲')} · {guards.length}/
                 {audioRefs.length}
                 {' · '}
-                {guards.length === audioRefs.length && comparable
-                  ? w('No match in the analyzed passages', '分析片段中未发现匹配')
-                  : w('Too few clear notes to compare', '清晰音符不足，无法充分比对')}
+                {results.some((r) => r.hits.size)
+                  ? w('Some takes were blocked by the melody check.', '部分版本未通过旋律查重。')
+                  : guards.length === audioRefs.length && comparable
+                    ? w('No match in the analyzed passages', '分析片段中未发现匹配')
+                    : w('Too few clear notes to compare', '清晰音符不足，无法充分比对')}
               </small>
             )}
             {bars > 8 && (
@@ -1200,6 +1280,14 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                       </small>
                     </div>
                     <Pattern take={s} part={part} />
+                    {audioRefs.length > 0 && (
+                      <small className="ref-coverage">
+                        {w('Notes screened', '查重音符覆盖率')} {results[i].coverage}% ·{' '}
+                        {guards.length < audioRefs.length || results[i].independence == null
+                          ? w('Too few clear notes to compare', '清晰音符不足，无法充分比对')
+                          : w('Melody independence', '旋律独立性') + ' ' + results[i].independence}
+                      </small>
+                    )}
                     <small>
                       {s.instruments.length} {w('lanes', '轨')} ·{' '}
                       {s.instruments.map((id) => w(...instruments[id])).join(' · ')}

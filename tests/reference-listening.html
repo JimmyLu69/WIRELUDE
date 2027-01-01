@@ -20,6 +20,7 @@ const rounds=/*ROUNDS*/[]
 const titles=['爵士','电子','摇滚','交响','Lo-fi','游戏配乐']
 const dimensions=['整体风格','旋律差异','音乐性']
 const score=(index,version)=>'<section>'+dimensions.map((d,k)=>'<label>'+version+' · '+d+'<select required name="v'+index+version+k+'"><option value="">请选择</option>'+[1,2,3,4,5].map(n=>'<option>'+n+'</option>').join('')+'<option value="skip">不确定</option></select></label>').join('')+'</section>'
+const listener=crypto.randomUUID()
 const main=document.querySelector('main')
 rounds.forEach((r,i)=>{
  const article=document.createElement('article')
@@ -47,7 +48,7 @@ document.querySelector('form').onsubmit=e=>{
   const {id,order}=rounds[i]
   return order.map((version,k)=>{
    const scores=[...el.querySelectorAll('select')].slice(k*3,k*3+3).map(s=>s.value==='skip'?null:Number(s.value))
-   return {id,version,side:k?'B':'A',style:scores[0],difference:scores[1],musicality:scores[2],pass:scores[0]>=4&&scores[1]>=4}
+   return {listener,id,version,side:k?'B':'A',style:scores[0],difference:scores[1],musicality:scores[2],pass:scores[0]>=4&&scores[1]>=4}
   })
  })
  const list=[...new Set(votes.map(v=>v.version))].map(version=>{

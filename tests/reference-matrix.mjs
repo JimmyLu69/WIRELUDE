@@ -93,6 +93,11 @@ for (const a of examples)
         { profile: a, id: 'a', weight: 1 },
         { profile: b, id: 'b', weight: 1 },
       ]
+      assert.deepEqual(
+        blendReferences(refs),
+        blendReferences([...refs].reverse()),
+        'unlocked blend changed on reorder',
+      )
       const build = (mix) =>
         referenceSketch(
           blendReferences(refs, {

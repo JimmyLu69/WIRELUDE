@@ -376,7 +376,20 @@ export function automaticBrief(text: string, score: ReturnType<typeof scoreMap>)
   return { brief, focus: focus ?? null, partial: context.partial }
 }
 export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
-  const plain = plainRequest(text, score.sections.length)
+  const bars = score.sections.length
+  // Resolve from the end before the generic 第N小节 parser sees the ordinal.
+  text = text.replace(/倒[数數]\s*第?\s*([\d一二三四五六七八九十两兩]+)\s*(?:个|個)?小[节節]/g, (_, word) => {
+    const n = barCount(word)
+    if (n < 1 || n > bars) throw Error('倒数小节超出工程范围，没有改动。')
+    return '第' + (bars + 1 - n) + '小节'
+  })
+  if (
+    /第[\d一二三四五六七八九十两兩]+(?:小[节節])?(?:至|到|-|–)第?[\d一二三四五六七八九十两兩]+小[节節](?:以|之)[前后後]/.test(
+      text,
+    )
+  )
+    throw Error('时间范围不明确，请指定要修改的起止小节。')
+  const plain = plainRequest(text, bars)
   text = plain.text
   const lane = laneRequest(p, text, score.melodySelection)
   if (lane) return [lane]

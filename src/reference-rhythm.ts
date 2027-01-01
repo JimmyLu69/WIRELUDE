@@ -179,22 +179,28 @@ export function verifyLongPulse(
   const hop = Math.round(rate * 0.01)
   const span = Math.min(2200, Math.floor(x.length / hop / 4))
   if (span < 800) return current
-  const bands = [new Float64Array(4 * span), new Float64Array(4 * span)]
+  const bands = Array.from({ length: 3 }, () => new Float64Array(4 * span))
   for (let k = 0; k < 4; k++) {
     const start = Math.floor(((k + 0.5) * x.length) / 4 - (span * hop) / 2)
-    let last = 0
+    let last = 0,
+      low = 0
+    const alpha = 1 - Math.exp((-2 * Math.PI * 165 * 3) / rate)
     for (let i = 0; i < span; i++) {
       let power = 0,
+        foundation = 0,
         edge = 0
       const at = start + i * hop
       for (let j = at; j < at + hop; j += 3) {
         const value = x[j] + y[j]
+        low += alpha * (value - low)
+        foundation += low * low
         power += value * value
         edge += (value - last) ** 2
         last = value
       }
       bands[0][k * span + i] = Math.sqrt(power)
       bands[1][k * span + i] = Math.sqrt(edge)
+      bands[2][k * span + i] = Math.sqrt(foundation)
     }
   }
   const best = bands.map((level) => {
@@ -248,7 +254,11 @@ export function verifyLongPulse(
     }
     return value
   })
-  return best[0] === best[1] ? best[0] : current
+  // Require independent support. Do not equate octave aliases for tempo changes.
+  return (
+    best.find((v) => v >= 60 && v !== current && best.filter((q) => Math.abs(q - v) <= 1).length >= 2) ??
+    current
+  )
 }
 // Align each subdivision to its two adjacent beats. This removes tempo drift
 // from timing residuals and keeps the stored profile independent of note order.

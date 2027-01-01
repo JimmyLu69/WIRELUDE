@@ -3,12 +3,13 @@ import assert from 'node:assert/strict'
 import { demoProject } from '../src/demo.ts'
 import { applyEdits, validateProject } from '../src/core.ts'
 import { makeLane, makeClip } from '../src/production.ts'
+import { ExportStrips } from '../src/song-render.ts'
 import { gameLayout } from '../src/game-score.ts'
 import { branchSet, previewPlan } from '../src/arrange.ts'
 import { blendReferences, describeReference, planar } from '../src/reference-style.ts'
 import { leadChord, voiceFamily } from '../src/reference-arrange.ts'
 import { referenceSketch, styleFile, openStyle, restoreTake } from '../src/reference-sketch.ts'
-import { ensembleMatch, passages } from '../src/reference-review.ts'
+import { ensembleMatch, passages, compareStyles, stemMeters } from '../src/reference-review.ts'
 import { screen } from '../src/reference-selection.ts'
 import { peakGrid, motifIndex } from '../src/reference-distance.ts'
 
@@ -184,6 +185,20 @@ test('The same eight onsets are screened in chords, across voices, across short 
       ]
       assert(screen(s, [guard]).hits.size > 0)
     }
+  for (const shift of [0.16, 0.239, 0.241, 0.32, 0.44, 0.64]) {
+    song.lanes = [lane(events.flatMap((n, i) => [n, { ...n, step: n.step + shift, pitch: i % 2 ? 49 : 84 }]))]
+    assert(screen(s, [guard]).hits.size > 0, String(shift))
+  }
+  for (const name of ['Pulse', 'Harmony', 'arbitrary']) {
+    const extra = { ...events[1], step: 82, pitch: 74 }
+    song.lanes = [lane([...events.slice(0, 4), extra]), lane([...events.slice(4), extra])]
+    song.lanes[0].name = name
+    assert(screen(s, [guard]).hits.size > 0, name)
+    song.lanes = [events.slice(0, 4), events.slice(4)].map((seq) =>
+      lane(seq.flatMap((n) => [n, { ...n, pitch: 43 }])),
+    )
+    assert(screen(s, [guard]).hits.size > 0)
+  }
   for (const cut of [3, 4, 5]) {
     song.lanes = [lane(events.slice(0, cut), true), lane(events.slice(cut))]
     assert(screen(s, [guard]).hits.size > 0)
@@ -192,4 +207,132 @@ test('The same eight onsets are screened in chords, across voices, across short 
   assert(screen(s, [guard]).hits.size > 0)
   song.lanes = [lane(events.slice(0, 4), true)]
   assert.equal(screen(s, [guard]).independence, null)
+})
+
+test('Corrections, withdrawals and protected ranges cannot create extra edits', () => {
+  const p = score()
+  for (const text of [
+    '我没说要把鼓静音',
+    '没必要把鼓静音',
+    '暂时无需把鼓静音',
+    '暂时无须让鼓更密',
+    '可以不把鼓静音吗',
+    '不太希望鼓更密',
+    '没有必要让鼓更密',
+    '鼓更密这个想法取消',
+    '我没让你把贝斯降低2dB',
+    '暂时不考虑把鼓静音',
+    '先不把鼓静音',
+    '先不让鼓更密',
+    '贝斯先不降低2dB',
+    '不建议把鼓静音',
+  ]) {
+    assert.throws(() => branchSet([], p, 0, 'test', 'director', text), /保护|保留/, text)
+  }
+  for (const text of [
+    '我不是要把鼓静音，我想把贝斯降低2dB',
+    '没说让鼓更密，只把贝斯降低2dB',
+    '鼓先不静音，贝斯降低2dB',
+  ]) {
+    const plan = previewPlan(p, text)
+    assert.deepEqual(
+      plan.map((a) => a.parts),
+      [['bass']],
+    )
+    assert(plan[0].exclude?.includes('drums'))
+    assert(branchSet([], p, 0, 'test', 'director', text).tree.length > 1)
+  }
+  for (const span of ['下半段', '间奏', '前10%的部分', '第1分半开始'])
+    assert.throws(() => previewPlan(p, span + '鼓更密'), /时间范围/, span)
+  for (const guard of ['保持原样', '别碰'])
+    assert.equal(previewPlan(p, '前两小节' + guard + '，贝斯降低2dB')[0].firstBar, 3)
+  for (const [ordinal, index] of [
+    ['第二', 7],
+    ['第三', 6],
+  ] as const) {
+    const a = previewPlan(p, '倒数' + ordinal + '小节鼓更密')[0]
+    assert.deepEqual([a.firstBar, a.lastBar], [index, index])
+  }
+})
+test('Trim note intervals before the layer count, including reverse offsets', () => {
+  for (const reverse of [true, false]) {
+    const p = score()
+    p.production!.timeline!.lanes = Array.from({ length: 17 }, (_, i) => {
+      const lane = makeLane('piano')
+      const c = makeClip(0, 128)
+      c.reverse = reverse
+      c.localNotes = true
+      c.notes = [{ step: i ? 32 : reverse ? 124 : 0, pitch: 48 + i, length: 1, velocity: 0.7 }]
+      lane.from = 'lead'
+      lane.clips = [c]
+      return lane
+    })
+    assert.equal(gameLayout(validateProject(p), 1).layers.length, 1)
+    assert.throws(() => gameLayout(p), /16/)
+  }
+})
+test('Mono identity, partial blend weights and short performance evidence', () => {
+  const a = texture(),
+    b = structuredClone(a)
+  b.id = 'b'
+  b.profile.bpm = 140
+  b.profile.detail!.tone!.width = b.profile.width = 0
+  b.profile.detail!.palette.bass = 0.2
+  b.profile.rhythm!.meter = '6/8'
+  a.profile.rhythm!.meter = '4/4'
+  assert.equal(voiceFamily(a.profile.detail!), 'electronic')
+  a.profile.detail!.tone!.width = a.profile.width = 0
+  assert.equal(voiceFamily(a.profile.detail!), 'electronic')
+  assert.deepEqual(blendReferences([a, b]), blendReferences([b, a]))
+  const blend = blendReferences([
+    { ...a, weights: { bass: 0 } },
+    { ...b, weights: { bass: 1 } },
+  ])
+  assert.equal(blend.detail!.palette.bass, 0.2)
+  assert.equal(
+    blendReferences([a, b], { groove: 'a', tone: 'a', mood: 'a', bass: 'a' }).detail!.palette.bass,
+    0.74,
+  )
+  for (const c of [a, b])
+    for (const q of c.profile.detail!.backing!)
+      Object.assign(q, {
+        swell: c === a ? 0.18 : 0.92,
+        lowGate: c === a ? 0.85 : 0.1,
+        breath: c === a ? 0.8 : 0.2,
+      })
+  const other = structuredClone(a.profile)
+  other.detail!.backing = b.profile.detail!.backing
+  assert(compareStyles(a.profile, other).score < 100)
+  const make = (p: typeof other) => referenceSketch(p, 1762, 'balanced', 8)
+  assert.notDeepEqual(make(a.profile).phrases, make(other).phrases)
+})
+test('Overlapping prefixes share a strip and wake waiters if the export closes', async () => {
+  const lane = makeLane('piano')
+  const cache = new ExportStrips([lane])
+  const read = () => cache.read(lane.id, 16, 48000)
+  assert.equal(await read(), undefined)
+  const waiting = read()
+  const buffer = { length: 16 } as AudioBuffer
+  cache.store(lane.id, buffer)
+  assert.equal(await waiting, buffer)
+  assert.equal(await read(), buffer)
+  cache.dispose()
+  await assert.rejects(read(), /closed/)
+  const aborted = new ExportStrips([lane])
+  await aborted.read(lane.id, 16, 48000)
+  const pending = aborted.read(lane.id, 16, 48000)
+  aborted.dispose()
+  await assert.rejects(pending, /aborted/)
+})
+test('Role meters report pre-bus levels without scoring silent parts', () => {
+  const m = stemMeters()
+  const l = makeLane('piano')
+  l.from = 'lead'
+  l.musicalRole = 'accompaniment'
+  m.onLane(l, {
+    length: 3,
+    numberOfChannels: 1,
+    getChannelData: () => new Float32Array([0.5, -0.5, 0.5]),
+  } as unknown as AudioBuffer)
+  assert.deepEqual(m.levels(), { drums: null, lead: null, bass: null, harmony: -6 })
 })

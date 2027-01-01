@@ -45,23 +45,64 @@ export function leadIndex(take: Take) {
 }
 // Keep simultaneous attacks in separate voices. Scanning a chord as if it
 // were a fast scale creates false matches. Ignore drums and static pedals.
-function voicedLines(events: Events, foreground: boolean) {
+function voicedLines(events: Events, foreground: boolean, fragments = false) {
   const groups: Events[] = []
+  // Keep ornaments separate on the tight pass. A second pass below
+  // considers staggered attacks and repeated accompaniment independently.
   for (const e of events) {
     const chord = groups.at(-1)
     // A short roll is one attack. Bound by musical time and clock time.
     if (
       !chord ||
-      e.at - chord[0].at > 0.24 ||
-      (e.seconds != null && chord[0].seconds != null && e.seconds - chord[0].seconds > 0.035)
+      e.at - chord[0].at > 0.12 ||
+      (e.seconds != null && chord[0].seconds != null && e.seconds - chord[0].seconds > 0.015)
     )
       groups.push([e])
     else chord.push(e)
   }
   const poly = groups.some((g) => g.length > 1)
-  if (foreground && (!poly || (groups.filter((g) => g.length > 1).length === 1 && groups.length >= 6)))
-    return [events]
+  const extraLines: Events[] = []
+  // Keep both the literal line and the two onset orders for consistent
+  // rolls. A lone short interval does not turn an arpeggio into a chord.
+  const rolled: Events[] = []
+  for (const e of events) {
+    const prev = rolled.at(-1)
+    if (
+      !prev ||
+      e.at - prev[0].at > 0.8 ||
+      (e.seconds != null && prev[0].seconds != null && e.seconds - prev[0].seconds > 0.105)
+    )
+      rolled.push([e])
+    else prev.push(e)
+  }
+  const paired = rolled.length >= 3 && rolled.filter((g) => g.length === 2).length >= 0.78 * rolled.length
+  if (paired && !poly) for (const j of [0, 1]) extraLines.push(rolled.flatMap((g) => (g[j] ? [g[j]] : [])))
+  const pitches = new Map<number, number>()
+  for (const n of events) pitches.set(n.pitch, (pitches.get(n.pitch) ?? 0) + 1)
+  const pedals = [...pitches]
+    .filter(([, n]) => n >= 3 && n >= events.length * 0.31)
+    .sort((a, b) => b[1] - a[1])
+  const clusters = events.filter(
+    (n, i) =>
+      i &&
+      (n.seconds == null || events[i - 1].seconds == null
+        ? n.at - events[i - 1].at < 1.1
+        : n.seconds - events[i - 1].seconds! < 0.12),
+  )
+  if (pedals.length && (poly || paired || clusters.length >= events.length * 0.25)) {
+    const pedal = pedals[0][0]
+    const melody = events.filter((e) => e.pitch !== pedal)
+    if (melody.length >= 3 && new Set(melody.map((n) => n.pitch)).size >= 3) extraLines.push(melody)
+  }
+  if (!poly && (foreground || fragments) && !extraLines.length) return [events]
   const voices: Events[] = []
+  // Preserve onset/part order alongside register order when two independent
+  // lines cross. Stable insertion order is a hint, never a track-name rule.
+  const extras: Events[] = extraLines
+  if (poly && groups.filter((g) => g.length > 1).length === 1 && groups.length >= 6) extras.push(events)
+  if (poly && groups.length >= 3 && groups.every((g) => g.length === 2)) {
+    for (const j of [0, 1]) extras.push(groups.map((g) => g[j]))
+  }
   const count = new Map<number, number>()
   for (const g of groups) {
     g.sort((a, b) => b.pitch - a.pitch)
@@ -102,6 +143,8 @@ function voicedLines(events: Events, foreground: boolean) {
     if (recurring.size) voices.push(trace)
     voices.push(...continuous)
   }
+  if (!poly && (foreground || fragments)) voices.unshift(events)
+  voices.push(...extras)
   const seen = new Set<string>()
   return voices
     .filter((v) => {
@@ -111,6 +154,7 @@ function voicedLines(events: Events, foreground: boolean) {
       return true
     })
     .map((v) => {
+      if (fragments || (foreground && !poly) || extras.includes(v)) return v
       // Collapse a literal accompaniment ostinato to its first statement.
       // A tune carried by the bass still has to pass the same checks.
       const result: Events = []
@@ -136,7 +180,11 @@ function voicedLines(events: Events, foreground: boolean) {
       }
       return result
     })
-    .filter((v) => v.length >= 5 && new Set(v.map((n) => n.pitch)).size >= 3)
+    .filter((v) =>
+      fragments
+        ? v.length >= 2 && new Set(v.map((n) => n.pitch)).size >= 2
+        : v.length >= 5 && new Set(v.map((n) => n.pitch)).size >= 3,
+    )
 }
 // Coherent hand-offs can be shorter than a standalone motif. Only join
 // non-competing attacks; never flatten simultaneous backing into an arpeggio.
@@ -145,12 +193,13 @@ function candidates(take: Take) {
     .lanes.filter((l) => l.from !== 'drums')
     .map((lane) => ({
       events: eventsOf(take, lane),
-      foreground: lane.musicalRole === 'melody' || lane.name === 'Response' || lane.name === 'Pulse',
+      foreground: lane.musicalRole === 'melody',
     }))
     .filter((p) => p.events.length)
-  const result = parts.flatMap(({ events, foreground }) =>
-    voicedLines(events, foreground).map((voice) => ({ voice, foreground })),
-  )
+  const result = parts.flatMap(({ events, foreground }) => {
+    const paths = voicedLines(events, foreground)
+    return paths.map((voice) => ({ voice, foreground, ambiguous: paths.length > 2 }))
+  })
   let incomplete = false
   const fragments = parts.filter((p) => p.events.length < 5)
   if (fragments.length > 2) {
@@ -159,53 +208,66 @@ function candidates(take: Take) {
       relay.length >= 5 &&
       relay.every((n, i) => !i || (n.at - relay[i - 1].at >= 0.25 && n.at - relay[i - 1].at <= 24))
     )
-      result.push({ voice: relay, foreground: true })
+      result.push({ voice: relay, foreground: true, ambiguous: false })
   }
+  // Consider neighboring phrase fragments, even if the lane continues
+  // much later. Collapse concurrent accompaniment before testing a relay.
+  const strands = parts.map(({ events, foreground }) => voicedLines(events, foreground, true).slice(0, 4))
   const handed = new Set<number>()
   for (let i = 0; i < parts.length; i++) {
-    const a = parts[i].events
     for (let j = i + 1; j < parts.length; j++) {
-      const b = parts[j].events
-      if (a.length >= 5 && b.length >= 5 && !parts[i].foreground && !parts[j].foreground) continue
-      const short = a.length < 5 || b.length < 5
-      const combined = [...a, ...b].sort((x, y) => x.at - y.at)
-      if (combined.length < 5) continue
-      const hand: Events = []
-      const left = new Set(a)
-      let swaps = 0
-      function flush() {
-        // A bass pulse and an upper arpeggio often interlock on purpose.
-        // A handoff follows a plausible register even when the timbre changes.
-        const jumps = hand
-          .slice(1)
-          .flatMap((n, k) => (left.has(n) !== left.has(hand[k]) ? [Math.abs(n.pitch - hand[k].pitch)] : []))
-        const coherent =
-          swaps === 1 && short
-            ? jumps[0] <= 19
-            : jumps.filter((d) => d > 12).length <= jumps.length * 0.32 && mean(jumps) <= 10
-        if (hand.length >= 5 && swaps && coherent && (short || swaps <= 2 || swaps >= hand.length * 0.7)) {
-          result.push({ voice: hand.slice(), foreground: true })
-          if (hand.filter((n) => left.has(n)).length === a.length) handed.add(i)
-          if (hand.filter((n) => !left.has(n)).length === b.length) handed.add(j)
-        }
-        hand.length = 0
-        swaps = 0
-      }
-      for (let k = 0; k < combined.length; k++) {
-        const n = combined[k],
-          prev = hand.at(-1)
-        if (
-          (combined[k - 1] && n.at - combined[k - 1].at < 0.25) ||
-          (combined[k + 1] && combined[k + 1].at - n.at < 0.25)
-        ) {
+      for (const a of strands[i])
+        for (const b of strands[j]) {
+          const isolated = parts[i].events.length < 5 || parts[j].events.length < 5
+          const combined = [...a, ...b].sort((x, y) => x.at - y.at)
+          if (combined.length < 5) continue
+          const hand: Events = []
+          const left = new Set(a)
+          let swaps = 0
+          function flush() {
+            // A bass pulse and an upper arpeggio often interlock on purpose.
+            // A handoff follows a plausible register even when the timbre changes.
+            const jumps = hand
+              .slice(1)
+              .flatMap((n, k) =>
+                left.has(n) !== left.has(hand[k]) ? [Math.abs(n.pitch - hand[k].pitch)] : [],
+              )
+            const leftSize = hand.filter((n) => left.has(n)).length
+            const short = isolated || Math.max(leftSize, hand.length - leftSize) < 5
+            const coherent =
+              swaps === 1 && short
+                ? jumps[0] <= 19
+                : jumps.filter((d) => d > 12).length <= jumps.length * 0.32 && mean(jumps) <= 10
+            if (
+              hand.length >= 5 &&
+              swaps &&
+              coherent &&
+              (isolated || (leftSize >= 2 && hand.length - leftSize >= 2 && hand.length >= 7)) &&
+              (short || swaps <= 2 || swaps >= hand.length * 0.7)
+            ) {
+              result.push({ voice: hand.slice(), foreground: true, ambiguous: !isolated })
+              if (hand.filter((n) => left.has(n)).length === a.length) handed.add(i)
+              if (hand.filter((n) => !left.has(n)).length === b.length) handed.add(j)
+            }
+            hand.length = 0
+            swaps = 0
+          }
+          for (let k = 0; k < combined.length; k++) {
+            const n = combined[k],
+              prev = hand.at(-1)
+            if (
+              (combined[k - 1] && n.at - combined[k - 1].at < 0.25) ||
+              (combined[k + 1] && combined[k + 1].at - n.at < 0.25)
+            ) {
+              flush()
+              continue
+            }
+            if (prev && n.at - prev.at > 24) flush()
+            if (hand.length && left.has(n) !== left.has(hand.at(-1)!)) swaps++
+            hand.push(n)
+          }
           flush()
-          continue
         }
-        if (prev && n.at - prev.at > 24) flush()
-        if (hand.length && left.has(n) !== left.has(hand.at(-1)!)) swaps++
-        hand.push(n)
-      }
-      flush()
     }
   }
   for (const [i, p] of parts.entries())
@@ -230,7 +292,7 @@ function checkVoices(take: Take, guards: MotifIndex[], cache?: Map<string, boole
   const { result, incomplete, coverage } = guards.length
     ? candidates(take)
     : { result: [], incomplete: true, coverage: 0 }
-  for (const { voice, foreground } of result) {
+  for (const { voice, foreground, ambiguous } of result) {
     for (const [variant, line] of lines(voice).entries()) {
       if (line.length < 5) continue
       const pitches = line.map((n) => n.pitch)
@@ -271,6 +333,7 @@ function checkVoices(take: Take, guards: MotifIndex[], cache?: Map<string, boole
           const part = exact ? motifIndex([local]) : undefined
           const shortSample =
             !variant &&
+            (!ambiguous || line.length <= 6) &&
             (local.length !== 5 || !boundary) &&
             (short.hooks.size || foreground || gaps.slice(0, 4).some((x) => x < 1))
               ? sample.slice(0, 5)
@@ -283,6 +346,7 @@ function checkVoices(take: Take, guards: MotifIndex[], cache?: Map<string, boole
             [
               !!variant,
               boundary,
+              ambiguous && line.length > 6,
               !!shortSample,
               ...sample.map(
                 (n) =>
@@ -300,7 +364,7 @@ function checkVoices(take: Take, guards: MotifIndex[], cache?: Map<string, boole
             const match = guards.some(
               (g) =>
                 g.grid &&
-                (((local.length === 8 || boundary) &&
+                (((local.length === 8 || (boundary && (!ambiguous || line.length <= 6))) &&
                   (!variant || local.length > 6) &&
                   overlapping(g.grid, sample, !!variant)) ||
                   (shortSample && overlapping(g.grid, shortSample, true)) ||

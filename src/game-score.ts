@@ -2,7 +2,7 @@ import { melodyChoice, resolvePart } from './melodic-role.ts'
 import { conductor } from './conductor.ts'
 import { grid, parallelMap } from './deck.ts'
 import { renderSong, PatternCache, ExportStrips } from './song-render.ts'
-import { initialSong, audibleLanes } from './production.ts'
+import { initialSong, audibleLanes, sourceNotes } from './production.ts'
 import { wave } from './stemExport.ts'
 import { stemZip } from './Recorder.tsx'
 import type { Project } from './types.ts'
@@ -97,7 +97,9 @@ export function gameLayout(p: Project, endBar?: number) {
   const bars = endBar ?? original.bars
   if (!Number.isInteger(bars) || bars < 1 || bars > original.bars)
     throw Error('Choose a loop end within the song')
-  const span = conductor(original, p.bpm).markers[bars - 1].end
+  const clock = conductor(original, p.bpm)
+  const span = clock.markers[bars - 1].end
+  const release = (Math.max(...clock.markers.map((m) => m.bpm)) * 7) / 15
   const timeline =
     bars === original.bars
       ? original
@@ -125,6 +127,22 @@ export function gameLayout(p: Project, endBar?: number) {
                   fadeOut: fading ? c.fadeOut : 0,
                   trimTail: fading ? remaining : 0,
                 }
+              })
+              .filter((c) => {
+                // The layer budget applies to sounding intervals, not clip
+                // containers. Keep pre-roll releases and opaque audio intact.
+                if (
+                  l.frozen ||
+                  c.samples.length ||
+                  l.source === 'mix' ||
+                  l.source === 'group' ||
+                  IDS.some((id) => id === l.source)
+                )
+                  return true
+                const limit = c.offset + c.length / c.stretch
+                return sourceNotes(p, l, c).some(
+                  (n) => n.step < limit && n.step + n.length + release > c.offset,
+                )
               }),
           })),
         }
@@ -262,42 +280,65 @@ export async function gameLayers(p: Project, options: GameOptions = {}) {
       }
     }
   }
-  await parallelMap(
-    layers,
-    async ({ lane }, index) => {
-      const song = options.processed
-        ? prefix({ timeline, layers }, index)
-        : { ...timeline, lanes: timeline.lanes.map((x) => (x.id === lane.id ? lane : x)) }
-      const raw = await renderSong(
-        {
-          ...p,
-          production: {
-            ...p.production,
-            timeline: song,
-            master: options.processed ? (p.production?.master ?? []) : [],
-          },
-        },
-        { lane: options.processed ? undefined : lane.id, patternCache: cache, exportStrips, tailSeconds },
+  // Independent prefix renders can overlap. Subtract only after completion,
+  // in the original order. Bound both concurrent buffers and worker count.
+  const parallel = options.processed
+    ? Math.min(
+        // Shorter stems fit more simultaneous jobs on high core counts.
+        6,
+        Math.max(1, Math.floor((128 * 1024 * 1024) / ((frames + tailSeconds * 48000) * 8))),
+        Math.max(1, Math.floor((globalThis.navigator?.hardwareConcurrency || 4) / 2)),
       )
-      options.progress?.(++done, layers.length)
-      const end = Math.round(plan.duration * raw.sampleRate)
-      const loop = wrapTail(raw, end, loopStartFrame)
-      if (!loopStartFrame) return store(index, loop)
-      // The first traversal has no preceding loop. Only the repeat carries the post-roll.
-      const first = new AudioBuffer({ numberOfChannels: 2, sampleRate: raw.sampleRate, length: end })
-      for (let ch = 0; ch < 2; ch++) {
-        const out = first.getChannelData(ch)
-        out.set(raw.getChannelData(ch).subarray(0, end))
-        const jump = loop.getChannelData(ch)[loopStartFrame] - out[end - 1]
-        const fade = Math.min(96, end - loopStartFrame)
-        if (Math.abs(jump) > 0.002)
-          for (let j = 0; j < fade; j++)
-            out[end - 1 - j] += jump * (0.5 + 0.5 * Math.cos((Math.PI * j) / fade))
-      }
-      store(index, first, loop)
-    },
-    options.processed || layers.length * plan.duration > 640 ? 1 : 2,
-  )
+    : layers.length * plan.duration > 640
+      ? 1
+      : 2
+  async function renderLayer(index: number) {
+    const { lane } = layers[index]
+    const song = options.processed
+      ? prefix({ timeline, layers }, index)
+      : { ...timeline, lanes: timeline.lanes.map((x) => (x.id === lane.id ? lane : x)) }
+    const raw = await renderSong(
+      {
+        ...p,
+        production: {
+          ...p.production,
+          timeline: song,
+          master: options.processed ? (p.production?.master ?? []) : [],
+        },
+      },
+      { lane: options.processed ? undefined : lane.id, patternCache: cache, exportStrips, tailSeconds },
+    )
+    options.progress?.(++done, layers.length)
+    const end = Math.round(plan.duration * raw.sampleRate)
+    const loop = wrapTail(raw, end, loopStartFrame)
+    if (!loopStartFrame) return { first: loop, loop: undefined }
+    // The first traversal has no preceding loop. Only the repeat carries the post-roll.
+    const first = new AudioBuffer({ numberOfChannels: 2, sampleRate: raw.sampleRate, length: end })
+    for (let ch = 0; ch < 2; ch++) {
+      const out = first.getChannelData(ch)
+      out.set(raw.getChannelData(ch).subarray(0, end))
+      const jump = loop.getChannelData(ch)[loopStartFrame] - out[end - 1]
+      const fade = Math.min(96, end - loopStartFrame)
+      if (Math.abs(jump) > 0.002)
+        for (let j = 0; j < fade; j++) out[end - 1 - j] += jump * (0.5 + 0.5 * Math.cos((Math.PI * j) / fade))
+    }
+    return { first, loop }
+  }
+  // Each slot is released after its own ordered write. A slow prefix
+  // backpressures later writes without stalling a whole batch.
+  let written: Promise<void> = Promise.resolve()
+  try {
+    await parallelMap(
+      layers,
+      (_, index) => {
+        written = Promise.all([written, renderLayer(index)]).then(([, b]) => store(index, b.first, b.loop))
+        return written
+      },
+      parallel,
+    )
+  } finally {
+    exportStrips?.dispose()
+  }
   // Shared attenuation bound across every reachable state, including fades.
   if (!stream)
     for (let ch = 0; ch < 2; ch++) {

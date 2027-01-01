@@ -42,6 +42,19 @@ export function plainRequest(raw: string, bars: number) {
     )
     .trim()
   const strict = text !== raw.trim()
+  // Normalize corrections before shortcut actions (including named tracks).
+  text = text
+    .replace(/前([\d一二三四五六七八九十两兩]+)小[节節](?:先)?(?:保持原[样樣]|别碰|不要碰)/g, '前$1小节别动')
+    .replace(
+      /(?:没(?:有)?(?:说|說)(?:要|过要)?|没(?:有)?让你|并不是要|不是要|没(?:有)?必要|无[需须]|無[需須]|不太希望|不建议|不考[虑慮]|(?:暂时|先|可以)不(?=把|让|静音|降低|提高|加|调)|不(?=把|让|静音|降低|提高|加密|调低|调高))/g,
+      '不想',
+    )
+  if (
+    /取消|撤[回销]|算了|作废|作廢|收回|不想不想|先不做|还是不要|先别改了|never mind|scratch that|cancel (?:it|that)/i.test(
+      text,
+    )
+  )
+    throw Error('已取消这条指令，没有改动。请单独说明需要保留的操作。')
   if (strict && !text) throw Error('请指定要改的声部和动作')
   if (/^(?:这个|这组)?鼓(?:组)?(?:融入不进去|融不进去|太突出|太响|有点突兀)了?[。!！]?$/.test(text))
     return { text: '鼓降低2dB', strict, inferred: true }
@@ -61,7 +74,7 @@ export function plainRequest(raw: string, bars: number) {
     .replace(/@\[([^\]]+)\]/g, '')
     .replace(/(?:开头|開頭|末尾|最后|最後)\s*[\d一二三四五六七八九十两兩]+\s*小[节節]/g, '')
   if (
-    /尾巴|尾部|收尾|临近|临到|结束|結束|一小段|这一段|那一段|第\s*[\d一二三四五六七八九十两兩]+\s*(?:个|個)?段|[\d一二三四五六七八九十两兩]+\s*拍(?!号|號)|\d+(?:\.\d+)?\s*(?:sec(?:onds?)?|s|min(?:utes?)?)(?![a-z])|\b(?:last|first|final)\s+\w+\s+beats?\b|开头|開頭|开始部分|一开始|开场|前面|前段|中间|中間|中段|后面|后边|后段|後段|后半|前半|结尾|結尾|末尾|尾段|尾声|尾聲|最后|最後|[\d一二三四五六七八九十两]+\s*(?:分[钟鐘]|秒)|\d+:\d{2}|\b(?:beginning|opening|ending|middle|at (?:the )?(?:start|end)|first half|second half|\d+\s*(?:seconds?|minutes?))\b/i.test(
+    /间奏|間奏|过门|過門|[上下]半(?:段|首|部分)|半分钟|(?:第|从|從)?\s*[\d一二三四五六七八九十两兩]+\s*分(?:半|[\d一二三四五六七八九十两兩]+)|(?:前|后|後|最初|剩下|最后|最後)\s*\d+(?:\.\d+)?\s*(?:%|％|\/)|倒数|倒數|尾巴|尾部|收尾|临近|临到|结束|結束|一小段|这一段|那一段|第\s*[\d一二三四五六七八九十两兩]+\s*(?:个|個)?段|[\d一二三四五六七八九十两兩]+\s*拍(?!号|號)|\d+(?:\.\d+)?\s*(?:sec(?:onds?)?|s|min(?:utes?)?)(?![a-z])|\b(?:last|first|final)\s+\w+\s+beats?\b|开头|開頭|开始部分|一开始|开场|前面|前段|中间|中間|中段|后面|后边|后段|後段|后半|前半|结尾|結尾|末尾|尾段|尾声|尾聲|最后|最後|[\d一二三四五六七八九十两]+\s*(?:分[钟鐘]|秒)|\d+:\d{2}|\b(?:beginning|opening|ending|middle|at (?:the )?(?:start|end)|first half|second half|\d+\s*(?:seconds?|minutes?))\b/i.test(
       scope,
     )
   )

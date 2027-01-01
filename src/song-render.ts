@@ -13,7 +13,7 @@ import {
 } from './production.ts'
 import { clockStage } from './stage-clock.ts'
 import { latencyFrames } from './latency.ts'
-import { applyProcessor } from './async-dsp.ts'
+import { applyProcessor, ProcessorPool } from './async-dsp.ts'
 import { inspectSignal, stereo, type Diagnostic } from './production-fx.ts'
 import { convolve } from './studio-dsp.ts'
 import { renderPlayer, seekTake, spentPluck } from './players.ts'
@@ -175,6 +175,19 @@ const windowCaches = new WeakMap<Project, PatternCache>()
 export class ExportStrips {
   private values = new Map<string, AudioBuffer | Blob[]>()
   private available = 192 * 1024 * 1024
+  readonly pool = new ProcessorPool()
+  private inflight = new Map<
+    string,
+    { ready: Promise<AudioBuffer>; resolve: (b: AudioBuffer) => void; reject: () => void }
+  >()
+  private closed = false
+  dispose() {
+    this.closed = true
+    this.pool.close()
+    for (const job of this.inflight.values()) job.reject()
+    this.inflight.clear()
+    this.values.clear()
+  }
   private eligible = new Set<string>()
   constructor(lanes: Lane[]) {
     for (const lane of laneOrder(lanes)) {
@@ -189,7 +202,21 @@ export class ExportStrips {
     }
   }
   async read(id: string, frames: number, rate: number) {
+    if (this.closed) throw Error('Export closed')
+    if (!this.eligible.has(id)) return
+    const waiting = this.inflight.get(id)
+    if (waiting) return waiting.ready
     const entry = this.values.get(id)
+    if (!entry) {
+      let resolve!: (b: AudioBuffer) => void, reject!: () => void
+      const ready = new Promise<AudioBuffer>((ok, no) => {
+        resolve = ok
+        reject = () => no(Error('Export aborted'))
+      })
+      ready.catch(() => {})
+      this.inflight.set(id, { ready, resolve, reject })
+      return
+    }
     if (!Array.isArray(entry)) return entry
     const b = stereo(frames, rate)
     for (const [i, blob] of entry.entries())
@@ -197,7 +224,9 @@ export class ExportStrips {
     return b
   }
   store(id: string, b: AudioBuffer) {
-    if (!this.eligible.has(id)) return
+    if (!this.eligible.has(id) || this.closed) return
+    this.inflight.get(id)?.resolve(b)
+    this.inflight.delete(id)
     const size = b.length * 8
     if (size <= this.available) {
       this.available -= size
@@ -474,6 +503,7 @@ async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
           clockStage(fx, clock, p.bpm),
           fx.key ? keys.get(fx.key) : undefined,
           opts.signal,
+          opts.exportStrips?.pool,
         )
       if (pad) for (let ch = 0; ch < 2; ch++) b.getChannelData(ch).set(work.getChannelData(ch).subarray(pad))
       if (fx.space && fx.amount) await convolve(b, roomIR(decode, fx.space), fx)
