@@ -21,6 +21,11 @@ export const colorSchema = z
   .strict()
 export const backingSchema = z
   .object({
+    contrary: ratio.optional(),
+    turnover: ratio.optional(),
+    hammer: ratio.optional(),
+    bow: ratio.optional(),
+    reed: ratio.optional(),
     layers: ratio.optional(),
     sustain: ratio.optional(),
     bassMotion: ratio.optional(),
@@ -214,6 +219,35 @@ function phrasing(
 }
 // Look at the bass envelope separately from brighter attacks. Store the
 // fraction of offbeats, never a kick sequence or a sample-aligned onset map.
+// Measure motion between two simultaneous ridges rather than counting
+// pitches from a chord as successive solo notes. Retain only rates.
+function sectionEvidence(group: Observation[], dt: number, level: number) {
+  const gap = Math.max(2, Math.round(0.18 / dt))
+  const active = group.filter((f) => f.a > 0.12 * level && f.clarity > 0.1)
+  if (active.length < 8) return {}
+  const motion: number[] = [],
+    turnover: number[] = []
+  for (let i = gap; i < group.length; i += 2) {
+    const a = group[i - gap],
+      b = group[i]
+    if (a.chunk !== b.chunk || Math.min(a.a, b.a) < level * 0.12 || Math.min(a.voices, b.voices) < 2) continue
+    const base = b.midi - a.midi,
+      top = b.top - a.top
+    if (Math.abs(top) > 12 || Math.abs(base) > 12) continue
+    if (Math.abs(base) > 0.8 && Math.abs(top) > 0.8) motion.push(+(base * top < 0))
+    turnover.push(+!a.partials.slice(0, 3).some((p) => b.partials.slice(0, 3).includes(p)))
+  }
+  const ex = expression(group, level, dt)
+  const h = mean(active.map((f) => unit((f.odd - f.even) * 5)))
+  const b = mean(active.map((f) => unit(Math.min(f.even * 2.3, (f.odd + f.upper) * 4))))
+  return {
+    contrary: motion.length >= 3 ? mean(motion) : undefined,
+    turnover: turnover.length >= 6 ? mean(turnover) : undefined,
+    hammer: unit(1.5 * ex.separation + 0.36 * (1 - b) + 0.22 * (1 - ex.rake) - 0.27 * ex.vibrato),
+    bow: unit(0.5 * ex.vibrato * (1 - ex.separation) + 0.36 * b + 0.14 * ex.slide),
+    reed: unit(h * 1.5 + 0.23 * (1 - b) + 0.26 * mean(active.map((f) => +(f.voices <= 1)))),
+  }
+}
 function accompaniment(group: Observation[], dt: number, bpm: number | null, level: number) {
   const live = group.filter((f) => f.a > level * 0.08)
   const bottom = group.map((f) => f.low)
@@ -523,7 +557,7 @@ export function phraseStats(view: AudioBuffer, spliced: boolean, tempo: number |
   // Do not infer any values for silent bars or across a break.
   const backing = groups.map((group, i) => {
     const bpm = steady?.bpm ?? tempo
-    const local = accompaniment(group, dt, bpm, level)
+    const local = { ...accompaniment(group, dt, bpm, level), ...sectionEvidence(group, dt, level) }
     if (
       spliced ||
       local.swell == null ||

@@ -10,12 +10,20 @@ import { conductor } from './conductor.ts'
 import { ProductionStudio } from './ProductionStudio'
 import { OutputStatus } from './OutputStatus'
 import { mixLab, labReport, diagnoseProject } from './mix-lab'
-import { MixCheck } from './MixCheck'
+import { MixCheck, ListeningTest, SoundLibrary, PatchView } from './panels.ts'
 import { renderCheck, wav64, type ListenOptions } from './mix-feedback.ts'
-import { ListeningTest } from './ListeningTest'
-import { SoundLibrary } from './SoundLibrary'
+
 import { AudioLines } from 'lucide-react'
-import { getLanguage, setLanguage, languages, moduleTitle, translate as tr, type Language } from './i18n'
+import {
+  languageReady,
+  prepareLanguage,
+  getLanguage,
+  setLanguage,
+  languages,
+  moduleTitle,
+  translate as tr,
+  type Language,
+} from './i18n'
 import { Languages } from 'lucide-react'
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -64,7 +72,7 @@ import { ProjectSlots } from './Presets.tsx'
 import { panicMidi, performanceIO, stopInput } from './patchAudio.ts'
 import { reconcileControllers } from './controllers.ts'
 import { MidiHub } from './MidiHub.tsx'
-import { PatchView } from './PatchView.tsx'
+
 import { ClickTrack } from './ClickTrack.tsx'
 import { TapTempo, type TapTempoHandle } from './TapTempo.tsx'
 import { CommandPalette, type PaletteCommand } from './CommandPalette.tsx'
@@ -180,7 +188,11 @@ function App() {
   const [showAgent, setShowAgent] = useState(false)
   const [collapsed, collapse] = useState(false)
   const [language, updateLanguage] = useState(getLanguage)
-  function chooseLanguage(code: Language) {
+  const languageRequest = useRef(0)
+  async function chooseLanguage(code: Language) {
+    const request = ++languageRequest.current
+    const ready = prepareLanguage(code)
+    if (ready && (!(await ready) || request !== languageRequest.current)) return
     setLanguage(code)
     updateLanguage(code)
   }
@@ -1311,7 +1323,7 @@ function App() {
                   label="Tempo"
                   precision={4}
                   min={60}
-                  max={180}
+                  max={200}
                   value={tapBpm ?? project.bpm}
                   save={(bpm) => apply({ op: 'project', bpm })}
                 />
@@ -1862,4 +1874,8 @@ if (portable && location.hash === '#render') {
       return wav64(await exportWav(validateProject(raw)))
     },
   })
-} else createRoot(document.getElementById('root')!).render(<App />)
+} else {
+  const mount = () => createRoot(document.getElementById('root')!).render(<App />)
+  if (languageReady) void languageReady.then(mount)
+  else mount()
+}

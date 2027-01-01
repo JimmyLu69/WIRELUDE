@@ -1,5 +1,5 @@
 // Split the shipped CC0 Vorbis recordings without re-encoding. Vorbis overlap
-// needs one preceding packet at each cut. Keep whole pages at the trailing end.
+// needs one preceding packet at each cut. Cut only at verified packet boundaries.
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -36,6 +36,44 @@ function pageCopy(source, number, end, final, prev) {
   page.writeUInt32LE(crc >>> 0, 22)
   return page
 }
+// Our two-mode Vorbis banks have whole packets on each page. Drop only
+// packets with a verifiable frame offset. Keep one packet for overlap-add.
+// A shortened final granule or an unknown encoder falls back to whole pages.
+function trimPage(page, prev, from, to, start, end, blocks) {
+  if (page[5] & 4 || !prev || (start <= from && end >= to)) return
+  const n = prev[26]
+  let last = prev[26 + n]
+  for (let j = n - 1; j > 0 && prev[26 + j] === 255; j--) last += 255
+  const block = (byte) => blocks[(byte >> 1) & 1]
+  const data = 27 + page[26]
+  let previous = block(prev[prev.length - last]),
+    cursor = data,
+    frame = from,
+    begin = data,
+    lace = 0
+  let left, right
+  for (let i = 0; i < page[26]; i++) {
+    const size = page[27 + i]
+    cursor += size
+    if (size === 255) continue
+    const current = block(page[begin])
+    if (!current || page[begin] & 1) return
+    frame += (previous + current) / 4
+    if (frame <= start && i + 1 < page[26]) left = { index: begin, lace, frame }
+    if (!right && frame >= end) right = { index: cursor, lace: i + 1, frame }
+    previous = current
+    begin = cursor
+    lace = i + 1
+  }
+  if ((!left && !right) || frame !== to) return
+  const trimmed = Buffer.concat([
+    page.subarray(0, 27),
+    page.subarray(27 + (left?.lace ?? 0), 27 + (right?.lace ?? page[26])),
+    page.subarray(left?.index ?? data, right?.index),
+  ])
+  trimmed[26] = (right?.lace ?? page[26]) - (left?.lace ?? 0)
+  return { trimmed, start: left?.frame, end: right?.frame ?? to }
+}
 function split(bank, zones, emit) {
   const pages = [],
     ends = []
@@ -53,18 +91,26 @@ function split(bank, zones, emit) {
     const first = ends.findIndex((end) => end > start)
     const last = ends.findIndex((end) => end >= start + length)
     if (first < 2 || last < first) throw Error('Invalid zone ' + i)
-    const offset = ends[first - 1]
+    const mode = pages[0][27 + pages[0][26] + 28]
+    const blocks = [2 ** (mode & 15), 2 ** (mode >> 4)]
     const data = pages.slice(0, 2)
-    for (let k = first; k <= last; k++)
+    let offset = ends[first - 1]
+    for (let k = first; k <= last; k++) {
+      const cut =
+        k > 2 && (k === first || k === last)
+          ? trimPage(pages[k], pages[k - 1], ends[k - 1], ends[k], start, start + length, blocks)
+          : undefined
+      if (cut?.start != null) offset = cut.start
       data.push(
         pageCopy(
-          pages[k],
+          cut?.trimmed ?? pages[k],
           data.length,
-          ends[k] - offset,
+          (cut?.end ?? ends[k]) - offset,
           k === last,
-          k === first && first > 2 ? pages[first - 1] : null,
+          cut?.start == null && k === first && first > 2 ? pages[k - 1] : null,
         ),
       )
+    }
     emit(i, Buffer.concat(data))
     return [start - offset, length, start]
   })
@@ -81,7 +127,7 @@ export function sampleParts(target, read) {
   for (const [id, zones] of catalog) {
     const bank = read('dist/instruments/' + id + '.ogg')
     const hash = createHash('sha256')
-      .update('v1')
+      .update('v2')
       .update(bank)
       .update(JSON.stringify(zones))
       .digest('hex')

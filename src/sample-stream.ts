@@ -74,7 +74,29 @@ function persist(url: string, bytes: ArrayBuffer) {
     })
     .catch(() => {})
 }
-export async function loadTake(id: string, slot: number, session: SampleSession) {
+// Independent passages in a single analysis share the same cancellation
+// signal. Coalesce decoding within it, never between unrelated auditions.
+export function sharedDecode<K, T>(load: (key: K, session: SampleSession) => Promise<T>) {
+  const pending = new WeakMap<SampleSession, Map<K, Promise<T>>>()
+  return (key: K, session: SampleSession) => {
+    session.signal?.throwIfAborted()
+    let jobs = pending.get(session)
+    if (!jobs) pending.set(session, (jobs = new Map()))
+    const active = jobs.get(key)
+    if (active) return active
+    const task = load(key, session).finally(() => jobs.delete(key))
+    jobs.set(key, task)
+    return task
+  }
+}
+const take = sharedDecode((key: string, session) => {
+  const [id, slot] = key.split('/')
+  return decodeTake(id, Number(slot), session)
+})
+export function loadTake(id: string, slot: number, session: SampleSession) {
+  return take(id + '/' + slot, session)
+}
+async function decodeTake(id: string, slot: number, session: SampleSession) {
   session.signal?.throwIfAborted()
   const { hash, zones } = manifest![id]
   const url = '/takes/' + hash + '/' + id + '-' + slot + '.ogg'

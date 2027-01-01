@@ -4,6 +4,9 @@ import { applyEdits, validateProject } from '../src/core.ts'
 import { demoProject } from '../src/demo.ts'
 import { sourceNotes } from '../src/production.ts'
 import { describeReference, planar, blendReferences, type Reference } from '../src/reference-style.ts'
+import { sharedDecode, sampleSession } from '../src/sample-stream.ts'
+import { previewWindows, seam } from '../src/reference-stream.ts'
+import { leadOptions, sectionalVoice } from '../src/reference-voices.ts'
 import { harmonicPulse } from '../src/reference-rhythm.ts'
 import { voiceFamily, unmetered } from '../src/reference-arrange.ts'
 import { phraseRepetition } from '../src/reference-selection.ts'
@@ -90,6 +93,108 @@ function band() {
   Object.assign(k.color!, { brilliance: 0.31, lowPulse: 0.29 })
   return [synth, keys, bow]
 }
+test('Only a timed reference votes on a meter unless the user chooses one', () => {
+  const [a, b] = band()
+  a.weight = 40
+  b.weight = 60
+  Object.assign(a.profile.rhythm!, { meter: '3/4', certainty: 0.74 })
+  Object.assign(b.profile.rhythm!, { meter: '4/4', certainty: 0 })
+  assert.equal(blendReferences([a, b]).rhythm!.meter, '3/4')
+  b.profile.rhythm!.manualMeter = true
+  assert.equal(blendReferences([a, b]).rhythm!.meter, '4/4')
+})
+test('Tempo aliases are compared after alignment and remain distinct in literal mode', () => {
+  const [a, b] = band()
+  a.weight = 51
+  b.weight = 49
+  Object.assign(a.profile, { bpm: 96, confidence: 0.58 })
+  Object.assign(b.profile, { bpm: 192, confidence: 0.55 })
+  const aligned = blendReferences([a, b])
+  assert.equal(aligned.bpm, 96)
+  assert(Math.abs(aligned.confidence - 0.5653) < 0.001)
+  assert.equal(aligned.rhythm!.alternative, 192)
+  assert(blendReferences([a, b], undefined, false).confidence < 0.5)
+  const sk = referenceSketch(b.profile, 296, 'balanced', 16)
+  assert.equal(applyEdits(demoProject(), sk.edits).bpm, 192)
+})
+test('Near-tie piano evidence and blended roles survive a small change of vibrato or weight', () => {
+  const [a, b] = band()
+  const lead = (v: number) => {
+    a.weight = 100 - v
+    b.weight = v
+    return blendReferences([a, b]).detail!.identity!
+  }
+  const first = lead(31),
+    second = lead(32)
+  assert.equal(first.parts.lead, 'lead')
+  assert.equal(second.parts.lead, first.parts.lead)
+  assert(second.support! > first.support!)
+  for (const v of [0.42, 0.551]) {
+    b.profile.detail!.expression!.vibrato = v
+    assert.equal(voiceFamily(b.profile.detail!), 'keys')
+    assert.deepEqual(leadOptions(b.profile, 'piano'), ['piano', 'strings'])
+  }
+})
+test('Sustained reed and string passages can hand off the lead. Explicit pins take precedence', () => {
+  const [, b, c] = band()
+  const d = c.profile.detail!
+  d.backing!.forEach((v, i) => Object.assign(v, { bow: i < 2 ? 0.14 : 0.65, reed: i < 2 ? 0.61 : 0.16 }))
+  assert.equal(sectionalVoice(d, 0), 'winds')
+  assert.equal(sectionalVoice(d, 3), 'strings')
+  const pin = blendReferences([b, c], { tone: b.id, groove: '', mood: '' })
+  assert.equal(sectionalVoice(pin.detail!, 3), undefined)
+})
+test('Separated two-note turns permit a first reprise but flag a third transposed copy', () => {
+  const cells = [12, 20, 28].flatMap((bar, i) =>
+    [0, 3].map((n) => ({ bar, at: bar * 16 + n, pitch: 60 + i + n })),
+  )
+  assert.equal(phraseRepetition(cells.slice(0, 4)), 0)
+  assert(phraseRepetition(cells) > 0)
+  cells[5].pitch += 2
+  assert.equal(phraseRepetition(cells), 0)
+})
+test('Concurrent listening windows share only in-flight decodes in the same audition', async () => {
+  const controller = new AbortController()
+  const first = sampleSession(controller.signal)
+  const second = sampleSession()
+  let attempts = 0
+  const decode = sharedDecode(async (key: string) => {
+    attempts++
+    if (key === 'missing') throw Error('unavailable')
+    return { key }
+  })
+  const [a, b, c] = await Promise.all([
+    decode('piano', first),
+    decode('piano', first),
+    decode('piano', second),
+  ])
+  assert.equal(attempts, 2)
+  assert.equal(a, b)
+  assert.notEqual(a, c)
+  await assert.rejects(decode('missing', first))
+  await assert.rejects(decode('missing', first))
+  assert.equal(attempts, 4)
+  controller.abort()
+  assert.throws(() => decode('piano', first))
+  assert.deepEqual(await decode('piano', second), { key: 'piano' })
+})
+test('Preview intervals stay on the conductor across meter, tempo and preroll', () => {
+  const [a] = band()
+  for (const meter of ['4/4', '3/4', '6/8'] as const) {
+    Object.assign(a.profile.rhythm!, { meter, manualMeter: true })
+    const sk = referenceSketch(a.profile, 296, 'balanced', 32)
+    const song = applyEdits(demoProject(), sk.edits)
+    const parts = previewWindows(song)
+    assert.equal(parts[0].start, 0)
+    assert.equal(parts[0].warm, 0)
+    assert.equal(parts[0].frames, 48000 * (meter === '6/8' ? 2 : meter === '3/4' ? 3 : 4))
+    parts.forEach((x, i) => {
+      if (!i) return
+      assert.equal(parts[i - 1].start + parts[i - 1].frames - x.start, Math.round(seam * 48000))
+      assert(x.warm > 0 && x.start >= x.warm)
+    })
+  }
+})
 test('A clear rhythmic source survives softer references. Independent keyboard and string evidence survives weighting and explicit pins', () => {
   const refs = band()
   assert.deepEqual(

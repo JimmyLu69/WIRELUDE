@@ -1,6 +1,6 @@
 import { ReferenceStudio } from './ReferenceStudio.tsx'
 import { HistoryDesk } from './History.tsx'
-import { Director } from './Director.tsx'
+import { Director, Delivery, Coach, ProductionTimeline, StudioMix, StudioDiagnostics } from './panels.ts'
 import { StageRoom, CompareTakes, type OpenDeck } from './StageRoom.tsx'
 import { version as appVersion } from '../package.json'
 import { scoreMap } from './score-map.ts'
@@ -21,11 +21,9 @@ import {
   Redo2,
   Download,
 } from 'lucide-react'
-import { Delivery } from './Delivery.tsx'
+
 import { conductor } from './conductor.ts'
-import { Coach } from './Coach.tsx'
-import { ProductionTimeline } from './ProductionTimeline.tsx'
-import { StudioMix, StudioDiagnostics } from './StudioAnalysis.tsx'
+
 import { actionLabel, briefHelp } from './plain-brief.ts'
 import { getLanguage } from './i18n.ts'
 import { word as w, RackTools } from './StudioTools.tsx'
@@ -507,7 +505,11 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
     move(step)
     if (playing) start(step)
   }
-  function listen(buffer: AudioBuffer, completed?: () => void) {
+  function listen(
+    buffer: AudioBuffer,
+    completed?: () => void,
+    tail?: import('./reference-stream.ts').Continuation,
+  ) {
     idle()
     setAud(true)
     cancel.current = engine.audition(
@@ -517,6 +519,7 @@ export function ProductionStudio({ s, engine, send, master, portable, playing, s
         if (e) fail(msg(e))
       },
       completed,
+      tail,
     )
   }
   async function write(edits: Edit[], label: string, proposal = false) {

@@ -9,6 +9,25 @@ type Part = TrackId | 'texture' | 'answer' | 'percussion' | 'strings'
 const bound = (x: number) => Math.max(0, Math.min(1, x))
 // Compare families before choosing an arrangement. A swung offbeat or a
 // triplet describes timing, not the presence of a particular instrument.
+// Independent cues vote together. One displaced attack or a vibrating
+// accompaniment must not flip the soloist at a single measurement boundary.
+function keyEvidence(d: Details) {
+  if (!d.color || !d.expression) return 0
+  const { separation, rake, slide, vibrato } = d.expression
+  const { lowPulse, hollow, brilliance, decay } = d.color
+  if (d.palette.keys < 0.57 || hollow > 0.21 || brilliance > 0.58 || lowPulse < 0.09) return 0
+  return (
+    0.22 * bound((d.palette.keys - 0.54) / 0.25) +
+    0.22 * bound((separation - 0.085) / 0.2) +
+    0.16 * bound((d.mix.body - 0.25) / 0.23) +
+    0.15 * bound((0.22 - rake) / 0.17) +
+    0.12 * bound((0.19 - slide) / 0.16) +
+    0.08 * bound((0.79 - vibrato) / 0.4) +
+    0.05 * bound((lowPulse - 0.1) / 0.14) -
+    // Very soft, sustained attacks in a wide ensemble are weak key evidence.
+    0.17 * bound((0.1 - decay) / 0.1) * bound((d.tone?.width ?? 0) * 1.3)
+  )
+}
 export function voiceFamily(detail: Details) {
   if (detail.identity?.family) return detail.identity.family
   const c = detail.color
@@ -48,29 +67,43 @@ export function voiceFamily(detail: Details) {
   if (bowed > 0.68 && sustainedModulation > 0.46 && separation < 0.19 && decay < 0.29) return 'bowed'
   // Pedalled chords also have a long tail. Require separate attacks,
   // little glide and a polyphonic body before preferring keys to strings.
-  if (
-    detail.palette.keys > 0.69 &&
-    separation > 0.23 &&
-    slide < 0.09 &&
-    rake < 0.14 &&
-    detail.mix.body > 0.34 &&
-    vibrato < 0.54 &&
-    brilliance < 0.47 &&
-    hollow < 0.19 &&
-    lowPulse > 0.13
-  )
-    return 'keys'
+  if (keyEvidence(detail) >= 0.77) return 'keys'
   if (pluck > 0.56 && pluck > brass && lowPulse < 0.24) return 'zither'
   if (brass > 0.66 && brass > Math.max(pluck, bowed, reed)) return 'brass'
   if (bowed > 0.65 && vibrato + slide > 0.35) return 'bowed'
   if (reed > 0.52) return 'reed'
   if (decay > 0.41 && lowPulse < 0.24 && detail.palette.sustain < 0.49) return 'keys'
 }
+// Two neighboring bins need to agree on a change of player. A sustained
+// ensemble may answer a reed-led opening. Do not override a pinned soloist.
+export function sectionalVoice(d: Details, bin: number) {
+  const band = d.backing
+  if (!band || d.identity?.parts.lead || !band.some((b) => (b.bow ?? 0) > 0.46)) return
+  const a = band[bin & ~1],
+    b = band[(bin & ~1) + 1]
+  if (!a || !b || a.reed == null || b.reed == null || a.bow == null || b.bow == null) return
+  const reed = (a.reed + b.reed) / 2,
+    bowed = (a.bow + b.bow) / 2
+  if (reed > 0.29 && reed > bowed + 0.025 && Math.max(a.hammer ?? 0, b.hammer ?? 0) < 0.5) return 'winds'
+  if (bowed > 0.4 && bowed > reed) return 'strings'
+}
 // A second timbre is worth rendering when envelopes and the spectral
 // palette disagree. Pins and distinctive performance families take precedence.
 export function leadOptions(style: Style, lead: Voice): Voice[] {
   const d = style.detail
-  if (!d || d.identity?.parts.lead || voiceFamily(d) || !d.color || !d.phrasing) return [lead]
+  if (!d || d.identity?.parts.lead || !d.color || !d.phrasing) return [lead]
+  const family = voiceFamily(d)
+  if (
+    family === 'keys' &&
+    d.palette.strings > 0.65 &&
+    d.palette.sustain > 0.46 &&
+    (d.expression?.vibrato ?? 0) > 0.32 &&
+    (lead === 'piano' || lead === 'feltkeys')
+  )
+    return [lead, d.tone && d.tone.width > 0.36 ? 'strings' : 'violin']
+  if (family === 'bowed' && keyEvidence(d) > 0.56 && (lead === 'strings' || lead === 'violin'))
+    return [lead, 'piano']
+  if (family) return [lead]
   const p = d.palette
   const dry = bound(d.color.decay * 2 + (d.expression?.separation ?? 0) / 2)
   const candidates: [Voice, number][] = [

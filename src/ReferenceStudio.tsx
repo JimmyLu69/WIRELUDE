@@ -10,6 +10,7 @@ import {
   Square,
   X,
 } from 'lucide-react'
+import { streamPreview, type Continuation } from './reference-stream.ts'
 import { sampleSession, type SampleProgress } from './sample-stream.ts'
 import { refineReference, type Correction } from './reference-review.ts'
 import { screen } from './reference-selection.ts'
@@ -55,7 +56,7 @@ type Props = {
   visible: boolean
   idle: () => void
   stage: (edits: Edit[], label: string) => Promise<void>
-  listen: (buf: AudioBuffer, done: () => void) => void
+  listen: (buf: AudioBuffer, done: () => void, tail?: Continuation) => void
   run: (job: () => Promise<void>) => void
 }
 const letter = (i: number) => 'ABCDEF'[i]
@@ -143,6 +144,10 @@ function Score({
         {w('notes', '音符')}
       </small>
       <small>
+        {w('Repeated cells', '短句重复度')} {q.recurrence}% · {w('Theme and form fit', '主题与曲式匹配')}{' '}
+        {q.developmentFit}%
+      </small>
+      <small>
         {w('Last sample', '音源就绪')} {timing.lastSampleMs} ms · {w('Decode (sum)', '累计解码')}{' '}
         {timing.decodeWorkMs} ms · {w('Load & render', '加载与渲染')} {timing.renderMs} ms ·{' '}
         {w('Analysis', '分析')} {timing.analysisMs} ms · {(timing.bytes / 1e6).toFixed(2)} MB
@@ -184,7 +189,7 @@ async function audition(
   notify: (p: SampleProgress) => void,
 ) {
   const samples = sampleSession(signal, notify)
-  if (part < 0) return renderSong(project, { signal, samples })
+
   const clock = clockOf(s),
     rate = 48000
   const frame = (i: number) => Math.round(clock.at(clock.markers[i * 8]?.start ?? clock.span) * rate)
@@ -201,22 +206,6 @@ async function audition(
   const out = new AudioBuffer({ length: end - start, numberOfChannels: 2, sampleRate: rate })
   for (let c = 0; c < 2; c++) out.getChannelData(c).set(buffer.getChannelData(c).subarray(warm))
   return out
-}
-function excerptOfSketch(full: AudioBuffer, s: Sketch, part: number) {
-  if (part < 0) return full
-  const clock = clockOf(s)
-  const at = (i: number) =>
-    Math.min(full.length, Math.round(clock.at(clock.markers[i * 8]?.start ?? clock.span) * full.sampleRate))
-  const start = at(part),
-    end = at(part + 1)
-  const slice = new AudioBuffer({
-    length: end - start,
-    numberOfChannels: full.numberOfChannels,
-    sampleRate: full.sampleRate,
-  })
-  for (let c = 0; c < full.numberOfChannels; c++)
-    slice.getChannelData(c).set(full.getChannelData(c).subarray(start, end))
-  return slice
 }
 const instruments: Record<string, [string, string]> = {
   pad: ['Pad', '铺底'],
@@ -454,7 +443,8 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
   const [listening, mark] = useState<number | string>()
   const [part, section] = useState(-1)
   const [preparing, prepare] = useState<number>()
-  const last = useRef<{ sketch: Sketch; p: Project; audio: AudioBuffer } | undefined>(undefined)
+  const last = useRef<{ sketch: Sketch; p: Project; part: number; audio: AudioBuffer } | undefined>(undefined)
+  const streaming = useRef<{ sketch: Sketch; p: Project; parts: AudioBuffer[] } | undefined>(undefined)
   const jobId = useRef(0)
   const abort = useRef<AbortController | undefined>(undefined)
   function stopAudition() {
@@ -507,7 +497,10 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
   const guards = audioRefs.flatMap((r) =>
     r.region !== 'saved' && r.guard && hasEvidence(r.guard) ? [r.guard] : [],
   )
-  const results = useMemo(() => sketches.map((t) => screen(t, guards)), [sketches, refs, pins])
+  const results = useMemo(
+    () => sketches.map((t) => importer.checked.get(t) ?? screen(t, guards)),
+    [sketches, refs, pins],
+  )
   const comparable = results.length > 0 && results.every((x) => !x.hits.size && x.independence != null)
   const style = raw?.rhythm
     ? {
@@ -534,6 +527,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
   function reset() {
     stopAudition()
     last.current = undefined
+    streaming.current = undefined
     section(-1)
     saveAudits({})
     show([])
@@ -545,7 +539,9 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
       let accepted = refs
       setErrors([])
       try {
-        for (const file of files) {
+        loadingFile(files[0].name)
+        const batch = files.length <= maxSources - refs.length ? await importer.batch(files) : undefined
+        for (const [fileIndex, file] of files.entries()) {
           if (!alive.current) return
           if (accepted.length >= maxSources) {
             problems.push(w('Use up to six tracks at once.', '一次最多分析 6 首参考曲。'))
@@ -577,7 +573,9 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
               }
               continue
             }
-            const profile = await importer.analyze(file)
+            const analyzed = batch?.[fileIndex]
+            if (analyzed?.status === 'rejected') throw analyzed.reason
+            const profile = analyzed?.value ?? (await importer.analyze(file))
             if (!alive.current) return
             const item = { ...profile, id: crypto.randomUUID(), weight: 50, name: file.name }
             accepted = [...accepted, item]
@@ -1007,7 +1005,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                       id="ref-bpm"
                       type="range"
                       min="60"
-                      max={compound ? 160 : Math.max(180, style.bpm ?? 0)}
+                      max={compound ? 160 : 200}
                       value={bpm}
                       onChange={(e) => {
                         reset()
@@ -1020,7 +1018,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                     </output>
                     {alternate &&
                       alternate >= 60 &&
-                      alternate <= (compound ? 160 : 180) &&
+                      alternate <= (compound ? 160 : 200) &&
                       Math.abs(alternate - bpm) > 2 && (
                         <button
                           type="button"
@@ -1390,14 +1388,33 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                             try {
                               const cached = last.current
                               const controller = (abort.current = new AbortController())
+                              if (part < 0) {
+                                if (streaming.current?.sketch !== s || streaming.current.p !== p)
+                                  streaming.current = { sketch: s, p, parts: [] }
+                                const { opening, continuation } = await streamPreview(
+                                  preview(s),
+                                  controller,
+                                  (step) => {
+                                    if (!controller.signal.aborted && alive.current) reportProgress(step)
+                                  },
+                                  streaming.current.parts,
+                                )
+                                if (!alive.current || !active.current || token !== jobId.current) {
+                                  controller.abort()
+                                  return
+                                }
+                                listen(opening, () => mark(undefined), continuation)
+                                mark(i)
+                                return
+                              }
                               const audio =
-                                cached?.sketch === s && cached.p === p
-                                  ? excerptOfSketch(cached.audio, s, part)
+                                cached?.sketch === s && cached.p === p && cached.part === part
+                                  ? cached.audio
                                   : await audition(preview(s), s, part, controller.signal, (step) => {
                                       if (!controller.signal.aborted && alive.current) reportProgress(step)
                                     })
                               if (!alive.current || !active.current || token !== jobId.current) return
-                              if (part < 0) last.current = { sketch: s, p, audio }
+                              last.current = { sketch: s, p, part, audio }
                               listen(audio, () => mark(undefined))
                               mark(i)
                             } catch (e) {

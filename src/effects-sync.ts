@@ -15,11 +15,11 @@ function transposeKey(key: string, steps: number) {
 
 export type LoopTempo = { base: number; bpm: number; ratio: number; steps: number; key?: string }
 export function loopTempo(base: number, target: number, key: string, snap = true): LoopTempo | undefined {
-  if (![base, target].every((v) => Number.isInteger(v) && v >= 60 && v <= 180)) return
+  if (![base, target].every((v) => Number.isInteger(v) && v >= 60 && v <= 200)) return
   const interval = 12 * Math.log2(target / base)
   if (!snap) return { base, bpm: target, ratio: target / base, steps: interval }
   const low = Math.ceil(12 * Math.log2(59.5 / base))
-  const high = Math.floor(12 * Math.log2(180.499 / base))
+  const high = Math.floor(12 * Math.log2(200.499 / base))
   const steps = Math.max(low, Math.min(high, Math.round(interval)))
   const ratio = 2 ** (steps / 12)
   return { base, bpm: Math.round(base * ratio), ratio, steps, key: transposeKey(key, steps) }

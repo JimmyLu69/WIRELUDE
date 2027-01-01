@@ -33,6 +33,7 @@ const kit = z.enum(['drums', 'membrane', 'rustykit', 'drumRoom'])
 const identity = z
   .object({
     family: z.enum(['electronic', 'chip', 'zither', 'brass', 'guitar', 'bowed', 'reed', 'keys']).optional(),
+    support: ratio.optional(),
     parts: z
       .object({
         lead: pitched,

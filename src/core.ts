@@ -16,7 +16,7 @@ const text = (max: number) =>
     .max(max)
     .refine((s) => !!s.trim() && !/[\x00-\x1f\x7f]/.test(s), 'Expected a nonblank, single-line label')
 const name = text(80)
-const header = { name, bpm: value(60, 180), key: text(32) }
+const header = { name, bpm: value(60, 200), key: text(32) }
 const controls = {
   name,
   muted: z.boolean(),

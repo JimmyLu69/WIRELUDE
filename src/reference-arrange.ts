@@ -1,4 +1,4 @@
-import { voiceFamily, chooseVoices } from './reference-voices.ts'
+import { sectionalVoice, voiceFamily, chooseVoices } from './reference-voices.ts'
 import { phrasePlan, themeShape, type Phrasing } from './reference-phrasing.ts'
 import { makeLane, makeClip, type Lane, type Production, type PerformanceNote } from './production.ts'
 import { IDS, type Edit, type Note, type TrackId } from './types.ts'
@@ -166,7 +166,13 @@ export function arrange(
   const quietEnsemble = bowedLead && !electronic && p.drums < 0.32 && style.activity < 0.16
   const compKeys = ['piano', 'feltkeys'].includes(voices.pad) && h.seventh > 0.3 && h.confidence > 0.32
   const dialogue = bars >= 16 && bowedLead && voices.pad === 'piano' && !!detail.identity?.parts.pad
-  const keysCarry = (bar: number) => dialogue && (bar < bars / 4 || (bars === 32 && bar >= 16 && bar < 20))
+  const colorsByPart = Array.from({ length: 8 }, (_, i) => sectionalVoice(detail, i))
+  const relay =
+    bars >= 16 && bowedLead && !dialogue && colorsByPart.includes('winds') && colorsByPart.includes('strings')
+  const keysCarry = (bar: number) =>
+    relay
+      ? colorsByPart[Math.floor((bar * 8) / bars)] === 'winds'
+      : dialogue && (bar < bars / 4 || (bars === 32 && bar >= 16 && bar < 20))
   const parts = Array.from({ length: bars / 8 }, () => core())
   // Stable per-bar streams let edits to percussion leave the melodic contour intact.
   function rand(bar: number, stream: number) {
@@ -200,6 +206,8 @@ export function arrange(
   let chord = 0,
     previous = [52, 56, 60, 64, 68],
     last = 65
+  const cadenceCells = new Map<string, number>()
+  const rhythmCells = new Map<string, number>()
   const moves: NonNullable<NonNullable<Production['timeline']>['changes']> = []
   const notesByBar: number[] = []
   for (let bar = 0; bar < bars; bar++) {
@@ -221,7 +229,12 @@ export function arrange(
     const sustain = voices.lead === 'trumpet' ? bound(1 - 2 * (expression?.separation ?? 0.5)) : 0
     const harmonicRate =
       bars >= 16 && h.confidence > 0.2
-        ? bound(h.rate + 0.28 * (section.chords - 0.5) * h.confidence + 0.12 * (section.change - 0.5))
+        ? bound(
+            h.rate +
+              0.28 * (section.chords - 0.5) * h.confidence +
+              0.12 * (section.change - 0.5) +
+              (backing?.turnover != null ? 0.22 * (bound(4 * backing.turnover) - 0.4) : 0),
+          )
         : h.rate
     const lag = backing?.bassLag != null ? (backing.bassLag - 0.5) / 4 : undefined
     // A short passage gets only a small local offset when we have
@@ -439,7 +452,8 @@ export function arrange(
         const borrowed = !held && chord === 3 && colorRoll() < (h.borrowing ?? 0) * h.confidence
         // Sample nested chord densities. A change of color cannot consume
         // transitions from the progression's random stream.
-        const extended = Math.max(h.extension, h.ninth ?? 0)
+        const richness = detailed && backing?.layers != null ? 0.88 + 0.24 * backing.layers : 1
+        const extended = bound(Math.max(h.extension, h.ninth ?? 0) * richness)
         const chance = Math.max(extended, h.seventh)
         const seventh = rand(held ? 0 : bar, 21 + beat)() < chance
         const extension = seventh && rand(held ? 0 : bar, 26 + beat)() * chance < extended
@@ -666,7 +680,8 @@ export function arrange(
           (!lyrical || (build && !keysCarry(bar)) || (bar % 4 === 2 && cell.space)) &&
           (cell.space || (!cell.split && !cell.offset && (electronic || beat % 2 === 1)))
         ) {
-          const rising = bar % 4 < 2
+          const rising =
+            detailed && (backing?.contrary ?? 0) > 0.32 && callMotion ? callMotion < 0 : bar % 4 < 2
           const pos = (rising ? beat + 1 : count - beat) % chordNotes.length
           const voice = close(chordNotes[pos], orchestral ? 67 : 61, 52, 74)
           add(
@@ -693,11 +708,11 @@ export function arrange(
             (!chamberSolo || (backing?.reply ?? 0) > 0.52) &&
             beat >= count - 2 &&
             bar % 2 === 1 &&
-            (bar % 4 === 3 || rand(bar, 114)() < 0.38)
+            (bar % 4 === 3 || rand(bar, 114)() < 0.38 + (detailed ? 0.3 * (backing?.contrary ?? 0) : 0))
           ) {
             // Reflect the direction of the newly written call in longer
             // exchanges. Resolve the reply to the current chord.
-            const exchange = bars > 8 && (backing?.reply ?? 0) > 0.24
+            const exchange = bars > 8 && ((backing?.reply ?? 0) > 0.24 || (backing?.contrary ?? 0) > 0.32)
             const response = close(
               degree(chord + (beat === count - 1 ? 2 : 4)),
               last - (exchange ? Math.sign(callMotion) * 4 : 3),
@@ -888,6 +903,40 @@ export function arrange(
       )
         add('texture', swing, chordNotes[(beat + 1) % chordNotes.length] + 12, pulse * (1 - weak), 0.34)
     }
+    // Keep an opening and its first reprise. Develop subsequent short
+    // endings against the current chord, before applying any local repair.
+    if (detailed && !cadence && !zither) {
+      const line = phrase.lead.filter((n) => n.step >= start).sort((a, b) => a.step - b.step)
+      if (line.length >= 2 && line.length <= 4) {
+        const grid = line.map((n) => Math.round(2 * (n.step - start))).join(',')
+        const id = grid + '/' + line.map((n) => n.pitch - line[0].pitch).join(',')
+        const uses = cadenceCells.get(id) ?? 0,
+          plays = rhythmCells.get(grid) ?? 0
+        cadenceCells.set(id, uses + 1)
+        rhythmCells.set(grid, plays + 1)
+        const end = line.at(-1)!,
+          before = line.at(-2)!
+        if (uses >= 2) {
+          const choices = chordNotes
+            .map((p) => close(p, before.pitch, 55, 83))
+            .filter((p) => p !== before.pitch && p !== end.pitch && Math.abs(p - before.pitch) <= 7)
+            .sort((a, b) => Math.abs(a - before.pitch) - Math.abs(b - before.pitch))
+          if (choices.length) end.pitch = choices[(uses - 2) % choices.length]
+        }
+        if (plays >= 3 || uses >= 2) {
+          const sync = plays % 2 === 0 ? weak : 1 - weak
+          const shift = Math.round(pulse * sync * 4) / 4
+          const rest = start + steps - end.step
+          if (rest >= shift + 1 && end.length > shift + 0.5) {
+            end.step += shift
+            end.length -= shift
+          } else if (end.step - before.step >= shift + 1 && end.step - shift >= before.step + before.length) {
+            end.step -= shift
+            end.length += shift
+          }
+        }
+      }
+    }
     // Change only the rejected bar, after writing it. Keep the original
     // voice-leading state at the seam and all unrelated parts untouched.
     if (repairs & (1 << bar)) {
@@ -938,7 +987,7 @@ export function arrange(
     notesByBar.push(chord)
   }
   for (const part of parts) for (const notes of Object.values(part)) notes.sort((a, b) => a.step - b.step)
-  const edits: Edit[] = [{ op: 'project', bpm: Math.min(180, bpm), key }]
+  const edits: Edit[] = [{ op: 'project', bpm, key }]
   const phrases = parts.map(
     (part) =>
       Object.fromEntries(
@@ -1128,6 +1177,12 @@ export function arrange(
           role
         ] * (detail.backing ? 0.14 + style.width * 1.16 : 0.4 + style.width)
     if (walking && role === 'pad') lane.pan *= 0.69
+    if (detail.identity?.support != null) {
+      const share = detail.identity.support
+      if (role === 'pad' || role === 'answer') lane.volume *= 0.42 + 1.12 * share
+      if (role === 'lead') lane.volume *= 1 - 0.16 * (share - 0.5)
+      lane.volume = Math.min(1, lane.volume)
+    }
     lane.room = foundation ? 0.025 : (0.04 + 0.31 * mix.space) * (0.54 + 0.46 * style.width)
     if (chamberSolo) {
       lane.room *= 0.48
@@ -1286,18 +1341,18 @@ export function arrange(
     })
     lanes.push(lane)
   }
-  if (dialogue) {
+  if (dialogue || relay) {
     // Pass the same generated line between instruments. Each attack
     // belongs to exactly one player, including at the handoff.
     const strings = lanes.find((l) => l.musicalRole === 'melody')!
-    const keys = makeLane('piano', 'Piano theme')
+    const keys = relay ? makeLane('winds', 'Woodwind theme') : makeLane('piano', 'Piano theme')
     Object.assign(keys, {
       from: 'lead',
       musicalRole: 'melody',
-      volume: 0.82,
+      volume: relay ? 0.68 : 0.82,
       pan: 0.08,
-      room: 0.16,
-      pedal: 0.28,
+      room: relay ? 0.26 : 0.16,
+      pedal: relay ? 0 : 0.28,
     })
     keys.clips = strings.clips.map((clip, i) => {
       const atPiano = (n: Note) => keysCarry(Math.floor((clip.at + n.step) / steps))

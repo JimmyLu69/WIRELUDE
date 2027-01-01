@@ -36,7 +36,8 @@ export class ReferenceCache {
       if (bytes > this.limit) this.files.delete(key)
     }
     const { pcm, regions } = file
-    const measurement = regions.get(request.region) ?? describeReference(pcm, request.region)
+    const measurement =
+      regions.get(request.region) ?? describeReference(pcm, request.region, regions.get('whole')?.profile)
     regions.set(request.region, measurement)
     const excerpt = referenceExcerpt(pcm, measurement)
     return {

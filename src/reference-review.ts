@@ -310,8 +310,8 @@ export function ensembleMatch(target: Style, heard: Style) {
   return {
     drums: role(['kit', 'kitAccent', 'airGate', 'shuffle']),
     bass: role(['bassMotion', 'bassLag', 'lowGate', 'offbeat', 'lock', 'pulse']),
-    lead: role(['breath', 'reply']),
-    harmony: role(['texture', 'layers', 'sustain', 'spread']),
+    lead: role(['breath', 'reply', 'hammer', 'bow', 'reed']),
+    harmony: role(['texture', 'layers', 'sustain', 'spread', 'turnover', 'contrary']),
     dynamics: role(['swell']),
   }
 }
@@ -715,25 +715,36 @@ export async function refineReference(
     analysisMs = 0
   async function evaluate(p: Project, take: Sketch) {
     const scorecard = inspectScore(p, target)
+    // Each excerpt is at most nine seconds of 24 kHz stereo. Keep
+    // summation and comparisons ordered, even when completion order varies.
+    const cores = typeof navigator === 'undefined' ? 1 : navigator.hardwareConcurrency || 1
+    const width = cores >= 8 ? 3 : cores >= 4 ? 2 : 1
     const windows = []
-    for (const part of ranges) {
+    for (let index = 0; index < ranges.length; index += width) {
       signal?.throwIfAborted()
       const start = performance.now()
-      const meters = stemMeters()
-      const audio = await renderSong(p, { ...part.opts, signal, samples, onLane: meters.onLane })
-      const heard = performance.now()
-      renderMs += heard - start
-      signal?.throwIfAborted()
-      let peak = 0
-      for (let c = 0; c < audio.numberOfChannels; c++) {
-        const x = audio.getChannelData(c)
-        for (let i = 0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]))
+      const batch = await Promise.all(
+        ranges.slice(index, index + width).map(async (part) => {
+          const meters = stemMeters()
+          const audio = await renderSong(p, { ...part.opts, signal, samples, onLane: meters.onLane })
+          return { part, meters, audio }
+        }),
+      )
+      renderMs += performance.now() - start
+      for (const { part, meters, audio } of batch) {
+        const heard = performance.now()
+        signal?.throwIfAborted()
+        let peak = 0
+        for (let c = 0; c < audio.numberOfChannels; c++) {
+          const x = audio.getChannelData(c)
+          for (let i = 0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]))
+        }
+        if (!Number.isFinite(peak) || peak < 1e-5) throw Error('No measurable output in the selected passage')
+        const measured = describeReference(audio).profile
+        const match = compareStyles(part.target, measured)
+        windows.push({ peak, measured, stems: meters.levels(), target: part.target, ...match })
+        analysisMs += performance.now() - heard
       }
-      if (!Number.isFinite(peak) || peak < 1e-5) throw Error('No measurable output in the selected passage')
-      const measured = describeReference(audio).profile
-      const match = compareStyles(part.target, measured)
-      windows.push({ peak, measured, stems: meters.levels(), target: part.target, ...match })
-      analysisMs += performance.now() - heard
     }
     const measured = windows[0].measured
     const peak = Math.max(...windows.map((w) => w.peak))
@@ -764,7 +775,7 @@ export async function refineReference(
         return [key, values.length ? Math.round(mean(values)) : null]
       }),
     ) as ReturnType<typeof ensembleMatch>
-    const { musicality } = writing(take, target)
+    const { musicality, repetition, reprise } = writing(take, target)
     const lead = leadLane(take)
     const quality = {
       instrumentCandidates: lead ? leadOptions(target, lead.source) : [],
@@ -775,6 +786,8 @@ export async function refineReference(
       ensemble,
       voiceCoverage,
       musicality,
+      recurrence: Math.round(100 * repetition),
+      developmentFit: Math.round(100 * (1 - reprise)),
       coverage,
       confidence,
       compared,
@@ -815,7 +828,22 @@ export async function refineReference(
       attempts.push({ kind, score: report.score, peak: report.peak, kept: false })
       return
     }
-    const tested = await evaluate(applyEdits(project, next.edits), next)
+    let tested = await evaluate(applyEdits(project, next.edits), next)
+    if (kind === 'timbre') {
+      // Match measured lead energy on the same passages. Score the
+      // adjusted render itself, and leave unknown/silent stems alone.
+      const level = leadLane(next)!
+      const delta = trial.windows.flatMap((w, i) => {
+        const a = w.stems.lead,
+          b = tested.windows[i].stems.lead
+        return a == null || b == null ? [] : [a - b]
+      })
+      const db = Math.max(-5, Math.min(5, mean(delta)))
+      if (Math.abs(db) > 0.8) {
+        level.volume = Math.max(0.01, Math.min(1, level.volume * 10 ** (db / 20)))
+        tested = await evaluate(applyEdits(project, next.edits), next)
+      }
+    }
     const { score, peak, quality } = tested.report
     const protectedMatch = Object.entries(report.components).every(
       ([k, v]) => v < 85 || tested.report.components[k as keyof typeof report.components] >= v - 4,
@@ -843,6 +871,7 @@ export async function refineReference(
       (score > report.score || report.peak > 0.95) &&
       quality.coverage >= report.quality.coverage - 3 &&
       quality.style >= report.quality.style &&
+      quality.recurrence <= report.quality.recurrence + 3 &&
       (quality.musicality ?? 0) >= (report.quality.musicality ?? 0) - 4 &&
       (quality.independence ?? 0) >= (report.quality.independence ?? 0) &&
       tested.windows.every((w, i) => w.score >= trial.windows[i].score - 3)

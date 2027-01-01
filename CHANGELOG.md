@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## [2.9.7] - 2027-01-01
+
+**Reference Studio · Start listening after two bars** · [Try it](https://wirelude.vercel.app/#reference) · [Results and limitations](docs/2.9.7.md) · [中文指南](docs/reference-studio.md)
+
+- Keep a stable beat when switching to a short excerpt or trimming the opening. A recording with no measurable pulse can still contribute harmony and instrumentation. Half-time and double-time votes now share a tempo before confidence is calculated.
+- Make the project, editor, tap tempo, loop tools and agent agree at up to 200 BPM. Compound 6/8 still has a separate dotted-quarter limit.
+- Compare piano attacks with bowed sustains, recognize woodwind and string handoffs, and vary the accompaniment as the balance between references changes.
+- Catch repeated short phrases and rhythms across bar lines. Show internal recurrence, theme development and source similarity separately. Recheck every replacement against the references.
+- Begin preview with the first two bars while later parts render in the background. The web editor loads languages and secondary panels on demand. Smaller sample files preserve the original PCM. Full export and offline HTML remain available.
+- Add labelled recording and cold-start benchmarks alongside six listening exercises. Audio stays on your device.
+
 ## [2.9.6] - 2027-01-01
 
 **Reference Studio · Piano, strings and a steadier beat** · [Try it](https://wirelude.vercel.app/#reference) · [Listening notes and checks](docs/2.9.6.md) · [中文指南](docs/reference-studio.md)
@@ -518,6 +529,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.9.7]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.7
 [2.9.6]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.6
 [2.9.5]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.5
 [2.9.4]: https://github.com/JimmyLu69/WIRELUDE/tree/v2.9.4

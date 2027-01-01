@@ -1,4 +1,4 @@
-import { loadTake, hasTakes, requestSample, type SampleSession } from './sample-stream.ts'
+import { sharedDecode, loadTake, hasTakes, requestSample, type SampleSession } from './sample-stream.ts'
 import catalog from './recorded.json'
 import type { Lane } from './production.ts'
 import type { phrased } from './players.ts'
@@ -27,6 +27,7 @@ async function load(id: Bank, session?: SampleSession) {
     throw Error('Incomplete recording')
   return all
 }
+const loadOnce = sharedDecode(load)
 export async function recordedPlayer(
   ctx: OfflineAudioContext,
   lane: Lane,
@@ -40,7 +41,7 @@ export async function recordedPlayer(
     piano = id === 'feltkeys'
   const full = async () => {
     if (!decoded.has(id) && session) {
-      const audio = await load(id, session)
+      const audio = await loadOnce(id, session)
       decoded.set(id, Promise.resolve(audio))
     }
     if (!decoded.has(id))

@@ -1,5 +1,6 @@
 // Package only the public browser player in a fresh directory outside the checkout.
 // "vercel deploy" should never see a local session, agent configuration or a test artifact.
+import { webBundle } from './web-bundle.mjs'
 import { sampleParts } from './sample-parts.mjs'
 import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -15,28 +16,35 @@ const target = join(mkdtempSync(join(tmpdir(), 'wirelude-web-')), 'wirelude')
 mkdirSync(target)
 const write = (path, data) => writeFileSync(join(target, path), data)
 const copy = (path) => copyFileSync(join(root, 'dist', path), join(target, path))
+const languages = await webBundle(root, target)
 const shell = ['/', '/mark.svg']
 copy('mark.svg')
-for (const folder of ['assets', 'instruments', 'isolated']) {
+for (const folder of ['instruments', 'isolated']) {
   mkdirSync(join(target, folder))
   for (const entry of readdirSync(join(root, 'dist', folder), { withFileTypes: true })) {
     if (!entry.isFile()) throw Error('Unexpected build output')
     const name = entry.name
-    if (folder === 'assets') {
-      if (!/^[\w.-]+\.(css|js|woff2?)$/.test(name)) throw Error('Unexpected bundle asset')
-      shell.push('/assets/' + name)
-    } else if (!/^([a-z]+\.ogg|CREDITS\.txt|manifest\.json|LICENSE\.txt)$/i.test(name))
+    if (!/^([a-z]+\.ogg|CREDITS\.txt|manifest\.json|LICENSE\.txt)$/i.test(name))
       throw Error('Unexpected bank file ' + name)
     copy(folder + '/' + name)
   }
 }
 const manifest = sampleParts(target, read)
-const index = read('dist/index.html')
+const index = readFileSync(join(target, 'index.html'))
   .toString()
   .replace(
     '<head>',
-    '<head><script type="application/json" id="wl-takes">' + JSON.stringify(manifest) + '</script>',
+    '<head><script type="application/json" id="wl-languages">' +
+      JSON.stringify(languages) +
+      '</script><script type="application/json" id="wl-takes">' +
+      JSON.stringify(manifest) +
+      '</script>',
   )
+for (const entry of readdirSync(join(target, 'assets'))) {
+  if (!/^[\w.-]+\.(css|js|json|woff2?)$/.test(entry)) throw Error('Unexpected public asset ' + entry)
+  const path = '/assets/' + entry
+  if (!entry.endsWith('.json') && index.includes('"' + path + '"')) shell.push(path)
+}
 const worker = read('scripts/web-worker.js').toString().replace('__SHELL__', JSON.stringify(shell))
 const template = gzipSync(read('dist/Wirelude.html'), { level: 4 })
 const hash = createHash('sha256').update(template).digest('hex')
@@ -67,6 +75,15 @@ const sources = [
   'package.json',
   'scripts/doctor.mjs',
   'scripts/web-worker.js',
+  'scripts/web-bundle.mjs',
+  'src/LoopTools.tsx',
+  'src/tapTempo.ts',
+  'src/effects-sync.ts',
+  'src/panels.ts',
+  'src/web-panels.tsx',
+  'src/catalog.ts',
+  'src/web-catalog.ts',
+  'src/i18n.ts',
   'scripts/web.mjs',
   'scripts/sample-parts.mjs',
   'src/sample-stream.ts',
@@ -116,6 +133,7 @@ const sources = [
   'src/recorded.ts',
   'src/ReferenceStudio.tsx',
   'src/reference-arrange.ts',
+  'src/reference-cache.ts',
   'src/reference-distance.ts',
   'src/reference-features.ts',
   'src/reference-import.ts',
@@ -126,6 +144,7 @@ const sources = [
   'src/reference-sketch.ts',
   'src/reference-style.ts',
   'src/reference-voices.ts',
+  'src/reference-stream.ts',
   'src/reference-worker.ts',
   'src/score-map.ts',
   'src/slot-parameters.ts',

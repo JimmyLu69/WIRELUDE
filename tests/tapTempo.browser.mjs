@@ -31,7 +31,7 @@ const script = await build({
         Object.assign(window, { tap, revise, block })
         return <>
           <label onFocusCapture={()=>ref.current.cancel()}>
-            <NumberField label="Tempo" min={60} max={180} value={preview ?? bpm} save={edit}/> BPM
+            <NumberField label="Tempo" min={60} max={200} value={preview ?? bpm} save={edit}/> BPM
           </label>
           <TapTempo ref={ref} bpm={bpm} revision={revision} disabled={disabled} onPreview={show}
             onCommit={async (value,rev)=>{window.writes.push([value,rev]);edit(value);revise(rev+1)}}/>

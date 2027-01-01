@@ -1,4 +1,4 @@
-import { loadTake, hasTakes, requestSample, type SampleSession } from './sample-stream.ts'
+import { sharedDecode, loadTake, hasTakes, requestSample, type SampleSession } from './sample-stream.ts'
 import extra from './articulations.json'
 import { sustainOffset, takeOrdinal } from './types.ts'
 import { catalog } from './acoustic-catalog.ts'
@@ -180,6 +180,7 @@ export async function prepareSelected(
   map.set(index, notes)
   prepared.set(ctx, map)
 }
+const loadOnce = sharedDecode(load)
 export async function prepareAcoustic(ctx: BaseAudioContext, index: number, session?: SampleSession) {
   let map = prepared.get(ctx)
   if (!map) {
@@ -188,7 +189,7 @@ export async function prepareAcoustic(ctx: BaseAudioContext, index: number, sess
   }
   if (map.has(index)) return map.get(index)!
   let loaded = cache.get(index)
-  if (!loaded && session) loaded = await load(index, session)
+  if (!loaded && session) loaded = await loadOnce(index, session)
   if (!loaded) {
     let promise = pending.get(index)
     if (!promise) {

@@ -1,6 +1,6 @@
 {
   "name": "wirelude",
-  "version": "2.9.6",
+  "version": "2.9.7",
   "private": true,
   "type": "module",
   "engines": {
@@ -37,6 +37,8 @@
     "test:release-audio": "node tests/release262.mjs && node tests/release263.mjs && node tests/release264.mjs && node tests/release265.mjs && node --import tsx tests/export265.mjs && node tests/release267.mjs",
     "bench:distinct": "node tests/soak.mjs 5 --stream --distinct --tracks=32 && node tests/soak.mjs 5 --stream --distinct --tracks=64 && node tests/soak.mjs 5 --stream --distinct --tracks=128",
     "bench:wide": "node tests/soak.mjs 4 --stream --tracks=64 && node tests/soak.mjs 5 --stream --tracks=128",
+    "bench:reference:startup": "node tests/reference-startup.mjs",
+    "bench:reference:recordings": "node --import tsx tests/reference-recordings.mjs",
     "bench:reference:acceptance": "node tests/reference-acceptance.mjs",
     "bench:reference:windows": "node tests/reference-windows.mjs",
     "bench:reference:listen": "node tests/reference-quality.mjs --listen",

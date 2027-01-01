@@ -261,7 +261,7 @@ export function referenceSketch(
     }
   }
   notes = phrases[0]
-  const edits: Edit[] = [{ op: 'project', bpm: Math.min(180, bpm), key }]
+  const edits: Edit[] = [{ op: 'project', bpm, key }]
   const lanes = IDS.map((id, i) => {
     const lane = makeLane(sounds[id], ['Drums', 'Bass', 'Lead', 'Harmony'][i])
     lane.from = id

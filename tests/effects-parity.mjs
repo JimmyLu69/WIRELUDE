@@ -370,13 +370,13 @@ try {
         loopTempo(120, 113, 'Eb major').key === 'D major' &&
           loopTempo(120, 127, 'B').key === 'C' &&
           loopTempo(120, 128, 'custom').key === undefined &&
-          !loopTempo(120, 181, 'C'),
+          !loopTempo(120, 201, 'C'),
         'key and tempo bounds',
       )
-      for (let base = 60; base <= 180; base++)
-        for (const requested of [60, 180]) {
+      for (let base = 60; base <= 200; base++)
+        for (const requested of [60, 180, 192, 200]) {
           const { bpm } = loopTempo(base, requested, 'A')
-          check(Number.isInteger(bpm) && bpm >= 60 && bpm <= 180, 'BPM schema', base, requested, bpm)
+          check(Number.isInteger(bpm) && bpm >= 60 && bpm <= 200, 'BPM schema', base, requested, bpm)
         }
       const take = {
         rate: sr,

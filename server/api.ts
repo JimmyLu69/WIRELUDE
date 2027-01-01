@@ -385,7 +385,7 @@ export function createHandler(directory: string, web?: RequestListener, harness?
         if (path === '/api/sync') {
           const pulse = z
             .object({
-              bpm: z.number().min(60).max(180),
+              bpm: z.number().min(60).max(200),
               beat: z.number().nonnegative().finite(),
               at: z.number().finite(),
               running: z.boolean(),

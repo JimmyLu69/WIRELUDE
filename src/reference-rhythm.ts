@@ -180,8 +180,13 @@ export function harmonicPulse(x: Float32Array, y: Float32Array, rate: number) {
   if (width < 640) return
   const band = Math.min(32, Math.floor((220 * n * stride) / rate))
   const input = new Float64Array(n)
-  const sections = Array.from({ length: 4 }, (_, k) => {
-    const first = Math.floor(((k + 0.5) * x.length) / 4 - (width * hop + stride * n) / 2)
+  // Sample a second and third phase inside each quarter when there is
+  // room. Do not let a small trim replace the only four accent votes.
+  const block = width * hop + stride * n
+  const shift = Math.min(Math.floor(rate * 1.4), Math.floor((x.length / 4 - block) / 2))
+  const phases = shift >= rate / 2 ? [0, -shift, shift] : [0]
+  const sections = Array.from({ length: 4 * phases.length }, (_, k) => {
+    const first = Math.floor((((k % 4) + 0.5) * x.length) / 4 - block / 2) + phases[Math.floor(k / 4)]
     const prev = [new Float64Array(band), new Float64Array(band)]
     const flux = new Float64Array(width)
     for (let frame = 0; frame < width; frame++) {
@@ -243,16 +248,24 @@ export function harmonicPulse(x: Float32Array, y: Float32Array, rate: number) {
   const triple = list.find(
     (v) =>
       Math.abs(v.bpm - 1.5 * pair.bpm) <= 1 &&
-      v.three > 0.1 &&
       v.score > 0.74 * pair.score &&
-      v.strengths.filter((s) => s.three > 0.05).length >= 3,
+      ((v.three > 0.1 && v.strengths.filter((s) => s.three > 0.05).length >= 3 * phases.length) ||
+        (phases.length > 1 &&
+          pair.three < -0.06 &&
+          v.three > 0.075 &&
+          v.strengths.filter((s) => s.three > 0.06).length >= 0.4 * sections.length)),
   )
-  const best = triple && mean(pair.strengths.map((v) => v.paired)) > 0.08 ? triple : pair
-  if (best.score < 0.12 || best.strengths.filter((v) => v.score > 0.08 && v.inner > 0.025).length < 3) return
+  const best =
+    triple && mean(pair.strengths.map((v) => v.paired)) > (phases.length > 1 ? 0.055 : 0.08) ? triple : pair
+  if (
+    best.score < 0.12 ||
+    new Set(best.strengths.flatMap((v, i) => (v.score > 0.08 && v.inner > 0.025 ? [i % 4] : []))).size < 3
+  )
+    return
   return {
     bpm: best.bpm,
     confidence: Math.min(0.68, 0.22 + best.score),
-    meter: best.three > 0.1 ? ('3/4' as const) : ('4/4' as const),
+    meter: best === triple || best.three > 0.1 ? ('3/4' as const) : ('4/4' as const),
   }
 }
 
@@ -317,7 +330,7 @@ export function verifyLongPulse(
     const old = support(current)
     let value = current,
       score = old
-    for (let bpm = 55; bpm <= 180; bpm++) {
+    for (let bpm = 55; bpm <= 200; bpm++) {
       const next = support(bpm)
       if (next > score) {
         value = bpm

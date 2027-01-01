@@ -24,6 +24,6 @@ export function addTap(previous: TapSeries | undefined, now: number): TapSeries 
   const close = gaps.filter((gap) => Math.abs(gap - median) <= median * 0.25)
   const use = close.length >= 2 ? close : gaps
   const interval = use.reduce((a, b) => a + b, 0) / use.length
-  const bpm = Math.max(60, Math.min(180, Math.round(60000 / interval)))
+  const bpm = Math.max(60, Math.min(200, Math.round(60000 / interval)))
   return { times, bpm }
 }

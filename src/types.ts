@@ -59,7 +59,7 @@ export type Track = {
 export type Project = {
   version: 1
   name: string
-  bpm: number // 60..180, fractional BPM supported
+  bpm: number // 60..200, fractional BPM supported
   key: string // display metadata
   patch?: Patch
   production?: import('./production.ts').Production

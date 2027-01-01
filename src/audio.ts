@@ -609,50 +609,83 @@ export class Engine {
 
   // Monitor through the same mute, gain and safety stage as the session.
   // A pending offline render must never start after Stop, F8 or a new audition.
-  audition(render: () => Promise<AudioBuffer>, done: (error?: unknown) => void, completed?: () => void) {
+  audition(
+    render: () => Promise<AudioBuffer>,
+    done: (error?: unknown) => void,
+    completed?: () => void,
+    tail?: import('./reference-stream.ts').Continuation,
+  ) {
     this.preview?.cancel()
     const ctx = this.audioContext()
-    let source: AudioBufferSourceNode | undefined, level: GainNode | undefined
+    const live = new Map<AudioBufferSourceNode, GainNode>()
+    let ended = false
     const finish = (error?: unknown) => {
       if (this.preview !== request) return
       this.preview = undefined
+      if (error) tail?.abort()
       done(error)
+    }
+    function fadeOut() {
+      const now = ctx.currentTime + 0.003
+      for (const [player, level] of live) {
+        glide(level.gain, 0, now, 0.006)
+        player.stop(now + 0.007)
+      }
     }
     const request = {
       cancel: () => {
         if (this.preview !== request) return
-        if (source && level) {
-          const now = ctx.currentTime + 0.003
-          glide(level.gain, 0, now, 0.006)
-          source.stop(now + 0.007)
-        }
+        tail?.abort()
+        fadeOut()
         finish()
       },
     }
+    const complete = () => {
+      if (ended && !live.size && this.preview === request) {
+        completed?.()
+        finish()
+      }
+    }
     this.preview = request
     void Promise.all([ctx.resume(), render(), this.guard!.ready])
-      .then(([, buffer]) => {
-        if (this.preview !== request) return
-        const player = ctx.createBufferSource()
-        source = player
-        player.buffer = buffer
-        const now = ctx.currentTime + Math.min(0.003, 128 / ctx.sampleRate)
-        const edge = Math.min(0.004, buffer.duration / 3)
-        const envelope = (level = gain(ctx, 0))
-        envelope.gain.setValueAtTime(0, now)
-        envelope.gain.linearRampToValueAtTime(1, now + edge)
-        envelope.gain.setValueAtTime(1, now + buffer.duration - edge)
-        envelope.gain.linearRampToValueAtTime(0, now + buffer.duration)
-        player.connect(envelope).connect(this.mix!.input)
-        player.onended = () => {
-          player.disconnect()
-          envelope.disconnect()
-          if (this.preview === request) completed?.()
-          finish()
+      .then(async ([, opening]) => {
+        let next: AudioBuffer | undefined = opening,
+          at = 0
+        while (next && this.preview === request) {
+          const player = ctx.createBufferSource()
+          const buffer = next
+          player.buffer = buffer
+          const start = Math.max(at, ctx.currentTime + Math.min(0.003, 128 / ctx.sampleRate))
+          const edge = Math.min(tail?.overlap ?? 0.004, buffer.duration / 3)
+          const envelope = gain(ctx, 0)
+          live.set(player, envelope)
+          envelope.gain.setValueAtTime(0, start)
+          envelope.gain.linearRampToValueAtTime(1, start + edge)
+          envelope.gain.setValueAtTime(1, start + buffer.duration - edge)
+          envelope.gain.linearRampToValueAtTime(0, start + buffer.duration)
+          player.connect(envelope).connect(this.mix!.input)
+          player.onended = () => {
+            live.delete(player)
+            player.disconnect()
+            envelope.disconnect()
+            complete()
+          }
+          player.start(start)
+          at = start + buffer.duration - edge
+          // Bound the scheduled PCM even for a very fast renderer.
+          while (live.size >= 3 && this.preview === request) await new Promise((r) => setTimeout(r, 100))
+          if (this.preview !== request) return
+          next = await tail?.next()
         }
-        player.start(now)
+        ended = true
+        complete()
       })
-      .catch(finish)
+      .catch((e) => {
+        if (this.preview === request) {
+          fadeOut()
+          finish(e)
+        }
+      })
     return request.cancel
   }
 

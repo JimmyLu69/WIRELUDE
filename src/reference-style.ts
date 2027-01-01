@@ -1,4 +1,4 @@
-import { voiceFamily, chooseVoices } from './reference-voices.ts'
+import { sectionalVoice, voiceFamily, chooseVoices } from './reference-voices.ts'
 import { analyzeDetails, type Details } from './reference-features.ts'
 import { phraseStats } from './reference-phrasing.ts'
 import {
@@ -102,7 +102,19 @@ function allocate(sampleRate: number, length: number, numberOfChannels: number) 
       )
     : new AudioBuffer({ sampleRate, length, numberOfChannels })
 }
-export function describeReference(audio: AudioBuffer, region: ReferenceRegion = 'whole') {
+export function describeReference(
+  audio: AudioBuffer,
+  region: ReferenceRegion = 'whole',
+  whole?: Style,
+): {
+  guard: NonNullable<ReturnType<typeof phraseStats>>['guard'] | undefined
+  seconds: number
+  profile: Style
+  levels: number[]
+  region: ReferenceRegion
+  range: { start: number; end: number }
+  cue: number
+} {
   const { sampleRate } = audio
   const range = regionBounds(audio.duration, region)
   const a = Math.round(range.start * sampleRate),
@@ -259,12 +271,68 @@ export function describeReference(audio: AudioBuffer, region: ReferenceRegion = 
       alternative: null,
     }
   }
+  // A corrected pulse invalidates accents found at the old tempo. Measure
+  // independent continuous windows again before declaring the meter unknown.
+  if (bpm && duration > 32 && feel.certainty <= 0.24 && feel.speed.every((v) => v === 1)) {
+    const width = Math.min(Math.floor(x.length / 4), Math.round(sampleRate * 16))
+    const votes = [0, 1, 2, 3]
+      .map((i) => {
+        const start = Math.round(((x.length - width) * i) / 3)
+        const part = planar([x.subarray(start, start + width), y.subarray(start, start + width)], sampleRate)
+        return recoverFeel(part, bpm!, { ...feel, accents: [0, 0, 0, 0], certainty: 0 })
+      })
+      .filter((v) => v.certainty > 0.24)
+    if (votes.length >= 3 && votes.every((v) => v.meter === votes[0].meter)) {
+      feel = {
+        ...feel,
+        meter: votes[0].meter,
+        certainty: votes.reduce((a, v) => a + v.certainty, 0) / 4,
+        accents: votes[0].accents,
+      }
+    }
+  }
+  let reliability = recovered?.confidence ?? bound(disputed ? Math.min(0.6, confidence) : confidence)
+  // A selection can be too short to distinguish a bar from a beat.
+  // Borrow only the pulse and meter, never notes or the full-track guard.
+  if (region !== 'whole' && audio.duration > 32 && feel.certainty < 0.24 && !feel.manualMeter) {
+    const prior = whole ?? describeReference(audio).profile
+    if (prior.bpm && prior.confidence >= 0.3 && prior.rhythm?.speed.every((v) => v === 1)) {
+      const shift = bpm ? Math.abs(Math.log2(bpm / prior.bpm)) : 0
+      const alias = Math.abs(shift - 1) < 0.065
+      const corroborated =
+        bpm &&
+        feel.division === 1 &&
+        feel.speed.filter((k) => Math.abs(k * bpm! - prior.bpm!) <= 2).length >= 3
+      if ((!bpm || alias || shift < 0.14) && (feel.speed.every((v) => v === 1) || corroborated)) {
+        const old = bpm
+        bpm = prior.bpm
+        reliability = old === bpm ? reliability : prior.confidence * 0.9
+        feel = {
+          ...feel,
+          speed: prior.rhythm.speed,
+          alternative: old && old !== bpm ? old : feel.alternative,
+          ...(prior.rhythm.certainty > 0.24
+            ? { meter: prior.rhythm.meter, certainty: prior.rhythm.certainty * 0.9 }
+            : {}),
+          ...(!old || alias
+            ? {
+                division: prior.rhythm.division,
+                accents: prior.rhythm.accents,
+                feel: prior.rhythm.feel,
+                swing: prior.rhythm.swing,
+                triplet: prior.rhythm.triplet,
+              }
+            : {}),
+        }
+      }
+    }
+  }
   // Match the conductor's quarter-note clock. The displayed pulse in 6/8
   // is a dotted quarter, and the spectral index stores seconds.
   if (habits?.guard.grid) habits.guard.grid.bpm = comparisonBpm(bpm, feel.meter)
   const profile: Style = {
     bpm,
-    confidence: recovered?.confidence ?? bound(disputed ? Math.min(0.6, confidence) : confidence),
+    confidence: reliability,
     rhythm: feel,
     activity: bound(data.attacksPerSecond / 5.5),
     syncopation: bound(sync),
@@ -293,6 +361,16 @@ export function describeReference(audio: AudioBuffer, region: ReferenceRegion = 
     profile.detail.expression = habits.expression
     profile.detail.phrasing = habits.phrasing
     profile.detail.color = habits.color
+  }
+  if (profile.detail.sections && habits) {
+    const d = profile.detail
+    const family = voiceFamily(d)
+    for (const section of profile.detail.sections) {
+      const bin = Math.min(7, Math.floor(section.start * 8))
+      const part = d.backing?.[bin]
+      if (family === 'keys' && (part?.hammer ?? 0) > 0.46) section.color = 'keys'
+      if (family === 'bowed') section.color = sectionalVoice(d, bin) ?? section.color
+    }
   }
   const previewLength = Math.min(length, 12 * sampleRate)
   const cue = Math.max(
@@ -469,6 +547,11 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
       const chord = blendBlock(harmonic, (d) => d.backing?.[i])
       if (!band && !low && !kit) return undefined
       return {
+        contrary: performance?.contrary,
+        turnover: chord?.turnover,
+        hammer: band?.hammer,
+        reed: band?.reed,
+        bow: band?.bow,
         bassLag: low?.bassLag,
         lowGate: low?.lowGate,
         kitAccent: kit?.kitAccent,
@@ -508,7 +591,11 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
   }
   // Old files contain no meter or swing. An explicitly pinned v1 groove
   // should retain its straight grid even when another source adds v2 timbre.
+  const timed = groove.list.filter((r) => r.profile.bpm != null)
   const pulse: Rhythm | undefined =
+    groove.list.find((r) => r.profile.rhythm?.manualMeter)?.profile.rhythm ??
+    timed.find((r) => (r.profile.rhythm?.certainty ?? 0) > 0.24)?.profile.rhythm ??
+    timed.find((r) => r.profile.rhythm)?.profile.rhythm ??
     groove.leader.rhythm ??
     groove.list.find((r) => r.profile.rhythm)?.profile.rhythm ??
     (detail
@@ -553,7 +640,7 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
         2,
         Math.max(
           0.5,
-          groove.mean((p) => p.rhythm?.speed[i] ?? 1),
+          groove.mean((p) => p.rhythm?.speed[i] ?? 1, timed.length ? timed : undefined),
         ),
       ),
     ),
@@ -571,13 +658,14 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
     // Evaluate the individual recordings before averaging their expression.
     function ensemble() {
       if (tone.list.length < 2) return
-      const members = tone.list.flatMap(({ profile: p, weight }) => {
-        if (!p.detail || !p.rhythm || weight < tone.list[0].weight * 0.45) return []
+      const members = tone.list.flatMap(({ profile: p, weight, id }) => {
+        if (!p.detail || !p.rhythm) return []
         const family = voiceFamily(p.detail)
         if (!family) return []
         return [
           {
             family,
+            id,
             voices: chooseVoices(p, p.detail, 'balanced', p.rhythm),
             weight,
             presence: weight * p.detail.form.reduce((v, f) => v + f.melody, 0),
@@ -585,26 +673,40 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
         ]
       })
       if (new Set(members.map((v) => v.family)).size < 2) return
-      const voices = members.filter((v) => !['electronic', 'chip'].includes(v.family))
-      if (!voices.length) return
-      voices.sort((a, b) => b.presence - a.presence)
-      const keys = voices.find((v) => v.family === 'keys')
-      const main = voices.find((v) => v.family !== 'keys' && v.weight >= voices[0].weight * 0.8) ?? voices[0]
-      const harmony = keys && main !== keys ? keys.voices.lead : main.voices.pad
-      return { family: main.family, parts: { ...main.voices, pad: harmony } }
+      // Elect each role independently. Secondary voices contribute continuously
+      // even below the old 45% eligibility cliff. Favor an acoustic soloist
+      // in close ties when the synth already carries drums and bass.
+      const rank = (v: (typeof members)[number]) =>
+        (v.weight * 4 + v.presence) *
+        (['electronic', 'chip'].includes(v.family) ? 0.82 : v.family === 'keys' ? 1 : 1.1)
+      members.sort((a, b) => rank(b) - rank(a))
+      const main = members[0]
+      leads.tone = main.id
+      const other = members.find((v) => v.family !== main.family)!
+      const keys = members.find((v) => v.family === 'keys' && v !== main)
+      const partner = keys ?? other
+      const support = partner.weight / (main.weight + partner.weight)
+      const harmony = keys ? keys.voices.lead : main.voices.pad
+      const answer =
+        !keys && partner.family !== 'electronic' && partner.family !== 'chip'
+          ? partner.voices.lead
+          : main.voices.answer
+      return { family: main.family, support, parts: { ...main.voices, pad: harmony, answer } }
     }
     const auto = ensemble()
     const band = sources.tone ? locked(tone) : auto?.parts
-    const strongest = (g: Group, score: (p: Style) => number) => {
-      const p = g.list.reduce((a, b) =>
+    const strongest = (role: 'drums' | 'bass', g: Group, score: (p: Style) => number) => {
+      const selected = g.list.reduce((a, b) =>
         a.weight * score(a.profile) >= b.weight * score(b.profile) ? a : b,
-      ).profile
+      )
+      leads[role] = selected.id
+      const p = selected.profile
       return p.detail && p.rhythm ? chooseVoices(p, p.detail, 'balanced', p.rhythm) : undefined
     }
-    const low = sources.bass ? locked(bass) : auto && strongest(bass, (p) => p.bass)
+    const low = sources.bass ? locked(bass) : auto && strongest('bass', bass, (p) => p.bass)
     const kit = sources.drums
       ? locked(drums)
-      : auto && strongest(drums, (p) => p.confidence * (p.detail?.palette.drums ?? 0))
+      : auto && strongest('drums', drums, (p) => p.confidence * (p.detail?.palette.drums ?? 0))
     if (band || low || kit) {
       const parts = {
         ...band,
@@ -613,30 +715,34 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
       }
       detail.identity = {
         family: auto?.family ?? (band ? voiceFamily(tone.leader.detail!) : undefined),
+        support: auto?.support,
         parts: parts as NonNullable<Details['identity']>['parts'],
       }
     } else if (tone.list.length === 1) detail.identity = tone.leader.detail?.identity
   }
-  const timed = groove.list.filter((r) => r.profile.bpm != null)
-  const anchor = timed.slice().sort((a, b) => b.weight - a.weight)[0]?.profile.bpm
-  const bpm = anchor
-    ? Math.round(
-        groove.mean((p) => {
-          const ratio = p.bpm! / anchor
-          return align && Math.abs(Math.log2(ratio)) > 0.94 && Math.abs(Math.log2(ratio)) < 1.06
-            ? anchor
-            : p.bpm!
-        }, timed),
-      )
-    : null
+  if (timed.length) leads.groove = timed[0].id
+  const anchor = timed[0]?.profile.bpm
+  const aligned = (p: Style) => {
+    const alias = anchor && p.bpm ? Math.abs(Math.log2(p.bpm / anchor)) : 0
+    return align && anchor && alias > 0.94 && alias < 1.06 ? anchor : p.bpm!
+  }
+  const bpm = anchor ? Math.round(groove.mean(aligned, timed)) : null
+  // Agreement after folding is not certainty about which pulse to count.
+  // Only cap overconfident results, in proportion to the competing vote.
+  const alias = timed.find(({ profile: p }) => aligned(p) !== p.bpm)
+  const ambiguity = alias ? groove.mean((p) => Number(aligned(p) !== p.bpm), timed) : 0
+  if (rhythm && alias) rhythm.alternative = alias.profile.bpm
   const profile: Style = {
     bpm,
     ...(rhythm ? { rhythm } : {}),
     ...(detail ? { detail } : {}),
-    confidence: bound(
-      groove.mean(
-        (p) => p.confidence * (p.bpm && bpm ? 1 - 0.75 * bound(Math.abs(Math.log2(p.bpm / bpm))) : 1),
-        timed.length ? timed : undefined,
+    confidence: Math.min(
+      1 - 0.44 * Math.min(ambiguity, 1 - ambiguity),
+      bound(
+        groove.mean(
+          (p) => p.confidence * (p.bpm && bpm ? 1 - 0.75 * bound(Math.abs(Math.log2(aligned(p) / bpm))) : 1),
+          timed.length ? timed : undefined,
+        ),
       ),
     ),
     activity: bound(drums.mean((p) => p.activity)),

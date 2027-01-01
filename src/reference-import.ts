@@ -1,14 +1,41 @@
-import { selectTakes } from './reference-selection.ts'
+import { directions } from './reference-sketch.ts'
+import { selectTakes, type screen } from './reference-selection.ts'
 import AnalysisWorker from './reference-worker.ts?worker&inline'
 import { ReferenceCache, type AnalysisRequest, type Result } from './reference-cache.ts'
 import { fileLimit, regionBounds, type ReferenceRegion } from './reference-style.ts'
 
 // Studio serializes uploads and range changes. Each instance owns its worker and its cache.
 export class ReferenceImporter {
+  // Results are valid only for the untouched sketch and original input set.
+  readonly checked = new WeakMap<object, ReturnType<typeof screen>>()
   private local = new ReferenceCache()
   private worker?: Worker
   private fallback = false
   private generation = 0
+  private children = new Set<ReferenceImporter>()
+  async batch(files: File[]) {
+    // Bound the extra memory. Large or compressed recordings are decoded in series.
+    if (
+      navigator.hardwareConcurrency < 4 ||
+      files.length < 2 ||
+      files.length > 3 ||
+      files.some((f) => !f.name.toLowerCase().endsWith('.wav') || f.size > 16 * 1024 * 1024)
+    )
+      return
+    return Promise.allSettled(
+      files.map(async (file, i) => {
+        if (!i) return this.analyze(file)
+        const worker = new ReferenceImporter()
+        this.children.add(worker)
+        try {
+          return await worker.analyze(file)
+        } finally {
+          worker.close()
+          this.children.delete(worker)
+        }
+      }),
+    )
+  }
   private cancel?: () => void
   private ids = new WeakMap<File, string>()
   private async query(input: AnalysisRequest) {
@@ -40,6 +67,51 @@ export class ReferenceImporter {
     }
   }
   async select(...input: Parameters<typeof selectTakes>) {
+    const [style, bars, seed, guards, partial] = input
+    let takes: ReturnType<typeof selectTakes> | undefined
+    if (!this.fallback && bars >= 16 && guards.length && navigator.hardwareConcurrency >= 4) {
+      // The same candidate pools run independently. If two winners
+      // coincide, fall back to the ordered pass with exclusion enabled.
+      const workers: Worker[] = []
+      try {
+        const cancel = new Promise<never>((_, reject) => {
+          this.cancel = () => reject(Error('disposed'))
+        })
+        const jobs = directions.map(
+          (direction) =>
+            new Promise<ReturnType<typeof selectTakes>>((resolve, reject) => {
+              const worker = new AnalysisWorker()
+              workers.push(worker)
+              worker.onmessage = ({ data }) => (data.takes ? resolve(data.takes) : reject(Error(data.error)))
+              worker.onerror = (e) => {
+                e.preventDefault()
+                reject(Error('worker'))
+              }
+              worker.postMessage({ select: [style, bars, seed, guards, partial, direction] })
+            }),
+        )
+        const matches = (await Promise.race([Promise.all(jobs), cancel])).flat()
+        if (
+          (partial || matches.length === directions.length) &&
+          new Set(matches.map((t) => t.signature)).size === matches.length
+        )
+          takes = matches
+      } catch (e) {
+        if (e instanceof Error && e.message === 'disposed') throw e
+      } finally {
+        for (const worker of workers) worker.terminate()
+        this.cancel = undefined
+      }
+    }
+    takes ??= await this.serial(...input)
+    for (const t of takes) {
+      if (t.screened) this.checked.set(t, t.screened)
+      delete t.screened
+      delete t.signature
+    }
+    return takes
+  }
+  private async serial(...input: Parameters<typeof selectTakes>) {
     if (this.fallback) return selectTakes(...input)
     try {
       const worker = (this.worker ??= new AnalysisWorker())
@@ -103,6 +175,8 @@ export class ReferenceImporter {
   }
   close() {
     this.generation++
+    for (const child of this.children) child.close()
+    this.children.clear()
     this.cancel?.()
     this.cancel = undefined
     this.worker?.terminate()

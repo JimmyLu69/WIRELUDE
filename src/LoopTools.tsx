@@ -159,7 +159,7 @@ function Controls({ node, patch, project, playing, set, save, notify }: Props) {
           const previous = project?.bpm ?? 120
           const candidates = [1, 2, 4, 8]
             .map((b) => Math.round((bar * b * 60) / result.seconds!))
-            .filter((t) => t >= 60 && t <= 180)
+            .filter((t) => t >= 60 && t <= 200)
           suggest(candidates.sort((a, b) => Math.abs(a - previous) - Math.abs(b - previous))[0])
         }
         if (action === 'bake' || action === 'shift')
@@ -337,7 +337,7 @@ function Controls({ node, patch, project, playing, set, save, notify }: Props) {
         playing &&
         [0.5, 2].map((factor) => {
           const next = Math.round(project.bpm * factor)
-          return next >= 60 && next <= 180 ? (
+          return next >= 60 && next <= 200 ? (
             <button type="button" key={factor} disabled={busy} onClick={() => void run('sync', next)}>
               Save loops &amp; set {factor}× tempo · {next} BPM
             </button>
@@ -355,7 +355,7 @@ function Controls({ node, patch, project, playing, set, save, notify }: Props) {
             <input
               type="number"
               min={60}
-              max={180}
+              max={200}
               step={1}
               value={base || ''}
               onChange={(e) => setRecorded(Number(e.target.value))}
@@ -366,7 +366,7 @@ function Controls({ node, patch, project, playing, set, save, notify }: Props) {
             <input
               type="number"
               min={60}
-              max={180}
+              max={200}
               step={1}
               value={desired || ''}
               onChange={(e) => setRequested(Number(e.target.value))}
@@ -394,7 +394,7 @@ function Controls({ node, patch, project, playing, set, save, notify }: Props) {
               </button>
             </>
           ) : (
-            <small>Enter whole numbers from 60 to 180 BPM.</small>
+            <small>Enter whole numbers from 60 to 200 BPM.</small>
           )}
         </details>
       )}

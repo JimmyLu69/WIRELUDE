@@ -170,7 +170,7 @@ try {
   await page.locator('#ref-bpm').press('End')
   await weights.first().press('ArrowLeft')
   await studio.getByLabel('Groove', { exact: true }).selectOption({ index: 2 })
-  assert.equal(await page.locator('#ref-bpm').inputValue(), '180')
+  assert.equal(await page.locator('#ref-bpm').inputValue(), '200')
   await btn('Auto').click()
   assert.equal(await page.locator('#ref-bpm').inputValue(), '144')
   await studio.getByLabel('Instruments', { exact: true }).selectOption({ index: 1 })

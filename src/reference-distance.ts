@@ -143,26 +143,37 @@ export function motifIndex(lines: number[][]) {
 export type MotifIndex = ReturnType<typeof motifIndex>
 export const hasEvidence = (index: MotifIndex) =>
   !!(index.exact.size || index.hooks.size || index.grid?.usable)
-// Banded dynamic alignment. Equal pitches after transposition cost nothing,
-// semitone changes cost less than replacing a note. Allow one inserted attack.
+// With a 1.31 budget and a minimum substitution cost of 0.65,
+// two gaps, or even one gap plus a substitution, cannot pass.
+// Compare only viable paths, including the shifted seven/nine-note cases.
 function aligned(a: number[], b: number[]) {
-  const shifts = new Set([a[0] - b[0], a[1] - b[1], a[2] - b[2]])
-  for (const shift of shifts) {
-    const row = Array.from({ length: b.length + 1 }, (_, i) => i)
-    for (let i = 1; i <= a.length; i++) {
-      let diag = row[0]
-      row[0] = i
-      for (let j = 1; j <= b.length; j++) {
-        const old = row[j],
-          diff = Math.abs(a[i - 1] - b[j - 1] - shift)
-        row[j] =
-          Math.abs(i - j) > 1
-            ? 9
-            : Math.min(diag + (diff === 0 ? 0 : diff === 1 ? 0.65 : 1), old + 1, row[j - 1] + 1)
-        diag = old
+  if (Math.abs(a.length - b.length) > 1) return false
+  for (let k = 0; k < 3; k++) {
+    const shift = a[k] - b[k]
+    if (k && (shift === a[0] - b[0] || (k === 2 && shift === a[1] - b[1]))) continue
+    if (a.length === b.length) {
+      let cost = 0
+      for (let i = 0; i < a.length; i++) {
+        const delta = Math.abs(a[i] - b[i] - shift)
+        if (delta) cost += delta === 1 ? 0.65 : 1
+        if (cost > 1.31) break
       }
+      if (cost <= 1.31) return true
+    } else {
+      let i = 0,
+        j = 0
+      while (i < a.length && j < b.length && a[i] - b[j] === shift) {
+        i++
+        j++
+      }
+      if (a.length > b.length) i++
+      else j++
+      while (i < a.length && j < b.length && a[i] - b[j] === shift) {
+        i++
+        j++
+      }
+      if (i === a.length && j === b.length) return true
     }
-    if (row[b.length] <= 1.31) return true
   }
   return false
 }
@@ -238,6 +249,20 @@ function possibleStarts(live: Uint32Array, word: number, offsets: number[]) {
   }
   return four
 }
+// Offset patterns recur across every pitch hypothesis on a drum grid.
+// Each immutable recording owns its bounded bitset cache.
+const startCache = new WeakMap<Uint32Array, Map<string, Uint32Array>>()
+function onsetWords(live: Uint32Array, offsets: number[], id: string, length: number) {
+  let memo = startCache.get(live)
+  if (!memo) startCache.set(live, (memo = new Map()))
+  let words = memo.get(id)
+  if (words) return words
+  words = new Uint32Array(Math.max(0, Math.ceil((length - offsets[offsets.length - 1]) / 32)))
+  for (let w = 0; w < words.length; w++) words[w] = possibleStarts(live, w, offsets)
+  if (memo.size >= 1024) memo.clear()
+  memo.set(id, words)
+  return words
+}
 // A region stretch changes both ticks and seconds. Infer a new scale from
 // repeated subdivisions, independently of the session's nominal tempo.
 const stretches = new WeakMap<TimedPitch[], { ticks: number[]; ratios: number[] }>()
@@ -307,13 +332,15 @@ export function overlapping(grid: NonNullable<MotifIndex['grid']>, notes: TimedP
     const end = offsets[n - 1]
     if (end < 6 || seen.has(end)) continue
     seen.add(end)
+    const id = offsets.join(',')
     for (const { masks, attacks, base, live, prominent, pedal } of grid.registers) {
       // Only six notes of the upper register extend beyond the first.
       const highest = Math.max(...shifts)
       const legal = base === 50 ? -1 : -1 << Math.max(0, 26 - highest)
       const firstOffset = offsets[1]
-      for (let word = 0; word * 32 + end < masks.length; word++) {
-        let starts = possibleStarts(live, word, offsets)
+      const words = onsetWords(live, offsets, id, masks.length)
+      for (let word = 0; word < words.length; word++) {
+        let starts = words[word]
         while (starts) {
           const flag = starts & -starts
           starts ^= flag

@@ -8,6 +8,8 @@ import { conductor } from './conductor.ts'
 import type { Lane } from './production.ts'
 
 type Take = ReturnType<typeof referenceSketch> & {
+  screened?: ReturnType<typeof screen>
+  signature?: string
   alternatives?: { seed: number; repairs: number; repairBacking?: boolean }[]
 }
 const timeline = (take: Take) => take.edits.find((e) => e.op === 'production')!.value!.timeline!
@@ -456,7 +458,39 @@ export function motion(events: Events) {
 // Count repeated pitch contours with the same onset grid. A motif can
 // return once; repeated loops and mechanical two-note oscillations cost more.
 export function phraseRepetition(events: Pick<Events[number], 'at' | 'pitch' | 'bar'>[]) {
-  if (events.length < 5) return 0
+  if (events.length < 4) return 0
+  // Track short cells across instruments and bar lines. A single return
+  // is allowed. Overused onset grids are weaker evidence than pitches.
+  const byBar = new Map<number, typeof events>()
+  for (const e of events) {
+    if (!byBar.has(e.bar)) byBar.set(e.bar, [])
+    byBar.get(e.bar)!.push(e)
+  }
+  const cells = new Map<string, number>()
+  let short = 0
+  const add = (id: string, weight: number, free: number) => {
+    const prior = cells.get(id) ?? 0
+    if (prior >= free) short += weight
+    cells.set(id, prior + 1)
+  }
+  for (const [bar, line] of byBar) {
+    const grid = line.map((n) => Math.round((n.at - line[0].at) * 2)).join(',')
+    if (line.length > 1) {
+      add('grid/' + grid, 0.26, Math.max(3, Math.ceil(byBar.size / 7)))
+      if (line.length <= 4)
+        add('cell/' + grid + '/' + line.map((n) => n.pitch - line[0].pitch).join(','), 1, 2)
+    }
+    const next = byBar.get(bar + 1)
+    if (next && line.length <= 3) {
+      const turn = [...line.slice(-2), ...next.slice(0, 2)]
+      add(
+        'turn/' +
+          turn.map((n) => [n.pitch - turn[0].pitch, Math.round((n.at - turn[0].at) * 2)].join('/')).join(','),
+        0.7,
+        2,
+      )
+    }
+  }
   const counts = new Map<string, number>()
   let repeats = 0,
     loops = 0
@@ -472,7 +506,7 @@ export function phraseRepetition(events: Pick<Events[number], 'at' | 'pitch' | '
     if (seen) repeats += seen === 1 ? 0.25 : 1
     if (line.slice(2).every((n, j) => n.pitch === line[j].pitch)) loops++
   }
-  return bound((repeats + loops) / (events.length - 4))
+  return bound((repeats + loops) / Math.max(1, events.length - 4) + short / Math.max(1, byBar.size))
 }
 // Inspect the performed timeline, including fractional starts and local clips.
 // Style distance and musicality never reward matching ordered source pitches.
@@ -594,9 +628,10 @@ export function writing(take: Take, style: Style) {
       .slice(1)
       .map((n, i) => +(melody[i].at + melody[i].length > n.at + 0.15 && melody[i].velocity > 0.5)),
   )
+  const repetition = phraseRepetition(melody)
   const musicality =
     melody.length >= 2
-      ? Math.round(100 * (1 - bound(0.52 * awkward + 0.3 * dissonance + 0.18 * parallel)))
+      ? Math.round(100 * (1 - bound(0.52 * awkward + 0.3 * dissonance + 0.18 * parallel + 0.14 * repetition)))
       : null
   return {
     phrase,
@@ -606,7 +641,7 @@ export function writing(take: Take, style: Style) {
     musicality,
     short: observed.short,
     reprise,
-    repetition: phraseRepetition(melody),
+    repetition,
   }
 }
 export function shortlist(
@@ -618,7 +653,7 @@ export function shortlist(
   used = new Set<string>(),
   cache = new Map<string, boolean>(),
 ) {
-  const ranked: { take: Take; loss: number; signature: string }[] = []
+  const ranked: { take: Take; loss: number; signature: string; checked: ReturnType<typeof screen> }[] = []
   const relation = unmetered(style)
     ? 0.33
     : 0.12 * mean(style.detail?.form.map((s) => +(s.repeat >= 0)) ?? [])
@@ -649,7 +684,7 @@ export function shortlist(
     // exhausted audio searches, checking every replacement as usual.
     if (bars === 32 && ranked.length) return
     yield* batch(8, 10)
-    if (!ranked.length && bars >= 16 && guards.some((g) => g.grid)) yield* batch(18, 14)
+    if (!ranked.length && guards.some((g) => g.grid)) yield* batch(18, 14)
   }
   for (const original of pool()) {
     let take = original.take
@@ -682,7 +717,7 @@ export function shortlist(
       (take === original.take ? original.loss : cost(take)) +
       (100 - (check.independence ?? (guards.length ? 96 : 100))) * 0.004 +
       (check.shared > 0 ? 0.004 : 0)
-    ranked.push({ take, signature, loss })
+    ranked.push({ take, signature, loss, checked: check })
     if (ranked.length >= 3) break
   }
   return ranked.sort((a, b) => a.loss - b.loss)
@@ -693,11 +728,12 @@ export function selectTakes(
   initial: number,
   guards: MotifIndex[],
   partial = false,
+  only?: Direction,
 ) {
   const used = new Set<string>(),
     takes: Take[] = []
   const cache = new Map<string, boolean>()
-  for (const direction of directions) {
+  for (const direction of only ? [only] : directions) {
     const [winner, ...alternatives] = shortlist(style, bars, initial, guards, direction, used, cache)
     if (!winner) {
       if (partial) continue
@@ -706,6 +742,8 @@ export function selectTakes(
     used.add(winner.signature)
     takes.push({
       ...winner.take,
+      screened: winner.checked,
+      signature: winner.signature,
       alternatives: alternatives.map(({ take }) => ({
         seed: take.seed,
         repairs: take.repairs,

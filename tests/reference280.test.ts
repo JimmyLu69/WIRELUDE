@@ -61,7 +61,7 @@ test('Tempo changes survive a saved style, first and last bars follow the conduc
   assert.equal(clock.markers[7].bpm, 150)
   assert.equal(tempo(s), 135)
   const fast = project({ ...s, bpm: 190, rhythm: { ...s.rhythm!, speed: Array(8).fill(1) } })
-  assert.equal(fast.bpm, 180)
+  assert.equal(fast.bpm, 190)
   assert.equal(conductor(fast.production!.timeline!, fast.bpm).markers[0].bpm, 190)
 })
 test('Long silent tail creates no attacks, even in the driving variation', () => {

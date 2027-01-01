@@ -25,7 +25,7 @@ test('only versioned, ordered four-track projects with valid metadata load', () 
   for (const patch of [
     { version: 2 },
     { bpm: '120' },
-    { bpm: 180.1 },
+    { bpm: 200.1 },
     { bpm: Number.NaN },
     { bpm: 59 },
     { name: '   ' },
