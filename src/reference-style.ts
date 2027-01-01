@@ -13,6 +13,8 @@ import {
 import { fingerprint } from './mix-analysis.ts'
 import { soundProfile } from './hearing.ts'
 import { evidence } from './music-critic.ts'
+import { defaultProjectBpm } from './demo.ts'
+import type { Project } from './types.ts'
 
 export const comparisonBpm = (bpm: number | null, meter: Rhythm['meter']) =>
   bpm && meter === '6/8' ? bpm * 1.5 : bpm
@@ -264,13 +266,33 @@ export function describeReference(
   }
   // Four disjoint bass-onset windows can also resolve short performances.
   // Require at least four bars of support, and never erase a tempo map.
+  const uncertainTriple =
+    fixed &&
+    region === 'whole' &&
+    !feel.manualMeter &&
+    ((feel.meter === '6/8' && subdivision.mixed && feel.certainty < 0.46) ||
+      (feel.meter === '3/4' && feel.certainty < 0.32 && feel.division !== 3))
   let bassGrid =
     (region === 'whole' || duration > 32) &&
     !feel.manualMeter &&
     feel.speed.every((k) => k === 1) &&
-    (!bpm || (duration <= 32 && duration * bpm >= 16 * 60 && feel.certainty < 0.24))
+    (!bpm || (duration <= 32 && duration * bpm >= 16 * 60 && (feel.certainty < 0.24 || uncertainTriple)))
       ? harmonicPulse(x, y, sampleRate)
       : undefined
+  // For a weak three-beat accent, require the full-band grid as well
+  // as bass attacks before overriding the meter. A short trim can leave
+  // fewer than three full-length windows for the offset test below.
+  const confirmation =
+    uncertainTriple && bpm && bassGrid?.meter === '4/4' && bassGrid.confidence > 0.46
+      ? bandPulse(x, y, sampleRate)
+      : undefined
+  const straightGrid =
+    confirmation &&
+    bpm &&
+    Math.abs(confirmation.bpm - bpm) <= 2 &&
+    !confirmation.ternary &&
+    confirmation.support.every((s) => s > 0.4)
+  if (uncertainTriple && !straightGrid && feel.certainty >= 0.24) bassGrid = undefined
   // A bass ostinato can mark every other beat. Check several phase
   // offsets before borrowing its meter, keeping the full-band pulse.
   if (
@@ -288,7 +310,7 @@ export function describeReference(
         return harmonicPulse(x.subarray(offset), y.subarray(offset), sampleRate)
       })
       .filter((g) => g && g.meter === '4/4' && Math.abs(2 * g.bpm - pulse) <= 2 && g.confidence > 0.35)
-    if (same.length >= 2 && (feel.division !== 3 || feel.certainty < 0.24))
+    if ((same.length >= 2 || straightGrid) && (feel.division !== 3 || feel.certainty < 0.24))
       bassGrid = {
         ...bassGrid,
         bpm,
@@ -388,6 +410,12 @@ export function describeReference(
         certainty: votes.reduce((a, v) => a + v.certainty, 0) / 4,
         accents: votes[0].accents,
       }
+    } else if (!feel.manualMeter) {
+      // A trim can weaken the window votes even at a stable tempo.
+      // Only supply a missing meter when the bass agrees on that tempo.
+      const grid = harmonicPulse(x, y, sampleRate)
+      if (grid && grid.confidence > 0.46 && Math.abs(grid.bpm - bpm) <= 2)
+        feel = { ...feel, meter: grid.meter, certainty: grid.confidence }
     }
   }
   let reliability = recovered?.confidence ?? bound(disputed ? Math.min(0.6, confidence) : confidence)
@@ -399,25 +427,39 @@ export function describeReference(
     !feel.manualMeter &&
     (!time.bpm || feel.certainty <= 0.24 || (bpm != null && bpm <= 82 && confidence < 0.92))
   ) {
-    const vote = bandPulse(x, y, sampleRate)
+    const vote = confirmation ?? bandPulse(x, y, sampleRate)
     if (vote && vote.score > 0.26 && vote.support.filter((x) => x > 0.25).length >= 2) {
       const prior = bpm
       const low = bassGrid ?? (prior && prior <= 82 ? harmonicPulse(x, y, sampleRate) : undefined)
       const compound = !!(
         low &&
         prior &&
-        Math.abs(low.bpm * 1.5 - prior) <= 2 &&
         low.confidence > 0.4 &&
         [vote.bpm, vote.alternate].some((v) => v != null && Math.abs(v - low.bpm) <= 2) &&
-        feel.certainty <= 0.24
+        ((Math.abs(low.bpm * 1.5 - prior) <= 2 && feel.certainty <= 0.24) ||
+          (vote.ternary &&
+            vote.alternate &&
+            Math.abs(vote.alternate - prior) <= 2 &&
+            Math.abs(low.bpm - prior) <= 2 &&
+            rhythm.certainty <= 0.24))
       )
       const candidate = compound ? low!.bpm : vote.bpm
       const corroborated = low && Math.abs(low.bpm - candidate) <= 2
       const changed = !prior || Math.abs(candidate - prior) > 2
       const half = prior && Math.abs(prior - candidate * 2) <= 2
+      // Mixed subdivisions can give the slow alias a confident accent.
+      // Require a corroborating faster beat across all three bands.
+      const doubleTime =
+        prior &&
+        Math.abs(candidate - 2 * prior) <= 2 &&
+        subdivision.mixed &&
+        !vote.ternary &&
+        vote.support.every((s) => s > 0.35) &&
+        vote.score > Math.max(0.46, 0.75 * vote.peak) &&
+        (!low || Math.abs(low.bpm - prior) <= 2)
       if (
         compound ||
-        (changed && !half && (corroborated || (!time.bpm && vote.peak > 0.42))) ||
+        (changed && !half && (corroborated || doubleTime || (!time.bpm && vote.peak > 0.42))) ||
         (!changed && feel.certainty <= 0.24 && vote.score > 0.38)
       ) {
         const fresh = recoverFeel(view, candidate, { ...feel, certainty: 0, accents: [0, 0, 0, 0] })
@@ -591,10 +633,24 @@ const follows = {
   mix: 'tone',
 } as const
 type Role = keyof Sources
+// Editing a silent, nonparticipating row must not detach every other row
+// from its parent. A zero on an inherited or pinned contributor still counts.
+export function hasRoleWeights(refs: Reference[], sources: Sources, role: Role) {
+  const parent = role in follows ? follows[role as keyof typeof follows] : role
+  return refs.some((r) => {
+    const explicit = r.weights?.[role]
+    return (
+      explicit != null &&
+      (explicit > 0 ||
+        r.weight > 0 ||
+        (parent !== role && (r.id === sources[parent] || (r.weights?.[parent] ?? 0) > 0)))
+    )
+  })
+}
 // An explicit role is independent of its parent. A zero is a veto, never a missing value.
 function inputs(refs: Reference[], sources: Sources, role: Role) {
   const inherited = role in follows ? follows[role as keyof typeof follows] : role
-  const which = refs.some((r) => r.weights?.[role] != null) || sources[role] ? role : inherited
+  const which = hasRoleWeights(refs, sources, role) || sources[role] ? role : inherited
   const pin = refs.find((r) => r.id === sources[which])
   const weight = (r: Reference) => r.weights?.[which] ?? r.weight
   return { pin, weight, which }
@@ -979,11 +1035,8 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
     // A zero on an already silent source must not turn the remaining
     // performance into a pinned solo and suppress its sectional handoffs.
     const requested = (role: Role) => {
-      const { which } = inputs(refs, sources, role)
-      return refs.some((r) => {
-        const explicit = r.weights?.[which]
-        return explicit != null && (explicit > 0 || r.weight > 0)
-      })
+      const { weight } = inputs(refs, sources, role)
+      return refs.some((r) => weight(r) !== r.weight)
     }
     // Borrowing phrasing or rhythm must not reclassify the only instrument
     // source using the other recording's vibrato, pulse or chord density.
@@ -992,7 +1045,11 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
       [groove, drums, bass, harmonic, phrasing].some((group) =>
         group.list.some((r) => keys.get(r) !== keys.get(tone.list[0])),
       )
-    const selectedTone = tone.pinned || (tone.list.length === 1 && requested('tone'))
+    const selectedTone =
+      tone.pinned ||
+      (tone.list.length === 1 &&
+        requested('tone') &&
+        refs.some((r) => r.weight > 0 && keys.get(r) !== keys.get(tone.list[0])))
     const singleTone = selectedTone || borrowed
     const band = singleTone ? locked(tone) : auto?.parts
     const strongest = (role: 'drums' | 'bass', g: Group, score: (p: Style) => number) => {
@@ -1070,6 +1127,37 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
   return { profile, leads, used, meterSource }
 }
 
+// An attack followed by silence has no inter-onset interval. Averaging
+// activity over the silent tail used to turn it into a slow tempo change.
+// Keep this fallback out of the measured profile and the blend's votes.
+export function referenceClock(
+  s: Style,
+  project?: Pick<Project, 'bpm' | 'production'>,
+): { bpm: number; meter: Rhythm['meter'] } {
+  const meter = s.rhythm?.meter ?? '4/4'
+  if (s.bpm != null) return { bpm: s.bpm, meter }
+  const peak = Math.max(...s.energy)
+  const active = s.energy.flatMap((v, i) => (v > peak * 0.1 ? [i] : []))
+  if (
+    s.detail &&
+    !s.detail.phrasing &&
+    s.activity < 0.05 &&
+    active.length &&
+    active.at(-1)! - active[0] <= 1
+  ) {
+    const first = project?.production?.timeline?.changes?.[0]
+    const start = first?.bar === 0 ? first : undefined
+    const quarter = start?.bpm ?? project?.bpm ?? defaultProjectBpm
+    const inherited =
+      start?.beats === 6 && start.unit === 8 ? '6/8' : start?.beats === 3 && start.unit === 4 ? '3/4' : meter
+    const chosen = s.rhythm?.manualMeter || (s.rhythm?.certainty ?? 0) > 0.24 ? meter : inherited
+    const bpm =
+      chosen === '6/8' ? Math.min(160, Math.round(quarter / 1.5)) : Math.min(200, Math.round(quarter))
+    return { bpm: Math.max(60, bpm), meter: chosen }
+  }
+  return { bpm: Math.round(80 + 48 * s.activity), meter }
+}
+
 export function tempo(s: Style) {
-  return s.bpm ?? Math.round(80 + 48 * s.activity)
+  return referenceClock(s).bpm
 }

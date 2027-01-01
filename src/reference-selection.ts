@@ -538,11 +538,19 @@ export function phraseRepetition(notes: CellNote[], barTicks = 16) {
   // Keep the actual meter, but measure windows from the first attack.
   // A pickup or a shifted clip must not split identical runs differently
   // in either the short-cell counts or the overlapping five-note windows.
-  const origin = notes[0].at
-  const events = notes.map((n) => ({
-    ...n,
-    bar: Math.floor((n.at - origin + 1e-7) / barTicks),
-  }))
+  let origin = notes[0].at
+  let baseBar = 0
+  const events: CellNote[] = []
+  for (const n of notes) {
+    const previous = events.at(-1)
+    // After a full bar without attacks the pickup no longer sets the phase.
+    // Keep the new passage outside the overlapping window of the last one.
+    if (previous && n.at - previous.at > barTicks) {
+      baseBar = previous.bar + 3
+      origin = n.at
+    }
+    events.push({ ...n, bar: baseBar + Math.floor((n.at - origin + 1e-7) / barTicks) })
+  }
   // Track short cells across instruments and bar lines. A single return
   // is allowed. Overused onset grids are weaker evidence than pitches.
   const byBar = new Map<number, typeof events>()

@@ -32,10 +32,11 @@ import {
   referenceBlend,
   unassigned,
   roleShares,
+  hasRoleWeights,
   regions,
   type ReferenceRegion,
   maxSources,
-  tempo,
+  referenceClock,
   type Style,
   type Sources,
   type Reference,
@@ -559,12 +560,13 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
     [sketches, refs, pins],
   )
   const comparable = results.length > 0 && results.every((x) => !x.hits.size && x.independence != null)
+  const clock = raw && referenceClock(raw, p)
   const style = raw?.rhythm
     ? {
         ...raw,
         rhythm: {
           ...raw.rhythm,
-          meter: meter || raw.rhythm.meter,
+          meter: meter || clock?.meter || raw.rhythm.meter,
           manualMeter: meter ? true : raw.rhythm.manualMeter,
           certainty: meter ? 1 : raw.rhythm.certainty,
           speed: steady ? Array(8).fill(1) : raw.rhythm.speed,
@@ -573,7 +575,8 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
     : raw
   const [bars, lengthen] = useState<SketchLength>(8)
   const compound = style?.rhythm?.meter === '6/8'
-  const bpm = Math.min(compound ? 160 : 200, offset ?? (style ? tempo(style) : 100))
+  const suggestion = meter && style ? referenceClock(style, p).bpm : clock?.bpm
+  const bpm = Math.min(compound ? 160 : 200, offset ?? suggestion ?? 100)
   const alternate = style?.rhythm?.alternative
   const estimate = Array.from({ length: bars }, (_, i) => {
     const ratio = style?.rhythm?.speed[Math.floor((i * 8) / bars)] ?? 1
@@ -783,7 +786,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
             }}
           >
             <option value="">
-              {refs.some((r) => r.weights?.[k] != null)
+              {hasRoleWeights(refs, pins, k)
                 ? w('Weighted mean', '加权平均')
                 : k === 'drums'
                   ? w('Follow groove', '跟随律动')
@@ -1181,7 +1184,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                         >
                           <option value="">
                             {w('Estimated', '估计')} · {(raw?.rhythm?.certainty ?? 0) <= 0.24 ? '≈ ' : ''}
-                            {raw?.rhythm?.meter} · {Math.round((raw?.rhythm?.certainty ?? 0) * 100)}%
+                            {clock?.meter} · {Math.round((raw?.rhythm?.certainty ?? 0) * 100)}%
                           </option>
                           {meters.map((m) => (
                             <option key={m}>{m}</option>

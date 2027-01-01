@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## [2.10.4] - 2027-01-02
+
+[Open Reference Studio](https://wirelude.vercel.app/#reference) · [Verification and limits](docs/2.10.4.md) · [中文说明](docs/reference-studio.md)
+
+Maintenance fixes only. Existing sessions, style files and agent tools keep their formats.
+
+- Use the sounding portion of an isolated chord to distinguish soft keys from strings over piano. *home* now selects felt keys and strings. *Resolve* selects strings and piano. Sparse takes of *Saffron* keep the piano lead.
+- Stop interpreting trailing silence as a slower tempo. When a lone attack has no measurable beat, use the project's starting clock for the arrangement and keep the recording's tempo unknown. An explicit tempo or meter takes precedence.
+- Correct half-speed and meter errors after mono conversion or a short trim. Retain reeds, bowed parts, plucked leads and keyboard backing when stereo width changes.
+- Keep zero-weight rows from detaching inherited roles. Preserve instrumental handoffs at 100% and stabilize repetition scores for dense loops after an isolated intro.
+- Across 34 fixed full recordings, both first-choice instruments and the generated clocks matched all 34. The stricter joint check including measured input tempo and meter remains 32/34. The two isolated chords supply no beat interval.
+
 ## [2.10.3] - 2027-01-02
 
 [Open Reference Studio](https://wirelude.vercel.app/#reference) · [Verification and limits](docs/2.10.3.md) · [中文说明](docs/reference-studio.md)

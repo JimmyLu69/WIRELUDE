@@ -7,6 +7,9 @@ import { playedPattern, sourceNotes } from '../src/production.ts'
 import {
   automatic,
   referenceBlend,
+  referenceClock,
+  hasRoleWeights,
+  roleShares,
   unassigned,
   describeReference,
   planar,
@@ -16,7 +19,7 @@ import {
 import { requestSample, MissingTake, sharedDecode, sampleSession } from '../src/sample-stream.ts'
 import { previewScore, previewWindows, seam, startupDebt } from '../src/reference-stream.ts'
 import { chooseVoices, leadOptions, sectionalVoice } from '../src/reference-voices.ts'
-import { harmonicPulse } from '../src/reference-rhythm.ts'
+import { bandPulse, harmonicPulse } from '../src/reference-rhythm.ts'
 import { voiceFamily, unmetered } from '../src/reference-arrange.ts'
 import { writing, phraseRepetition } from '../src/reference-selection.ts'
 import { referenceSketch, openStyle, styleFile, restoreTake } from '../src/reference-sketch.ts'
@@ -39,10 +42,29 @@ test('Bass partials distinguish triple and duple pulses without assuming a tempo
     const hit = harmonicPulse(audio, audio, rate)
     assert.equal(hit?.bpm, bpm)
     assert.equal(hit?.meter, beats + '/4')
+    const cut = audio.subarray(0, rate * 15)
+    assert.equal(harmonicPulse(cut, cut, rate)?.bpm, bpm)
     audio.fill(0, rate * 4)
     assert.equal(harmonicPulse(audio, audio, rate), undefined)
     audio.fill(0)
     assert.equal(harmonicPulse(audio, audio, rate), undefined)
+  }
+})
+
+test('A slow pulse survives half beats and the same pulse with two thirds keeps compound time', () => {
+  const rate = 8000
+  for (const division of [2, 3]) {
+    const pcm = Float32Array.from({ length: 16 * rate }, (_, i) => {
+      const t = (i * division * 80) / (60 * rate)
+      const n = Math.floor(t)
+      const gain = n % division ? 0.31 : (n / division) % 2 ? 0.61 : 1
+      const k = Math.round(((t - n) * rate * 60) / (80 * division))
+      return gain * Math.exp(-k / 88) * (Math.sin(k * 0.1) + Math.sin(k * 0.79) + Math.sin(k * 2.23)) * 0.22
+    })
+    assert.equal(bandPulse(pcm, pcm, rate)?.ternary, division === 3)
+    const profile = describeReference(planar([pcm], rate)).profile
+    assert.equal(profile.bpm, 80)
+    assert.equal(profile.rhythm?.meter, division === 3 ? '6/8' : '4/4')
   }
 })
 
@@ -102,6 +124,72 @@ function band() {
   Object.assign(k.color!, { brilliance: 0.31, lowPulse: 0.29 })
   return [synth, keys, bow]
 }
+test('One attack keeps the project clock without contributing a measured tempo to other references', () => {
+  const a = source('single')
+  const s = a.profile
+  delete s.detail!.phrasing
+  s.activity = 0.01
+  s.energy = [0.8, 0.001, 0, 0, 0, 0, 0, 0]
+  s.rhythm!.certainty = 0
+  const project = demoProject()
+  project.bpm = 92
+  assert.deepEqual(referenceClock(s, project), { bpm: 92, meter: '4/4' })
+  const opening = { bar: 0, beats: 6, unit: 8 as const, bpm: 132 }
+  const song = {
+    ...project,
+    production: { master: [], timeline: { bars: 8, changes: [opening], lanes: [] } },
+  }
+  assert.deepEqual(referenceClock(s, song), { bpm: 88, meter: '6/8' })
+  assert.equal(referenceClock(s).bpm, demoProject().bpm)
+  assert.equal(s.bpm, null)
+  assert.equal(s.rhythm!.certainty, 0)
+  const timed = band()[0]
+  timed.profile.bpm = 145
+  assert.equal(blendReferences([a, timed]).bpm, 145)
+  Object.assign(s.rhythm!, { manualMeter: true, meter: '3/4' })
+  assert.deepEqual(referenceClock(s, song), { bpm: 132, meter: '3/4' })
+  s.bpm = 112
+  assert.deepEqual(referenceClock(s, song), { bpm: 112, meter: '3/4' })
+})
+
+test('An isolated polyphonic attack uses the sounding window, including under stereo fold-down', () => {
+  const s = source('chord').profile
+  const d = s.detail!
+  delete d.phrasing
+  delete d.color
+  delete d.expression
+  const attack = d.backing![0]
+  for (const width of [0, 1]) {
+    Object.assign(d.tone!, { width, body: 0.21 })
+    Object.assign(attack, { bow: 0.32, hammer: 0.23, reed: 0.18, layers: 0.56 })
+    assert.equal(voiceFamily(d), 'bowed')
+    for (const direction of ['balanced', 'sparse', 'driving'] as const) {
+      const v = chooseVoices(s, d, direction, s.rhythm!)
+      assert.deepEqual([v.lead, v.pad], ['strings', 'piano'])
+    }
+    Object.assign(attack, { bow: 0.05, hammer: 0.39, layers: 0.33 })
+    assert.equal(voiceFamily(d), 'keys')
+    assert.equal(chooseVoices(s, d, 'balanced', s.rhythm!).lead, 'feltkeys')
+  }
+  d.harmony.confidence = 0
+  assert.equal(voiceFamily(d), undefined)
+})
+
+test('Sparse arrangements retain a recognized piano while an explicit felt piano still wins', () => {
+  const s = source('keys').profile
+  const d = s.detail!
+  Object.assign(d.tone!, { body: 0.6 })
+  Object.assign(d.expression!, { vibrato: 0, rake: 0, separation: 0.1, slide: 0 })
+  Object.assign(d.color!, { brilliance: 0.32, decay: 0.12, lowPulse: 0.33 })
+  Object.assign(d.palette, { keys: 0.86, sustain: 0.63 })
+  for (const part of d.backing!) Object.assign(part, { hammer: 0.56, bow: 0.12, reed: 0.28, layers: 0.77 })
+  assert.equal(voiceFamily(d), 'keys')
+  for (const dir of ['balanced', 'sparse', 'driving'] as const)
+    assert.equal(chooseVoices(s, d, dir, s.rhythm!).lead, 'piano')
+  d.identity = { parts: { lead: 'feltkeys' } }
+  assert.equal(chooseVoices(s, d, 'sparse', s.rhythm!).lead, 'feltkeys')
+})
+
 test('A soft hammer and sustained backing do not imply a clarinet solo', () => {
   const p = source('soft').profile
   const d = p.detail!
@@ -113,10 +201,16 @@ test('A soft hammer and sustained backing do not imply a clarinet solo', () => {
   for (const part of d.backing!) Object.assign(part, { hammer: 0.6, bow: 0.08, reed: 0.3 })
   const voices = chooseVoices(p, d, 'balanced', p.rhythm!)
   assert.deepEqual([voices.lead, voices.pad], ['feltkeys', 'pad'])
+  Object.assign(d.tone!, { width: 0, body: 0.46 })
+  Object.assign(d.expression!, { vibrato: 0.32 })
+  Object.assign(d.phrasing!, { short: 0.44 })
+  assert.equal(chooseVoices(p, d, 'balanced', p.rhythm!).lead, 'feltkeys')
   for (const part of d.backing!) Object.assign(part, { hammer: 0.05, reed: 0.68 })
   Object.assign(d.color!, { hollow: 0.45 })
   d.palette.winds = 0.4
   assert.equal(voiceFamily(d), 'reed')
+  d.palette.winds = 0.19
+  assert.equal(chooseVoices(p, d, 'balanced', p.rhythm!).lead, 'clarinet')
 })
 
 test('Repeated bow attacks over a pulsed bass distinguish a high solo from synthesis', () => {
@@ -130,6 +224,9 @@ test('Repeated bow attacks over a pulsed bass distinguish a high solo from synth
   d.backing![0].bow = 0.8
   assert.equal(play().lead, 'lead')
   for (const part of d.backing!.slice(1, 6)) part.bow = 0.7
+  assert.deepEqual([play().lead, play().pad], ['violin', 'strings'])
+  d.palette.strings = 0.46
+  d.tone!.width = 0
   assert.deepEqual([play().lead, play().pad], ['violin', 'strings'])
 })
 
@@ -152,6 +249,11 @@ test('Explicit silence leaves unpinned handoffs intact and borrowed phrasing lea
   k.weight = 0
   k.weights = { tone: 0, bass: 0, drums: 0 }
   assert.deepEqual(blendReferences([c, k]), blendReferences([c]))
+  c.weight = 100
+  const handoffs = blendReferences([c, k])
+  c.weights = { tone: 100 }
+  assert.deepEqual(blendReferences([c, k]), handoffs)
+  assert.equal(sectionalVoice(blendReferences([c, k]).detail!, 0), 'winds')
   const borrowed = blendReferences([c, k], { ...automatic, phrasing: k.id })
   assert.deepEqual(borrowed.detail!.expression, k.profile.detail!.expression)
   assert.equal(chooseVoices(borrowed, borrowed.detail!, 'balanced', borrowed.rhythm!).lead, 'strings')
@@ -160,6 +262,26 @@ test('Explicit silence leaves unpinned handoffs intact and borrowed phrasing lea
   const after = blendReferences([s, k], { ...automatic, mix: k.id })
   assert.deepEqual(after.detail!.tone, before.detail!.tone)
   assert.equal(voiceFamily(after.detail!), voiceFamily(before.detail!))
+})
+
+test('A zero on an unused source does not detach child roles from their pinned parent', () => {
+  const [a, b, z] = band()
+  a.weight = 80
+  b.weight = 20
+  z.weight = 0
+  const refs = [a, b, z]
+  const pins = { ...automatic, tone: b.id, groove: b.id, mood: b.id }
+  const expected = blendReferences(refs, pins)
+  for (const role of ['drums', 'bass', 'mix', 'phrasing', 'harmony', 'structure'] as const) {
+    z.weights = { [role]: 0 }
+    assert.equal(hasRoleWeights(refs, pins, role), false)
+    assert.deepEqual(roleShares(refs, pins, role), [0, 1, 0])
+    assert.deepEqual(blendReferences(refs, pins), expected)
+  }
+  z.weights = { drums: 0 }
+  assert.deepEqual(roleShares(refs, { ...pins, groove: z.id }, 'drums'), [0.8, 0.2, 0])
+  z.weights.groove = 100
+  assert.deepEqual(roleShares(refs, automatic, 'drums'), [0.8, 0.2, 0])
 })
 
 test('Reordering fields on reimport cannot split the weight of the same source', () => {
@@ -208,6 +330,30 @@ test('Continuous ostinatos score identically at every pickup in simple and compo
         }
       }
     }
+  }
+})
+
+test('The phase of an isolated intro cannot change a later dense loop score', () => {
+  for (const ticks of [12, 16]) {
+    const score = (shift: number) =>
+      phraseRepetition(
+        [
+          { at: 0, bar: 0, length: 1, pitch: 53 },
+          ...Array.from({ length: 16 }, (_, i) => {
+            const at = 2 * ticks + shift + (Math.floor(i / 2) * ticks) / 2 + 3 * (i % 2)
+            return {
+              at,
+              bar: Math.floor(at / ticks),
+              pitch: 60 + 5 * (i % 2) + (Math.floor(i / 2) % 4),
+              length: 1,
+            }
+          }),
+        ],
+        ticks,
+      )
+    const base = score(0)
+    assert(base > 0.4)
+    for (let shift = 1; shift < ticks; shift++) assert.equal(score(shift), base)
   }
 })
 

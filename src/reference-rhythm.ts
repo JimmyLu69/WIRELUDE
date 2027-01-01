@@ -177,7 +177,9 @@ export function harmonicPulse(x: Float32Array, y: Float32Array, rate: number) {
   const n = 256,
     window = Float64Array.from({ length: n }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n))
   const width = Math.min(800, Math.floor((x.length / 4 - stride * n) / hop))
-  if (width < 370) return
+  // Count the analysis window itself in the minimum duration. At 15 s
+  // four quarters each contain ~368 usable hops plus the FFT window.
+  if (x.length < rate * 15) return
   const band = Math.min(32, Math.floor((220 * n * stride) / rate))
   const input = new Float64Array(n)
   // Sample a second and third phase inside each quarter when there is
@@ -481,7 +483,16 @@ export function bandPulse(x: Float32Array, y: Float32Array, rate: number) {
   if (best.score < 0.13 || best.support.filter((s) => s > 0.09).length < 2) return
   const fast = candidates.find((v) => Math.abs(v.bpm - 2 * best.bpm) <= 2 && v.score > 0.6 * best.score)
   const pick = best.bpm <= 82 && fast ? fast : best
-  return { ...pick, alternate: pick === best ? fast?.bpm : best.bpm, peak: best.score }
+  // At a slow dotted beat the half-beat alias can win in the bass.
+  // Check both thirds independently in at least two frequency bands.
+  const period = (60 * hz) / best.bpm
+  const ternary =
+    bands.filter(
+      (corr, i) =>
+        Math.min(corr(period / 3), corr((2 * period) / 3)) >
+        Math.max(0.5 * best.support[i], 1.2 * corr(period / 2), 0.14),
+    ).length >= 2
+  return { ...pick, alternate: pick === best ? fast?.bpm : best.bpm, peak: best.score, ternary }
 }
 
 export function refinePulse(audio: AudioBuffer, bpm: number) {

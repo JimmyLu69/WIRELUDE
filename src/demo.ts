@@ -1,5 +1,7 @@
 import type { Note, Project, Track } from './types.ts'
 
+export const defaultProjectBpm = 120
+
 // Each row is a bar. Pitched parts use [sixteenth, MIDI pitch, gate, velocity].
 type Phrase = [number, number, number, number][]
 
@@ -216,5 +218,5 @@ export function demoProject(): Project {
       delay: 0.22,
     },
   ]
-  return { version: 1, name: 'Night Signal', key: 'F# min', bpm: 120, tracks }
+  return { version: 1, name: 'Night Signal', key: 'F# min', bpm: defaultProjectBpm, tracks }
 }
