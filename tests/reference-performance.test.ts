@@ -190,6 +190,83 @@ test('Sparse arrangements retain a recognized piano while an explicit felt piano
   assert.equal(chooseVoices(s, d, 'sparse', s.rhythm!).lead, 'feltkeys')
 })
 
+test('An unmeasured hit cannot erase a weaker reference’s swing, subdivision or bass delay', () => {
+  const [beat, hit] = band()
+  hit.weight = 90
+  beat.weight = 10
+  Object.assign(hit.profile.rhythm!, {
+    division: 1,
+    certainty: 0,
+    triplet: 0,
+    swing: 0.5,
+    accents: [0, 0, 0, 0],
+    feel: { offsets: [0, 0, 0, 0], weights: [0, 0, 0, 0], bassDelay: 0 },
+  })
+  Object.assign(beat.profile.rhythm!, {
+    meter: '6/8',
+    certainty: 0.7,
+    division: 3,
+    triplet: 1,
+    swing: 0.6,
+    accents: [1, 0.6, 0.9, 0.4],
+    feel: { offsets: [0, 0, 0, 0], weights: [1, 0.6, 0.5, 0], bassDelay: 0.04 },
+  })
+  const single = blendReferences([beat])
+  const mix = blendReferences([hit, beat])
+  assert.equal(mix.bpm, single.bpm)
+  assert.deepEqual(mix.rhythm, single.rhythm)
+  assert.deepEqual(roleShares([hit, beat], automatic, 'tone'), [0.9, 0.1])
+  const pinned = blendReferences([hit, beat], { ...automatic, drums: hit.id })
+  assert.equal(pinned.rhythm?.division, 1)
+  assert.equal(pinned.rhythm?.triplet, 0)
+})
+
+test('Padding keeps the measured pulse and leaves the silent ends in the form and audition range', () => {
+  const rate = 8000
+  const core = Float32Array.from({ length: 16 * rate }, (_, i) => {
+    const k = i % (rate / 2)
+    return Math.exp(-k / 130) * 0.3 * (Math.sin(k * 0.1) + Math.sin(k * 1.1))
+  })
+  const padded = new Float32Array(40 * rate)
+  padded.set(core, 8 * rate)
+  const original = describeReference(planar([core], rate))
+  const after = describeReference(planar([padded], rate))
+  assert.equal(original.profile.bpm, 120)
+  assert.equal(after.profile.bpm, original.profile.bpm)
+  assert.equal(after.profile.rhythm!.meter, original.profile.rhythm!.meter)
+  assert.equal(after.seconds, 40)
+  assert.deepEqual(after.range, { start: 0, end: 40 })
+  assert(after.cue <= 8 && after.cue + 12 >= 8)
+  assert.equal(after.profile.detail!.form[0].role, 'rest')
+  assert.equal(after.profile.detail!.form.at(-1)!.role, 'rest')
+  assert(after.profile.detail!.form.some((f) => f.role !== 'rest'))
+  assert.equal(after.levels.length, 64)
+})
+
+test('An attack after the middle of an empty bar starts its motif at a valid pitch in every direction', () => {
+  const s = source('late entrance').profile
+  const d = s.detail!
+  delete d.phrasing
+  delete d.expression
+  delete d.color
+  const base = { ...d.form[0], color: 'keys' as const, repeat: -1 }
+  for (const bars of [8, 16, 32] as const) {
+    d.sections = [
+      { ...base, start: 0, role: 'rest', energy: 0 },
+      { ...base, start: 1.75 / bars, role: 'build', energy: 0.7 },
+      { ...base, start: 3 / bars, role: 'rest', energy: 0 },
+    ]
+    for (const direction of ['balanced', 'sparse', 'driving'] as const) {
+      const sketch = referenceSketch(s, 296, direction, bars)
+      const p = applyEdits(demoProject(), sketch.edits)
+      const lead = p.production!.timeline!.lanes.find((l) => l.musicalRole === 'melody')!
+      const notes = sourceNotes(p, lead, lead.clips[0])
+      assert(notes.length && notes.every((n) => Number.isFinite(n.pitch)))
+      assert(notes[0].step >= 16 && notes[0].step < 32)
+    }
+  }
+})
+
 test('A soft hammer and sustained backing do not imply a clarinet solo', () => {
   const p = source('soft').profile
   const d = p.detail!
@@ -357,6 +434,32 @@ test('The phase of an isolated intro cannot change a later dense loop score', ()
   }
 })
 
+test('Sub-step downbeat jitter and gradual drift preserve recurrence without moving played notes', () => {
+  for (const ticks of [12, 16])
+    for (const size of [2, 4, 8, 12]) {
+      const rate = (drift: number, jitter: number) => {
+        const notes = Array.from({ length: 8 }, (_, j) =>
+          Array.from({ length: size }, (_, i) => {
+            const at = 2 * ticks + j * (ticks + drift) + (i * (ticks - 1)) / size + (j % 2 ? jitter : -jitter)
+            return { at, pitch: 60 + ((i * 5) % 8) + (j % 4), bar: Math.floor(at / ticks), length: 0.5 }
+          }),
+        ).flat()
+        const before = notes.map((n) => n.at)
+        const score = phraseRepetition(notes, ticks)
+        assert.deepEqual(
+          notes.map((n) => n.at),
+          before,
+        )
+        return score
+      }
+      const fixed = rate(0, 0)
+      assert(fixed > 0.6)
+      for (const delta of [-0.05, -0.001, 0.001, 0.05]) {
+        assert(Math.abs(rate(0, delta) - fixed) < 0.01)
+        assert(Math.abs(rate(delta, 0) - fixed) < 0.01)
+      }
+    }
+})
 test('Two and three note turns separated by rests survive all bar offsets', () => {
   for (const n of [2, 3]) {
     const score = (shift: number, loops: number) =>

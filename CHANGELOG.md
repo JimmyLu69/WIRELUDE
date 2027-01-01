@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## [2.10.5] - 2027-01-02
+
+[Open Reference Studio](https://wirelude.vercel.app/#reference) · [Verification and limits](docs/2.10.5.md) · [中文说明](docs/reference-studio.md)
+
+Maintenance fixes only. The project format, reference files and 41 MCP tools stay unchanged.
+
+- Fix a missing pitch that could stop a draft when its first phrase entered late in a bar. All 105 arrangements in the focused regression now apply.
+- Keep leading and trailing silence from moving analysis windows while retaining rests and preview positions. Correct a doubled compound beat and instrument changes after splitting stereo channels.
+- Keep unmeasured beats out of weighted accents, swing and subdivisions. Small timing deviations around bar lines no longer hide short repeating phrases.
+- Give Codex a distinct launch configuration per checkout release so a configuration reload can replace a stale MCP process. The doctor now flags a mismatched last client even if a new probe finds all 41 tools.
+- After upgrading, reload the WIRELUDE MCP connection in the client and call `wirelude_read` there. Check that both versions are 2.10.5 and `compatible` is true. Restarting the studio alone leaves existing clients running.
+
 ## [2.10.4] - 2027-01-02
 
 [Open Reference Studio](https://wirelude.vercel.app/#reference) · [Verification and limits](docs/2.10.4.md) · [中文说明](docs/reference-studio.md)

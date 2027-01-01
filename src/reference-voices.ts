@@ -44,7 +44,7 @@ export function ensembleLayers(d: Details) {
     d.identity?.parts.lead ||
     d.tone.sub < 0.1 ||
     p.bass * c.lowPulse < 0.32 ||
-    p.synth < 0.46 ||
+    (p.synth < 0.46 && d.tone.sub < 0.2) ||
     d.harmony.seventh < 0.4
   )
     return
@@ -74,8 +74,11 @@ export function ensembleLayers(d: Details) {
     p.keys > p.synth &&
     articulation > 0.42 &&
     upper.length >= b.length / 2 &&
-    upper.filter((part) => (part.reed ?? 0) > Math.max(0.2, part.bow ?? 0)).length >= 2
-  if (!wind && (p.keys < 0.7 || p.sustain < 0.49)) return
+    (upper.filter((part) => (part.reed ?? 0) > Math.max(0.2, part.bow ?? 0)).length >= 2 ||
+      (articulation > 0.55 &&
+        upper.every((part) => (part.reed ?? 0) > 0.2) &&
+        upper.some((part) => (part.reed ?? 0) > (part.bow ?? 0))))
+  if (!wind && (p.synth < 0.46 || p.keys < 0.7 || p.sustain < 0.49)) return
   const lead: Voice = wind
     ? 'winds'
     : pitched
@@ -121,9 +124,12 @@ function chordParts(d: Details) {
   if (layers < 0.25 || mean('reed') > 0.48) return
   // Separate sustained upper layers from the underlying keyboard attack.
   if (
-    layers > 0.4 &&
-    hammer > 0.1 &&
-    (bow > 0.2 || (bow > 0.1 && mean('sustain') > 0.5 && d.tone.body > 0.15))
+    (layers > 0.4 &&
+      hammer > 0.1 &&
+      (bow > 0.2 || (bow > 0.1 && mean('sustain') > 0.5 && d.tone.body > 0.15))) ||
+    // Boundaries in a decaying chord can split the attack and bow across
+    // windows. Require a separate low layer and evidence for both sounds.
+    (d.tone.sub > 0.2 && d.tone.body > 0.15 && layers > 0.35 && bow > 0.1 && hammer + bow > 0.4)
   )
     return { family: 'bowed', lead: 'strings', pad: 'piano' } as const
   if (hammer > 0.25 && bow < 0.15 && d.tone.body < 0.3)
@@ -189,7 +195,7 @@ function acousticParts(d: Details) {
     return { family: 'zither', lead: 'guzheng', pad: 'feltkeys' } as const
   if (keyEvidence(d) >= 0.77 && d.tone.body > 0.48) return
   const connected =
-    bed > 0.68 &&
+    bed + 0.08 * x.vibrato > 0.68 &&
     layers > 0.55 &&
     p.strings > 0.55 &&
     f.center > 0.54 &&
@@ -224,6 +230,16 @@ function acousticParts(d: Details) {
   }
   // Pedalled keys under a soft, polyphonic bed lack sustained bow
   // movement, even where the overall spectrum looks like strings.
+  if (
+    keyEvidence(d) >= 0.65 &&
+    d.tone.body > 0.55 &&
+    layers > 0.6 &&
+    hammer > 0.4 &&
+    hammer > 2 * bow &&
+    bed > 0.45 &&
+    f.center < 0.54
+  )
+    return { family: 'keys', lead: 'piano', pad: 'feltkeys' } as const
   if (
     p.keys > 0.57 &&
     d.tone.body > 0.4 &&

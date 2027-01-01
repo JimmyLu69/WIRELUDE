@@ -538,6 +538,9 @@ export function phraseRepetition(notes: CellNote[], barTicks = 16) {
   // Keep the actual meter, but measure windows from the first attack.
   // A pickup or a shifted clip must not split identical runs differently
   // in either the short-cell counts or the overlapping five-note windows.
+  // Allow an early downbeat within an eighth of a step (15.6 ms at 120
+  // BPM). Only the grouping is tolerant. Compare the actual onset times.
+  const tolerance = 0.125
   let origin = notes[0].at
   let baseBar = 0
   const events: CellNote[] = []
@@ -545,11 +548,20 @@ export function phraseRepetition(notes: CellNote[], barTicks = 16) {
     const previous = events.at(-1)
     // After a full bar without attacks the pickup no longer sets the phase.
     // Keep the new passage outside the overlapping window of the last one.
-    if (previous && n.at - previous.at > barTicks) {
+    if (previous && n.at - previous.at > barTicks + tolerance) {
       baseBar = previous.bar + 3
       origin = n.at
     }
-    events.push({ ...n, bar: baseBar + Math.floor((n.at - origin + 1e-7) / barTicks) })
+    const offset = n.at - origin
+    const index = Math.floor((offset + tolerance) / barTicks)
+    const bar = baseBar + index
+    if (previous && bar > previous.bar && Math.abs(offset - index * barTicks) <= tolerance) {
+      // Re-anchor once per downbeat so a small consistent drift cannot
+      // accumulate into a spurious change of phrase halfway through a run.
+      origin = n.at
+      baseBar = bar
+    }
+    events.push({ ...n, bar })
   }
   // Track short cells across instruments and bar lines. A single return
   // is allowed. Overused onset grids are weaker evidence than pitches.
@@ -558,7 +570,7 @@ export function phraseRepetition(notes: CellNote[], barTicks = 16) {
   // across two notated bars. For continuous writing keep the metric grid.
   const spans: CellNote[][] = []
   for (const e of events) {
-    if (!spans.length || e.at - spans.at(-1)!.at(-1)!.at > 8) spans.push([])
+    if (!spans.length || e.at - spans.at(-1)!.at(-1)!.at > 8 + tolerance) spans.push([])
     spans.at(-1)!.push(e)
   }
   // A pickup or a final cadence is not evidence against all earlier phrases.
@@ -678,7 +690,8 @@ export function phraseRepetition(notes: CellNote[], barTicks = 16) {
       const left = line.slice(0, 3),
         right = line.slice(2)
       const period = left[2].at - left[0].at
-      if (period <= 8 && right[2].at - right[0].at <= 8) loops += pulseSimilarity(left, right) ** 3
+      if (period <= 8 + tolerance && right[2].at - right[0].at <= 8 + tolerance)
+        loops += pulseSimilarity(left, right) ** 3
     }
   }
   return Math.max(

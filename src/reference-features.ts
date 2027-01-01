@@ -345,19 +345,22 @@ function harmonyStats(data: Data, duration: number, bpm: number | null) {
 export function analyzeDetails(
   view: AudioBuffer,
   duration: number,
-  energy: number[],
+  energyByBin: number[],
   data: Data,
   fp: Fingerprint,
   profile: Profile,
   bpm: number | null,
   levels: number[],
+  layout?: { start: number; span: number },
 ): Details {
   const harmony = harmonyStats(data, duration, bpm)
   const [sub, low, body] = fp.bands.map((b) => b.percent / 100)
   const x = view.getChannelData(0),
     y = view.getChannelData(1)
   const dt = view.duration / 8
-  const raw = energy.map((energy, i) => {
+  const windows = energyByBin.map((_, i) => {
+    const energyAt = layout ? Math.floor(8 * layout.start + (i + 0.5) * layout.span) : i
+    const energy = energyByBin[energyAt]
     const active = energy > 0.023
     const here = (t: number) => t >= dt * i && t < dt * (i + 1)
     const frames = fp.frames.filter((f) => here(f.time))
@@ -392,7 +395,15 @@ export function analyzeDetails(
     const chords = share(partials, (f) => f.pitches.length >= 3)
     return { active, energy, density, bass, bright, space, register, drums, melody, chords }
   })
-  const live = raw.filter((r) => r.active)
+  // Texture and harmonic evidence come from the sounding windows. Map
+  // them back to the file's bins only for structure and passage decisions.
+  const live = windows.filter((r) => r.active)
+  const raw = layout
+    ? energyByBin.map((level, i) => {
+        const j = Math.floor((i + 0.5 - 8 * layout.start) / layout.span)
+        return { ...windows[Math.min(7, Math.max(0, j))], active: level > 0.023, energy: level }
+      })
+    : windows
   const avg = (f: (r: (typeof raw)[number]) => number) => mean(live.map(f))
   const sustain = clamp(
     clamp((14 - profile.crest) / 10) * 0.36 +

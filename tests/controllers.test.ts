@@ -1,6 +1,5 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { setTimeout as wait } from 'node:timers/promises'
 import {
   controllerSpecs,
   createController,
@@ -154,6 +153,10 @@ test('gamepad modulation stays inert before connection, applies dead zone, speed
 })
 
 test('haptic scheduling requires an explicit connection, follows velocity and CV crossing and cancels pending pulses', async (t) => {
+  // When the event loop stalls, both real timers can fire in one tick,
+  // accidentally placing the CV crossing inside the 25 ms debounce.
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 })
+  t.mock.method(performance, 'now', () => Date.now())
   const { pad, calls, tick, resets } = game(t)
   const { ctx, setLevel } = context()
   const n = moduleNode('controlTactileFeedback', { strong: 0.8, weak: 0.4, duration: 50 })
@@ -162,7 +165,8 @@ test('haptic scheduling requires an explicit connection, follows velocity and CV
   assert.equal(calls.length, 0)
   connectPad(n, pad)
   unit.trigger!(0, 0.25, 60, 0.5)
-  await wait(40)
+  t.mock.timers.tick(1)
+  t.mock.timers.tick(39)
   assert.deepEqual(calls, [{ strongMagnitude: 0.4, weakMagnitude: 0.2, duration: 50, startDelay: 0 }])
   setLevel(0.8)
   tick(10)
@@ -170,7 +174,7 @@ test('haptic scheduling requires an explicit connection, follows velocity and CV
   assert.equal(calls.length, 2)
   unit.trigger!(0.035, 0.25, 60, 0.75)
   unit.dispose?.()
-  await wait(65)
+  t.mock.timers.tick(65)
   assert.equal(calls.length, 2)
   assert.ok(resets() > 0)
   disconnectController(n.id)

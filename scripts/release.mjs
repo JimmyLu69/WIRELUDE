@@ -13,6 +13,12 @@ assert.equal(pkg.license, 'GPL-3.0-only')
 assert.match(read('LICENSE'), /GNU GENERAL PUBLIC LICENSE\s+Version 3, 29 June 2007/)
 assert.equal(lock.version, version)
 assert.equal(lock.packages[''].version, version)
+const launch = read('.codex/config.toml').split('[mcp_servers.wirelude]')[1]?.split(/^\[/m)[0]
+assert.equal(
+  launch?.match(/^env\s*=\s*\{\s*WIRELUDE_MCP_RELEASE\s*=\s*"([^"]+)"\s*\}$/m)?.[1],
+  version,
+  'Refresh the Codex MCP launch settings for this release',
+)
 assert.equal(lock.packages[''].license, pkg.license)
 const notes = read('CHANGELOG.md')
 const releases = [...notes.matchAll(/^## \[([^\]]+)\] - (\d{4}-\d\d-\d\d)$/gm)]

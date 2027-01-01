@@ -122,20 +122,25 @@ export function describeReference(
   const range = regionBounds(audio.duration, region)
   const a = Math.round(range.start * sampleRate),
     b = Math.round(range.end * sampleRate)
-  const [x, y] = stereo(audio, a, b)
-  const length = x.length,
-    duration = length / sampleRate
+  const [left, right] = stereo(audio, a, b)
+  const total = left.length
+  let first = total,
+    last = 0
   // Preserve sample positions of the strongest attack for windows that
   // would otherwise contain only silence (e.g. a long fade or ambience).
   const peaks: number[] = []
   const levels = Array.from({ length: 64 }, (_, bin) => {
-    const a = Math.floor((bin * length) / 64),
-      end = Math.floor(((bin + 1) * length) / 64)
+    const a = Math.floor((bin * total) / 64),
+      end = Math.floor(((bin + 1) * total) / 64)
     let sum = 0
     let peak = 0,
       pos = a
     for (let j = a; j < end; j++) {
-      const square = x[j] * x[j] + y[j] * y[j]
+      const square = left[j] * left[j] + right[j] * right[j]
+      if (square > 1e-16) {
+        if (first === total) first = j
+        last = j + 1
+      }
       sum += square
       if (square > peak) {
         peak = square
@@ -147,19 +152,36 @@ export function describeReference(
   })
   const max = Math.max(...levels)
   if (!Number.isFinite(max) || max < 1e-5) throw Error('quiet')
+  // A padded export must not turn a continuous performance into eight
+  // disjoint excerpts. Ignore only digital silence outside the performance.
+  // Keep the complete level envelope and cue in the original timebase.
+  const stride = Math.round(sampleRate / 20)
+  const padding = (n: number) =>
+    last - first >= 8 * sampleRate && n >= sampleRate / 2 ? Math.floor(n / stride) * stride : 0
+  const head = padding(first),
+    tail = padding(total - last)
+  const x = left.subarray(head, total - tail),
+    y = right.subarray(head, total - tail)
+  const length = x.length,
+    duration = length / sampleRate
+  const layout = head || tail ? { start: head / total, span: length / total } : undefined
+  const binAt = (i: number) =>
+    Math.min(7, Math.max(0, Math.floor(((((i + 0.5) * total) / 8 - head) * 8) / length)))
   const slice = Math.min(Math.floor(length / 8), 4 * sampleRate)
   const view = allocate(sampleRate, slice * 8, 2)
   const strength = Math.min(100, 0.13 / max)
   for (let i = 0; i < 8; i++) {
     let start = Math.round(((i + 0.5) * length) / 8 - slice / 2)
     if (duration > 32) {
-      const bins = levels.slice(i * 8, i * 8 + 8)
+      const lo = Math.floor(((head + (i * length) / 8) * 64) / total)
+      const hi = Math.ceil(((head + ((i + 1) * length) / 8) * 64) / total)
+      const bins = levels.slice(lo, hi)
       const loudest = Math.max(...bins)
       if (loudest > 0) {
         let power = 0
         for (let j = start; j < start + slice; j++) power += x[j] * x[j] + y[j] * y[j]
         if (Math.sqrt(power / (2 * slice)) < loudest * 0.15) {
-          const attack = peaks[i * 8 + bins.indexOf(loudest)]
+          const attack = peaks[lo + bins.indexOf(loudest)] - head
           start = Math.max(
             Math.floor((i * length) / 8),
             Math.min(Math.floor(((i + 1) * length) / 8) - slice, attack - Math.floor(slice / 2)),
@@ -282,7 +304,7 @@ export function describeReference(
   // For a weak three-beat accent, require the full-band grid as well
   // as bass attacks before overriding the meter. A short trim can leave
   // fewer than three full-length windows for the offset test below.
-  const confirmation =
+  let confirmation =
     uncertainTriple && bpm && bassGrid?.meter === '4/4' && bassGrid.confidence > 0.46
       ? bandPulse(x, y, sampleRate)
       : undefined
@@ -310,12 +332,21 @@ export function describeReference(
         return harmonicPulse(x.subarray(offset), y.subarray(offset), sampleRate)
       })
       .filter((g) => g && g.meter === '4/4' && Math.abs(2 * g.bpm - pulse) <= 2 && g.confidence > 0.35)
-    if ((same.length >= 2 || straightGrid) && (feel.division !== 3 || feel.certainty < 0.24))
-      bassGrid = {
-        ...bassGrid,
-        bpm,
-        confidence: Math.max(bassGrid.confidence, ...same.map((g) => g!.confidence)),
-      }
+    if ((same.length >= 2 || straightGrid) && (feel.division !== 3 || feel.certainty < 0.24)) {
+      // A dotted pulse can be misread as a half-speed bass. Preserve the
+      // lower candidate for arbitration when both thirds are audible.
+      if (fixed && bassGrid.bpm <= 82 && feel.certainty <= 0.24) confirmation ??= bandPulse(x, y, sampleRate)
+      if (
+        !confirmation?.ternary ||
+        !confirmation.alternate ||
+        Math.abs(confirmation.alternate - bassGrid.bpm) > 2
+      )
+        bassGrid = {
+          ...bassGrid,
+          bpm,
+          confidence: Math.max(bassGrid.confidence, ...same.map((g) => g!.confidence)),
+        }
+    }
   }
   // Short clips can start between beats. Recheck the low-band grid at
   // independent offsets before accepting a competing 4:3 pulse.
@@ -439,9 +470,9 @@ export function describeReference(
         ((Math.abs(low.bpm * 1.5 - prior) <= 2 && feel.certainty <= 0.24) ||
           (vote.ternary &&
             vote.alternate &&
-            Math.abs(vote.alternate - prior) <= 2 &&
-            Math.abs(low.bpm - prior) <= 2 &&
-            rhythm.certainty <= 0.24))
+            Math.abs(vote.alternate - low.bpm) <= 2 &&
+            ((Math.abs(low.bpm - prior) <= 2 && rhythm.certainty <= 0.24) ||
+              (Math.abs(2 * low.bpm - prior) <= 2 && feel.certainty <= 0.24))))
       )
       const candidate = compound ? low!.bpm : vote.bpm
       const corroborated = low && Math.abs(low.bpm - candidate) <= 2
@@ -472,7 +503,8 @@ export function describeReference(
           meter,
           certainty: Math.max(fresh.certainty, Math.min(0.66, vote.score)),
           ...(compound ? { division: 3, triplet: 1 } : {}),
-          alternative: changed && prior ? prior : (vote.alternate ?? null),
+          alternative:
+            changed && prior ? prior : vote.alternate === candidate ? vote.bpm : (vote.alternate ?? null),
         }
       }
     }
@@ -566,10 +598,13 @@ export function describeReference(
     spectrum,
     bpm,
     levels.map((v) => v / max),
+    layout,
   )
-  if (habits) profile.detail.backing = habits.backing
+  const align = <T>(values: T[]) => (layout ? values.map((_, i) => values[binAt(i)]) : values)
+  if (layout) feel.speed = align(feel.speed)
+  if (habits) profile.detail.backing = align(habits.backing)
   if (habits && habits.phrasing.clarity > 0.21) {
-    profile.detail.lines = habits.lines
+    profile.detail.lines = align(habits.lines)
     profile.detail.expression = habits.expression
     profile.detail.phrasing = habits.phrasing
     profile.detail.color = habits.color
@@ -584,10 +619,10 @@ export function describeReference(
       if (family === 'bowed') section.color = sectionalVoice(d, bin) ?? section.color
     }
   }
-  const previewLength = Math.min(length, 12 * sampleRate)
+  const previewLength = Math.min(total, 12 * sampleRate)
   const cue = Math.max(
     0,
-    Math.min(length - previewLength, peaks[levels.indexOf(max)] - Math.floor(previewLength / 3)),
+    Math.min(total - previewLength, peaks[levels.indexOf(max)] - Math.floor(previewLength / 3)),
   )
   return {
     guard: habits?.guard,
@@ -924,12 +959,31 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
           alternative: null,
         }
       : undefined)
-  const timing = drums.list.filter((r) => r.profile.rhythm?.feel?.weights.some(Boolean))
-  const delays = bass.list.filter((r) => r.profile.rhythm?.feel?.bassDelay != null)
+  // Default values from an unmeasured hit are not a straight groove.
+  // Keep its instrument weight, but don't dilute real subdivisions, swing,
+  // accents or bass offsets. A source pinned alone still owns its role.
+  const withPulse = (r: Reference) => {
+    const { bpm, rhythm } = r.profile
+    return (
+      rhythm &&
+      (bpm != null ||
+        rhythm.accents.some(Boolean) ||
+        rhythm.feel?.weights.some(Boolean) ||
+        rhythm.triplet > 0 ||
+        rhythm.swing > 0.5)
+    )
+  }
+  const beats = drums.list.filter(withPulse)
+  const grid = beats.length ? beats : drums.list
+  const timing = grid.filter((r) => r.profile.rhythm?.feel?.weights.some(Boolean))
+  const delays = bass.list.filter(
+    (r) =>
+      r.profile.rhythm?.feel?.bassDelay != null && (withPulse(r) || r.profile.rhythm.feel.bassDelay !== 0),
+  )
   const rhythm = pulse && {
     ...pulse,
     ...(pulse.manualMeter && !groove.pinned && groove.list.length > 1 ? { manualMeter: false } : {}),
-    division: drums.leader.rhythm?.division,
+    division: grid[0].profile.rhythm?.division,
     feel:
       timing.length || delays.length
         ? {
@@ -946,11 +1000,11 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
       0.75,
       Math.max(
         0.5,
-        drums.mean((p) => p.rhythm?.swing ?? 0.5),
+        drums.mean((p) => p.rhythm?.swing ?? 0.5, grid),
       ),
     ),
-    triplet: bound(drums.mean((p) => p.rhythm?.triplet ?? 0)),
-    accents: pulse.accents.map((v, i) => bound(drums.mean((p) => p.rhythm?.accents[i] ?? v))),
+    triplet: bound(drums.mean((p) => p.rhythm?.triplet ?? 0, grid)),
+    accents: pulse.accents.map((v, i) => bound(drums.mean((p) => p.rhythm?.accents[i] ?? v, grid))),
     speed: pulse.speed.map((_, i) =>
       Math.min(
         2,

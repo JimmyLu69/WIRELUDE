@@ -138,6 +138,13 @@ export function arrange(
       ) ?? center
     )
   }
+  // A short pickup can claim the end of an otherwise silent bar. Use
+  // the same overlap rule for motif offsets and reprises as for playback.
+  // Rounding to the next bar here used to index the motif at -1.
+  const firstBar = (passage: NonNullable<typeof spans>[number]) => {
+    const bar = Math.floor(passage.start * bars)
+    return spanAt(bar) === passage ? bar : Math.min(bar + 1, bars - 1)
+  }
   const leadEvidence = spans?.some((s) => s.melody > 0.16)
   const colors = spans?.map((s) => s.color) ?? []
   const pulse = compound ? 6 : 4
@@ -335,15 +342,10 @@ export function arrange(
         : (r.feel?.bassDelay ?? 0)
     const lift = express(backing?.swell)
     const ref = section.repeat >= 0 ? section.repeat : span ? spans!.indexOf(span) : index
-    const inSection = span ? bar - Math.max(0, Math.ceil(span.start * bars - 0.5)) : bar % (bars / 8)
+    const inSection = span ? bar - firstBar(span) : bar % (bars / 8)
     // Repeat indices belong to the selected section map. A free solo can
     // use the eight-part form even when shorter passages were detected.
-    const repeatStart =
-      section.repeat < 0
-        ? undefined
-        : span
-          ? Math.max(0, Math.ceil(spans![ref].start * bars - 0.5))
-          : (ref * bars) / 8
+    const repeatStart = section.repeat < 0 ? undefined : span ? firstBar(spans![ref]) : (ref * bars) / 8
     const motif = themes[ref % 4]
     const random = rand(ref * 4 + inSection, 2),
       drum = rand(recalled ? ref : bar, 3),

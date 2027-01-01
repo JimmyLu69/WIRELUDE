@@ -33,10 +33,15 @@ try {
     'branch',
     'keep',
   ].filter((name) => !tools.some((t) => t.name === 'wirelude_' + name))
+  // A fresh stdio probe can succeed while the last client to read the studio
+  // still has an older process with the exact same tool count.
+  const last = host?.lastMcp
+  const stale = last && (last.version !== host.version || last.tools !== host.tools)
   const ok =
     host?.version === version &&
     server?.version === version &&
     host.tools === tools.length &&
+    !stale &&
     !missing.length &&
     (!visible || Number(visible) === tools.length)
   console.log(
@@ -56,7 +61,9 @@ try {
     console.error(
       !host || host.version !== version
         ? 'Start or restart the studio from this checkout.'
-        : 'Reconnect the wirelude MCP server and refresh the tool list in the client.',
+        : stale
+          ? 'Reconnect the client that last read the studio. Run wirelude_read in that client and check connection.compatible.'
+          : 'Reconnect the wirelude MCP server and refresh the tool list in the client.',
     )
     process.exitCode = 1
   }
