@@ -267,22 +267,25 @@ server.registerTool(
   },
   async ({ revision, preview, game }, extra) => {
     const progressToken = extra._meta?.progressToken
-    return reply(
-      await (
-        await import('./render.ts')
-      ).bounce(revision, preview, {
-        game,
-        progress: (progress, message) => {
-          if (progressToken != null)
-            void extra
-              .sendNotification({
-                method: 'notifications/progress',
-                params: { progressToken, progress, total: 100, message },
-              })
-              .catch(() => {})
-        },
-      }),
-    )
+    let sent = Promise.resolve()
+    const result = await (
+      await import('./render.ts')
+    ).bounce(revision, preview, {
+      game,
+      progress: (progress, message) => {
+        if (progressToken == null) return
+        sent = sent
+          .then(() =>
+            extra.sendNotification({
+              method: 'notifications/progress',
+              params: { progressToken, progress, total: 100, message },
+            }),
+          )
+          .catch(() => {})
+      },
+    })
+    await sent
+    return reply(result)
   },
 )
 

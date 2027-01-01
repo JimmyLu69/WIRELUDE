@@ -13,16 +13,28 @@ button{background:#2854c4;color:white;cursor:pointer}output{display:block;white-
 </style>
 <small>WIRELUDE / REFERENCE STUDIO</small>
 <h1>哪一版更接近参考片段？</h1>
-<p>六组合成练习，每段 3 秒。先听参考，再比较 A、B。每组顺序独立随机，分开判断律动、配器、风格接近程度、旋律差异和音乐性。旋律差异一栏选与参考旋律差别更大的一版。听不清时请选无法判断。请从低音量开始。选择只保留在本页，全部完成后可保存结果。</p>
+<p>从低音量开始，先听参考，再听随机排列的 A、B。逐项打 1–5 分，5 表示风格非常接近、旋律明显不同或音乐性很好。无法判断时选「不确定」。每个版本只有风格和旋律差异都达到 4 分才算通过。所有内容只保留在本机。</p>
 <form><main></main><button>查看结果</button></form><output></output>
 <script>
 const rounds=/*ROUNDS*/[]
 const titles=['爵士','电子','摇滚','交响','Lo-fi','游戏配乐']
-const dimensions=['律动','配器','整体风格','旋律差异','音乐性']
+const dimensions=['整体风格','旋律差异','音乐性']
+const score=(index,version)=>'<section>'+dimensions.map((d,k)=>'<label>'+version+' · '+d+'<select required name="v'+index+version+k+'"><option value="">请选择</option>'+[1,2,3,4,5].map(n=>'<option>'+n+'</option>').join('')+'<option value="skip">不确定</option></select></label>').join('')+'</section>'
 const main=document.querySelector('main')
 rounds.forEach((r,i)=>{
  const article=document.createElement('article')
- article.innerHTML='<h2>'+String(i+1).padStart(2,'0')+'　'+titles[i]+'</h2><section>'+['参考','A','B'].map((s,j)=>'<label>'+s+'<audio controls preload="none" src="data:audio/wav;base64,'+r.audio[j]+'"></audio></label>').join('')+'</section><section>'+dimensions.map(d=>'<label>'+d+'<select required><option value="">请选择</option><option>A</option><option>B</option><option>接近</option><option>都不像</option><option>无法判断</option></select></label>').join('')+'</section>'
+ const title=document.createElement('h2')
+ title.textContent=String(i+1).padStart(2,'0')+'　'+(r.title||titles[i])
+ article.append(title)
+ const audios=document.createElement('section')
+ r.audio.forEach((data,j)=>{
+   const label=document.createElement('label'), player=document.createElement('audio')
+   label.textContent=j>=r.audio.length-2?['A','B'][j-r.audio.length+2]:'参考 '+(j+1)
+   player.controls=true;player.preload='none';player.src='data:audio/wav;base64,'+data
+   label.append(player);audios.append(label)
+ })
+ article.append(audios)
+ article.insertAdjacentHTML('beforeend',score(i,'A')+score(i,'B'))
  main.append(article)
 })
 const players=[...document.querySelectorAll('audio')]
@@ -31,12 +43,19 @@ let url
 document.querySelector('form').onsubmit=e=>{
  e.preventDefault()
  const out=document.querySelector('output')
- const votes=[...main.children].map((el,i)=>{
+ const votes=[...main.children].flatMap((el,i)=>{
   const {id,order}=rounds[i]
-  const ratings=Object.fromEntries([...el.querySelectorAll('select')].map((s,j)=>[dimensions[j],order[s.selectedIndex-1]??s.value]))
-  return {id,order,ratings}
+  return order.map((version,k)=>{
+   const scores=[...el.querySelectorAll('select')].slice(k*3,k*3+3).map(s=>s.value==='skip'?null:Number(s.value))
+   return {id,version,side:k?'B':'A',style:scores[0],difference:scores[1],musicality:scores[2],pass:scores[0]>=4&&scores[1]>=4}
+  })
  })
- out.innerText=votes.map(({order},i)=>titles[i]+'　A '+order[0]+'　B '+order[1]).join('\n')+'\n'
+ const list=[...new Set(votes.map(v=>v.version))].map(version=>{
+  const rows=votes.filter(v=>v.version===version)
+  const pass=rows.filter(v=>v.pass).length
+  return version+'　'+pass+' / '+rows.length+' 组同时达标（'+Math.round(pass*100/rows.length)+'%）'
+ })
+ out.innerText=list.join('\n')+'\n'+rounds.map(({title,order},i)=>(title||titles[i])+'　A '+order[0]+'　B '+order[1]).join('\n')+'\n'
  if(url)URL.revokeObjectURL(url)
  const save=document.createElement('a')
  save.download='reference-ratings.json'

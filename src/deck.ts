@@ -91,24 +91,37 @@ export class LoopBank {
   get elapsed() {
     return this.duration ? Math.max(0, this.now - this.anchor) % this.duration : 0
   }
-  start(buffers: AudioBuffer[], gains: number[]) {
+  start(buffers: AudioBuffer[], gains: number[], repeat?: { buffers: AudioBuffer[]; start: number }) {
     if (!buffers.length || buffers.some((b) => b.length !== buffers[0].length))
       throw Error('Loop lengths differ')
     if (!this.active) return
     this.duration = buffers[0].duration
     this.anchor = this.now + 0.07
-    for (const b of buffers) this.attach(b, this.anchor)
+    for (const [i, b] of buffers.entries()) this.attach(b, this.anchor, repeat?.buffers[i], repeat?.start)
     this.mix(gains, this.anchor)
   }
-  private attach(buffer: AudioBuffer, time: number) {
+  private attach(buffer: AudioBuffer, time: number, repeat?: AudioBuffer, start = 0) {
     const { ctx, out } = this.bus,
       node = ctx.createBufferSource(),
       fader = ctx.createGain()
-    node.buffer = buffer
+    node.buffer = repeat ?? buffer
     node.loop = true
+    if (repeat) {
+      const first = ctx.createBufferSource()
+      first.buffer = buffer
+      first.connect(fader)
+      first.start(time)
+      this.bus.sources.add(first)
+      first.onended = () => {
+        this.bus.sources.delete(first)
+        first.disconnect()
+      }
+      node.loopStart = start
+    }
     fader.gain.value = 0
     node.connect(fader).connect(out)
-    node.start(time, Math.max(0, time - this.anchor) % this.duration)
+    if (repeat) node.start(time + this.duration, start)
+    else node.start(time, Math.max(0, time - this.anchor) % this.duration)
     this.bus.sources.add(node)
     node.onended = () => {
       this.bus.sources.delete(node)

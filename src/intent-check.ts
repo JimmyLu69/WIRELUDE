@@ -29,6 +29,11 @@ export function auditWords(p: Project, raw: string, rows: ReturnType<typeof note
     )
       continue
     if (/drum|kick|hat|bass|lead|melody|pad|snare|鼓|贝斯|镲|提琴|钢琴|旋律|铺底|@\[/i.test(s)) continue
+    const count = s.match(/(前|后|最后|最後)\s*([\d一二两三四五六七八九十]+)\s*小[节節]/)
+    if (count) {
+      const n = toInt(count[2])
+      if (n > 0 && n <= bars) for (let j = 0; j < n; j++) blocked.add(count[1] === '前' ? j + 1 : bars - j)
+    }
     const rel = s.match(
       /\b(before|after)\s+bar\s+([a-z]+|\d+)\b|第\s*(\d+|[一二三四五六七八九十两兩])\s*小[节節]之?([前后後])/i,
     )
@@ -48,7 +53,7 @@ export function auditWords(p: Project, raw: string, rows: ReturnType<typeof note
   if (
     m &&
     mentions.length === 1 &&
-    !/副歌|主歌|桥段|chorus|verse|bridge|then\b|然后|[。；;\n]|whole|entire|整首|全曲|保护|不动|不要|keep|protect|preserve|leave/i.test(
+    !/副歌|主歌|桥段|chorus|verse|bridge|then\b|然后|[。；;\n]|whole|entire|整首|全曲|保护|不动|不要|别动|別動|别改|不改|保留|保持原样|不许改|keep|protect|preserve|leave/i.test(
       raw,
     )
   ) {

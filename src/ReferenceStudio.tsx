@@ -84,6 +84,7 @@ function Score({
   const q = after.quality
   const controls: Record<Correction, string> = {
     candidate: w('Alternate take', '备选版本'),
+    pocket: w('Bass timing', '贝斯落点'),
     bass: w('Bass level', '低音音量'),
     width: w('Width', '声场'),
     bright: w('EQ', '均衡'),
@@ -119,6 +120,12 @@ function Score({
         {w('Musicality', '音乐性')} {q.musicality ?? '—'}
       </small>
       <small>
+        {w('Drums', '鼓组')} {q.ensemble.drums ?? '—'} · {w('Bass', '贝斯')} {q.ensemble.bass ?? '—'} ·{' '}
+        {w('Lead', '主音')} {q.ensemble.lead ?? '—'} · {labels.harmony} {q.ensemble.harmony ?? '—'} ·{' '}
+        {labels.dynamics} {q.ensemble.dynamics ?? '—'}
+      </small>
+      <small>
+        {w('Notes screened', '查重音符覆盖率')} {q.references ? q.voiceCoverage + '%' : '—'} ·{' '}
         {w('Evidence coverage', '可比覆盖率')} {q.coverage}% · {w('Analysis confidence', '分析置信度')}{' '}
         {q.confidence}%
       </small>
@@ -1130,6 +1137,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                                 sparse: originals[1].repairs,
                                 driving: originals[2].repairs,
                               },
+                              originals.some((t) => t.repairBacking),
                             ),
                           ],
                           {

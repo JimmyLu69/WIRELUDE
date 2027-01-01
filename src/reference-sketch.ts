@@ -20,6 +20,7 @@ const savedStyle = z
     bars: z.union([z.literal(8), z.literal(16), z.literal(32)]),
     seed: seedNumber,
     variants: variants.optional(),
+    repairBacking: z.boolean().optional(),
     repairs: z.object({ balanced: seedNumber, sparse: seedNumber, driving: seedNumber }).strict().optional(),
     profile: z
       .object({
@@ -53,12 +54,16 @@ export function styleFile(
   seed: number,
   alternate?: z.infer<typeof variants>,
   repairs?: Record<Direction, number>,
+  // Multi-direction selectors repair accompanying voices on long takes.
+  // Old files and single hand-authored masks retain lead-only repairs.
+  repairBacking = !!alternate && bars >= 16,
 ) {
   return JSON.stringify(
     savedStyle.parse({
       format: profile.detail ? 'wirelude-style-2' : 'wirelude-style-1',
       profile,
       bars,
+      ...(repairBacking && repairs && Object.values(repairs).some(Boolean) ? { repairBacking: true } : {}),
       repairs: repairs && Object.values(repairs).some(Boolean) ? repairs : undefined,
       seed,
       ...(alternate && (alternate.driving !== seed || alternate.sparse !== seed)
@@ -78,7 +83,14 @@ export function openStyle(text: string) {
 
 export function restoreTake(file: ReturnType<typeof openStyle>, direction: Direction) {
   const seed = direction === 'balanced' ? file.seed : (file.variants?.[direction] ?? file.seed)
-  return referenceSketch(file.profile, seed, direction, file.bars, file.repairs?.[direction])
+  return referenceSketch(
+    file.profile,
+    seed,
+    direction,
+    file.bars,
+    file.repairs?.[direction],
+    file.repairBacking,
+  )
 }
 
 // Composition starts from a seed and aggregate measurements. There is no
@@ -91,10 +103,11 @@ export function referenceSketch(
   direction: Direction,
   bars: SketchLength = 8,
   repairs = 0,
+  repairBacking = false,
 ) {
   if (!songLengths.includes(bars)) throw Error('Invalid sketch length')
   if (style.detail && style.rhythm)
-    return arrange(style, style.detail, style.rhythm, seed, direction, bars, repairs)
+    return arrange(style, style.detail, style.rhythm, seed, direction, bars, repairs, repairBacking)
   const sparse = direction === 'sparse',
     driving = direction === 'driving'
   let state = (seed ^ (sparse ? 0x3ef1 : driving ? 0x51f7 : 0x24a9)) >>> 0
@@ -278,5 +291,17 @@ export function referenceSketch(
       },
     },
   })
-  return { edits, instruments, bpm, key, direction, notes, bars, phrases, seed, repairs: 0 }
+  return {
+    edits,
+    instruments,
+    bpm,
+    key,
+    direction,
+    notes,
+    bars,
+    phrases,
+    seed,
+    repairs: 0,
+    repairBacking: false,
+  }
 }

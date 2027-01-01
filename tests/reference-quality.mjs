@@ -28,7 +28,7 @@ try {
       const flip = randomInt(2)
       rounds.push({
         id: name,
-        order: flip ? ['2.9', 'legacy'] : ['legacy', '2.9'],
+        order: flip ? ['2.9.3', 'legacy'] : ['legacy', '2.9.3'],
         audio: flip ? [clips[0], clips[2], clips[1]] : clips,
       })
     }

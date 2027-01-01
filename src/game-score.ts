@@ -1,7 +1,7 @@
 import { melodyChoice, resolvePart } from './melodic-role.ts'
 import { conductor } from './conductor.ts'
 import { grid, parallelMap } from './deck.ts'
-import { renderSong, PatternCache } from './song-render.ts'
+import { renderSong, PatternCache, ExportStrips } from './song-render.ts'
 import { initialSong, audibleLanes } from './production.ts'
 import { wave } from './stemExport.ts'
 import { stemZip } from './Recorder.tsx'
@@ -132,7 +132,11 @@ export function gameLayout(p: Project, endBar?: number) {
   // A single current-mix clip has no independent return taps. Split at its
   // four source inputs, retaining clip-local overrides, mute and solo state.
   const solo = p.tracks.some((t) => t.solo)
-  const source = audibleLanes(timeline.lanes)
+  // Trim first. Keep silent full-song slots and frozen audio, and leave
+  // control lanes in the render graph even when omitted from the files.
+  const source = audibleLanes(timeline.lanes).filter(
+    (l) => bars === original.bars || l.frozen || l.clips.length,
+  )
   if (source.length > 16 || !source.length) throw Error('Choose 1–16 audible layers')
   const layers = source.flatMap((l) => {
     if (l.source === 'mix') {
@@ -209,6 +213,7 @@ export async function gameLayers(p: Project, options: GameOptions = {}) {
   const loopStartFrame = Math.round(plan.bars[introBars] * 48000)
   let done = 0
   const cache = new PatternCache()
+  const exportStrips = options.processed && layers.length > 1 ? new ExportStrips(timeline.lanes) : undefined
   const repeats: AudioBuffer[] = []
   const frames = Math.round(plan.duration * 48000)
   const stream = options.archive && layers.length * plan.duration * (introBars ? 2 : 1) > 640
@@ -272,7 +277,7 @@ export async function gameLayers(p: Project, options: GameOptions = {}) {
             master: options.processed ? (p.production?.master ?? []) : [],
           },
         },
-        { lane: options.processed ? undefined : lane.id, patternCache: cache, tailSeconds },
+        { lane: options.processed ? undefined : lane.id, patternCache: cache, exportStrips, tailSeconds },
       )
       options.progress?.(++done, layers.length)
       const end = Math.round(plan.duration * raw.sampleRate)
@@ -387,6 +392,8 @@ export function gameFiles(
       : {}),
     tailSeconds: pack.tailSeconds,
     gain: pack.gain,
+    monitorGainApplied: false,
+    gainAppliedToFiles: true,
     signalPath: pack.signalPath,
     processed: pack.processed,
     cues,

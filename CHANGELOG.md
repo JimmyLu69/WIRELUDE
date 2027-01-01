@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## [2.9.3] - 2027-01-01
+
+**Reference Studio · New themes, steadier instrumentation and faster layer exports** · [Try it](https://wirelude.vercel.app/#reference) · [Results and limitations](docs/2.9.3.md) · [中文指南](docs/reference-studio.md)
+
+- Pin the instruments from one reference while borrowing articulation from another. Check ambiguous tempos against multiple passages. Write new motifs with variations, chord voicings and section-specific drum and bass timing.
+- Listen & refine compares up to three passages and reports drums, bass, lead, harmony and dynamics separately. Portable styles remember local backing repairs on long selections.
+- Follow individual voices in chords, staggered entries and handoffs across tracks. Show comparison coverage and withhold the independence score when evidence is insufficient. Short or obscured matches can still be missed.
+- Respect negation, protected bars and scoped drum auditions in Chinese instructions. Stop for clarification when a time limit cannot be located.
+- Count active layers after trimming. Reuse processed tracks within one export while recomputing dependent buses and the master. Layer previews follow the chosen intro, loop end and tail. MCP exports report 100% after the writer and renderer close.
+- In a local 83-second, nine-layer test, processed rendering fell from 104.1 to 38.4 seconds before ZIP creation. The frozen six-group mean rose from 85.44 to 85.58. These are machine measurements. The listening panel now scores stylistic fit and melodic difference independently.
+
 ## [2.9.2] - 2027-01-01
 
 **Reference Studio · Phrasing and instrument character** · [Try it](https://wirelude.vercel.app/#reference) · [Measurements and limitations](docs/2.9.2.md) · [中文指南](docs/reference-studio.md)
@@ -467,6 +478,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.9.3]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.3
 [2.9.2]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.2
 [2.9.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.1
 [2.9.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.0

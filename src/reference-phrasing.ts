@@ -31,6 +31,14 @@ export const backingSchema = z
     texture: ratio.optional(),
     reply: ratio.optional(),
     shuffle: ratio.optional(),
+    // Per-region statistics. 0.5 is neutral timing or energy slope.
+    bassLag: ratio.optional(),
+    lowGate: ratio.optional(),
+    kitAccent: ratio.optional(),
+    airGate: ratio.optional(),
+    spread: ratio.optional(),
+    swell: ratio.optional(),
+    breath: ratio.optional(),
   })
   .strict()
 export const expressionSchema = z
@@ -232,8 +240,47 @@ function accompaniment(group: Observation[], dt: number, bpm: number | null, lev
       y += Math.sin(phase) * w
     }
   const phase = Math.atan2(y, x) / tau
+  // Compare low attacks with their nearest bright transient, retaining a
+  // robust median only. Do not encode the beat-by-beat onset sequence.
+  const lags = attacks
+    .flatMap((t) => {
+      let closest = Infinity
+      for (const c of clicks) if (Math.abs(c - t) < Math.abs(closest)) closest = t - c
+      return Math.abs(closest) * dt < Math.min(0.075, period * 0.13) ? [(closest * dt) / period] : []
+    })
+    .sort((a, b) => a - b)
+  const decay = (series: number[], hits: number[]) => {
+    const jump = Math.max(1, Math.round(Math.min(0.14, period * 0.28) / dt))
+    const values = hits.flatMap((i) =>
+      series[i] > 0 && i + jump < series.length ? [unit(series[i + jump] / series[i])] : [],
+    )
+    return values.length > 2 ? mean(values) : undefined
+  }
+  const bright = clicks.map((i) => air[i]).sort((a, b) => a - b)
+  const lowGate = decay(bottom, attacks)
+  const airGate = decay(
+    group.map((f) => f.high),
+    clicks,
+  )
+  const third = Math.max(1, Math.floor(group.length / 3))
+  const power = (f: Observation[]) => mean(f.map((v) => v.level))
+  const opening = power(group.slice(0, third)),
+    closing = power(group.slice(-third))
+  const chordal = live.filter((f) => f.voices >= 2 && f.top > f.midi)
+  const clear = group.filter((f) => f.a > level * 0.1 && f.clarity > 0.1)
   const levels = live.map((f) => f.level).sort((a, b) => a - b)
   return {
+    bassLag: bpm && lags.length >= 3 ? unit(0.5 + quantile(lags, 0.5) * 4) : undefined,
+    lowGate,
+    airGate,
+    kitAccent:
+      bright.length >= 4 ? unit(1 - quantile(bright, 0.25) / (quantile(bright, 0.9) || 1)) : undefined,
+    spread: chordal.length >= 4 ? mean(chordal.map((f) => unit((f.top - f.midi) / 24))) : undefined,
+    swell:
+      opening + closing > level * 0.08
+        ? unit(0.5 + (0.5 * (closing - opening)) / (closing + opening))
+        : undefined,
+    breath: clear.length >= 6 ? unit(1 - clear.length / group.length) : undefined,
     kit: unit(clicks.length / Math.max(1, beats * 3)),
     lock: mean(attacks.map((t) => +clicks.some((c) => Math.abs(t - c) <= 2))),
     texture: mean(live.map((f) => unit((f.voices - 1) / 2) * (1 - f.clarity))),

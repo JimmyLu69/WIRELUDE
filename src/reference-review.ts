@@ -11,7 +11,9 @@ import { openStyle, referenceSketch, restoreTake, type Direction } from './refer
 import { mean } from './reference-rhythm.ts'
 import type { Project } from './types.ts'
 
-type Sketch = ReturnType<typeof referenceSketch> & { alternatives?: { seed: number; repairs: number }[] }
+type Sketch = ReturnType<typeof referenceSketch> & {
+  alternatives?: { seed: number; repairs: number; repairBacking?: boolean }[]
+}
 const similarity = (errors: number[]) => Math.round(100 * (1 - bound(mean(errors.map(Math.abs)))))
 type Axis = 'rhythm' | 'harmony' | 'tone' | 'structure' | 'dynamics' | 'mix'
 const gap = (a: number[], b: number[]) => mean(a.map((v, i) => Math.abs(v - b[i])))
@@ -270,6 +272,28 @@ function excerpt(project: Project, style: Style, center: number, seconds: number
     start: start / rate,
   }
 }
+// Independently compare the playing of each part on matched audio
+// excerpts. Missing measurements are unknown, not a perfect match.
+export function ensembleMatch(target: Style, heard: Style) {
+  type Feature = keyof NonNullable<NonNullable<Style['detail']>['backing']>[number]
+  function role(keys: Feature[]) {
+    const distances: number[] = []
+    for (let i = 0; i < 8; i++)
+      for (const k of keys) {
+        const a = target.detail?.backing?.[i]?.[k],
+          b = heard.detail?.backing?.[i]?.[k]
+        if (a != null && b != null) distances.push(Math.abs(a - b))
+      }
+    return distances.length ? similarity(distances) : null
+  }
+  return {
+    drums: role(['kit', 'kitAccent', 'airGate', 'shuffle']),
+    bass: role(['bassMotion', 'bassLag', 'lowGate', 'offbeat', 'lock', 'pulse']),
+    lead: role(['breath', 'reply']),
+    harmony: role(['texture', 'layers', 'sustain', 'spread']),
+    dynamics: role(['swell']),
+  }
+}
 export function passages(project: Project, style: Style) {
   const loud = style.energy.indexOf(Math.max(...style.energy))
   const other = style.energy
@@ -283,6 +307,23 @@ export function passages(project: Project, style: Style) {
       3,
       Math.min(9, ((beats + 0.5) * 60) / ((style.bpm ?? project.bpm) * (style.rhythm?.speed[i] ?? 1))),
     )
+  }
+  if (project.production!.timeline!.bars >= 16) {
+    const active = style.energy.flatMap((e, i) =>
+      e > 0.09 && style.detail?.form[i].role !== 'rest' ? [i] : [],
+    )
+    const reprise = active.findLast(
+      (i) => (style.detail?.form[i].repeat ?? -1) >= 0 || style.detail?.form[i].role === 'return',
+    )
+    const sections: ReturnType<typeof excerpt>[] = []
+    for (const i of new Set([loud, active[0], reprise ?? active.at(-1), other?.i])) {
+      if (i == null) continue
+      const cut = excerpt(project, style, i, duration(i))
+      if (sections.every((x) => cut.start + cut.seconds <= x.start || x.start + x.seconds <= cut.start))
+        sections.push(cut)
+      if (sections.length === 3) break
+    }
+    if (sections.length > 1) return sections
   }
   if (other && style.energy[loud] - other.v > 0.19) {
     const a = excerpt(project, style, loud, duration(loud)),
@@ -388,6 +429,7 @@ export function inspectScore(p: Project, target: Style) {
   }
 }
 const changes = [
+  'pocket',
   'harmony',
   'melody',
   'orchestration',
@@ -403,6 +445,16 @@ type Move = Exclude<Correction, 'headroom' | 'candidate'>
 export function discrepancy(k: Move, target: Style, measured: Style) {
   const a = target.detail,
     b = measured.detail
+  if (k === 'pocket') {
+    const errors =
+      a?.backing?.flatMap((v, i) => {
+        const y = b?.backing?.[i]
+        return v.bassLag != null && y?.bassLag != null && (v.lock ?? 0) > 0.3 && (y.lock ?? 0) > 0.3
+          ? [v.bassLag - y.bassLag]
+          : []
+      }) ?? []
+    return errors.length >= 3 ? mean(errors) : 0
+  }
   if (k === 'harmony')
     return a && b && a.harmony.confidence > 0.18 ? a.harmony.seventh - b.harmony.seventh : 0
   if (k === 'melody')
@@ -414,7 +466,7 @@ export function correction(k: Move, windows: { target: Style; measured: Style }[
   const values = windows.map((w) => discrepancy(k, w.target, w.measured))
   const opposite = values.some((v) => v > 0.035) && values.some((v) => v < -0.035)
   if (opposite) {
-    if (!['harmony', 'melody', 'activity'].includes(k)) return { kind: k, delta: 0 }
+    if (!['harmony', 'melody', 'activity', 'pocket'].includes(k)) return { kind: k, delta: 0 }
     const local = values.findIndex((v) => Math.abs(v) === Math.max(...values.map(Math.abs)))
     return { kind: k, delta: values[local], local }
   }
@@ -431,6 +483,28 @@ export function adjust(
   const prod = result.edits.find((e) => e.op === 'production')!.value!
   const lanes = prod.timeline!.lanes
   const size = Math.max(-1, Math.min(1, delta * 1.6))
+  if (kind === 'pocket') {
+    const clock = conductor(prod.timeline!, sketch.bpm)
+    const low = lanes.find((l) => l.from === 'bass')!
+    for (const [i, c] of low.clips.entries()) {
+      const line = c.localNotes ? c.notes : sketch.phrases[i].bass
+      c.notes = line.map((n, j) => {
+        const bar = clock.markers[clock.barAt(c.at + n.step)]
+        if (
+          region &&
+          (clock.at(bar.start) >= region.start + region.seconds || clock.at(bar.end) <= region.start)
+        )
+          return n
+        const left = Math.max(bar.start - c.at, j ? line[j - 1].step + 0.02 : 0)
+        const right = Math.min(bar.end - c.at - 0.1, (line[j + 1]?.step ?? c.length) - 0.02)
+        if (left > right) return n
+        const step = Math.max(left, Math.min(right, n.step + size * 0.22))
+        return { ...n, step, length: Math.min(n.length, bar.end - c.at - step) }
+      })
+      c.localNotes = true
+    }
+    return result
+  }
   if (kind === 'harmony' && target.detail) {
     // Color the sounding voicing in place. Never reroll the progression,
     // displace a bass anchor, or add a semitone against a sustained voice.
@@ -501,7 +575,7 @@ export function adjust(
     }
     const dir =
       kind === 'orchestration' || kind === 'activity' ? (size > 0 ? 'driving' : 'sparse') : sketch.direction
-    const next = referenceSketch(profile, sketch.seed, dir, sketch.bars, sketch.repairs)
+    const next = referenceSketch(profile, sketch.seed, dir, sketch.bars, sketch.repairs, sketch.repairBacking)
     const other = next.edits.find((e) => e.op === 'production')!.value!.timeline!.lanes
     if (kind === 'orchestration') {
       lanes.splice(4, lanes.length - 4, ...other.slice(4))
@@ -621,12 +695,21 @@ export async function refineReference(
     const confidence = Math.round(mean(windows.map((w) => w.confidence)))
     const raw = Number((0.7 * arrangement + 0.3 * mix).toFixed(2))
     const score = Number(((raw * coverage) / 100).toFixed(2))
-    const { independence, compared, shared } = screen(take, guards)
+    const { independence, compared, shared, coverage: voiceCoverage } = screen(take, guards)
+    const roles = windows.map((w) => ensembleMatch(w.target, w.measured))
+    const ensemble = Object.fromEntries(
+      Object.keys(roles[0]).map((key) => {
+        const values = roles.flatMap((r) => r[key as keyof typeof r] ?? [])
+        return [key, values.length ? Math.round(mean(values)) : null]
+      }),
+    ) as ReturnType<typeof ensembleMatch>
     const { musicality } = writing(take, target)
     const quality = {
       style: Number(mean(windows.map((w) => w.score)).toFixed(2)),
       rawStyle: Number(mean(windows.map((w) => w.raw)).toFixed(2)),
       independence,
+      ensemble,
+      voiceCoverage,
       musicality,
       coverage,
       confidence,
@@ -673,6 +756,11 @@ export async function refineReference(
     })
     const kept =
       tested.report.scorecard.meterMatches &&
+      (Object.keys(quality.ensemble) as (keyof typeof quality.ensemble)[]).every((k) => {
+        const previous = report.quality.ensemble[k]
+        return previous == null || (quality.ensemble[k] ?? 0) >= previous - 7
+      }) &&
+      quality.voiceCoverage >= report.quality.voiceCoverage - 4 &&
       tested.report.raw >= report.raw &&
       quality.rawStyle >= report.quality.rawStyle &&
       paired.every((delta) => delta >= -3) &&
@@ -699,7 +787,7 @@ export async function refineReference(
     signal?.throwIfAborted()
     const runners =
       original.alternatives?.map((s) =>
-        referenceSketch(target, s.seed, original.direction, original.bars, s.repairs),
+        referenceSketch(target, s.seed, original.direction, original.bars, s.repairs, s.repairBacking),
       ) ?? shortlist(target, original.bars, original.seed, guards, original.direction).map((q) => q.take)
     for (const candidate of runners.filter((s) => s.seed !== original.seed).slice(0, 2)) {
       signal?.throwIfAborted()

@@ -117,15 +117,26 @@ window.checkPitches=()=>{
 })
 const browser = await chromium.launch({ channel: process.env.BROWSER || 'chrome', args: ['--mute-audio'] })
 try {
-  const page = await browser.newPage({ offline: true })
-  await page.goto(pathToFileURL('dist/Wirelude.html').href + '#reference')
-  await page.addScriptTag({ content: program.outputFiles[0].text })
-  for (const { name, path } of inputs)
-    await page.evaluate((args) => window.addExample(args), [name, (await readFile(path)).toString('base64')])
-  const pitch = await page.evaluate(() => window.checkPitches())
+  async function analyzer() {
+    const page = await browser.newPage({ offline: true })
+    await page.goto(pathToFileURL('dist/Wirelude.html').href + '#reference')
+    await page.addScriptTag({ content: program.outputFiles[0].text })
+    for (const { name, path } of inputs)
+      await page.evaluate(
+        (args) => window.addExample(args),
+        [name, (await readFile(path)).toString('base64')],
+      )
+    return page
+  }
+  const first = await analyzer()
+  const pitch = await first.evaluate(() => window.checkPitches())
   const render = [],
     multi = []
-  for (const seed of [28201, 28202, 28203]) {
+  // Isolated engines per seed, bounded to three even on large machines.
+  // Playback is muted and every source stays on the local device.
+  const run = async (seed, page) => {
+    const render = [],
+      multi = []
     for (const pair of [
       [0, 2],
       [3, 5],
@@ -143,6 +154,14 @@ try {
     for (const count of [1, 3, 6])
       for (const bars of [8, 16, 32])
         multi.push(await page.evaluate((args) => window.mix(...args), [count, bars, seed]))
+    return { render, multi }
+  }
+  const results = await Promise.all(
+    [28201, 28202, 28203].map(async (seed, i) => run(seed, i ? await analyzer() : first)),
+  )
+  for (const result of results) {
+    render.push(...result.render)
+    multi.push(...result.multi)
   }
   const core = render.filter((r) => ['jazz', 'rock', 'symphonic', 'game'].includes(r.name))
   const judged = render.filter((r) => !r.name.startsWith('holdout-'))

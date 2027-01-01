@@ -1,3 +1,4 @@
+import { voiceFamily, chooseVoices } from './reference-voices.ts'
 import { analyzeDetails, type Details } from './reference-features.ts'
 import { phraseStats } from './reference-phrasing.ts'
 import { beatMap, recoverFeel, refinePulse, verifyLongPulse, type Rhythm } from './reference-rhythm.ts'
@@ -184,16 +185,23 @@ export function describeReference(audio: AudioBuffer, region: ReferenceRegion = 
   const fixed = duration <= 32 && rhythm.speed.every((v) => v === 1)
   if (fixed && bpm && duration >= 5 && confidence < 0.92) bpm = refinePulse(view, bpm)
   let feel = bpm && fixed ? recoverFeel(view, bpm, rhythm) : rhythm
-  if (
-    duration > 32 &&
-    bpm &&
-    feel.division === 1 &&
-    feel.certainty < 0.24 &&
-    feel.speed.every((s) => s === 1)
-  ) {
-    const verified = verifyLongPulse(x, y, sampleRate, bpm)
+  if (duration > 32 && bpm && feel.division === 1 && feel.certainty < 0.3) {
+    const verified = verifyLongPulse(
+      x,
+      y,
+      sampleRate,
+      bpm,
+      feel.speed.some((s) => s !== 1),
+    )
     if (verified !== bpm) {
-      feel = { ...feel, alternative: bpm, accents: [0, 0, 0, 0], certainty: 0, feel: undefined }
+      feel = {
+        ...feel,
+        speed: Array(8).fill(1),
+        alternative: bpm,
+        accents: [0, 0, 0, 0],
+        certainty: 0,
+        feel: undefined,
+      }
       bpm = verified
     }
   }
@@ -404,8 +412,18 @@ export function blendReferences(refs: Reference[], sources: Sources = automatic,
       const band = blendBlock(tone, (d) => d.backing?.[i])
       const low = blendBlock(bass, (d) => d.backing?.[i])
       const kit = blendBlock(drums, (d) => d.backing?.[i])
+      const shape = blendBlock(structure, (d) => d.backing?.[i])
+      const performance = blendBlock(phrasing, (d) => d.backing?.[i])
+      const chord = blendBlock(harmonic, (d) => d.backing?.[i])
       if (!band && !low && !kit) return undefined
       return {
+        bassLag: low?.bassLag,
+        lowGate: low?.lowGate,
+        kitAccent: kit?.kitAccent,
+        airGate: kit?.airGate,
+        spread: chord?.spread,
+        swell: shape?.swell,
+        breath: performance?.breath,
         layers: band?.layers,
         sustain: band?.sustain,
         offbeat: low?.offbeat,
@@ -487,6 +505,29 @@ export function blendReferences(refs: Reference[], sources: Sources = automatic,
         ),
       ),
     ),
+  }
+  // Resolve instrumentation against its own reference before applying
+  // cross-source timing, phrasing, harmony or mix. Persist the decision.
+  if (detail) {
+    const locked = (group: Group) => {
+      const p = group.leader
+      if (!p.detail || !p.rhythm) return
+      return chooseVoices(p, p.detail, 'balanced', p.rhythm)
+    }
+    const band = sources.tone ? locked(tone) : undefined
+    const low = sources.bass ? locked(bass) : undefined
+    const kit = sources.drums ? locked(drums) : undefined
+    if (band || low || kit) {
+      const parts = {
+        ...band,
+        ...(low ? { bass: low.bass } : {}),
+        ...(kit ? { drums: kit.drums, percussion: kit.percussion } : {}),
+      }
+      detail.identity = {
+        family: band ? voiceFamily(tone.leader.detail!) : undefined,
+        parts: parts as NonNullable<Details['identity']>['parts'],
+      }
+    } else if (tone.list.length === 1) detail.identity = tone.leader.detail?.identity
   }
   const timed = groove.list.filter((r) => r.profile.bpm != null)
   const anchor = timed.slice().sort((a, b) => b.weight - a.weight)[0]?.profile.bpm

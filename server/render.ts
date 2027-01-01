@@ -214,7 +214,7 @@ export async function bounce(revision: number, preview = false, opts: PrintOptio
   report()
   const heartbeat = setInterval(report, 10000)
   try {
-    return await withRenderer(async (tab) => {
+    const result = await withRenderer(async (tab) => {
       const handle = await open(file, 'wx')
       let complete = false
       try {
@@ -263,7 +263,6 @@ export async function bounce(revision: number, preview = false, opts: PrintOptio
         const m = meter.finish()
         const correlation = ll && rr ? lr / Math.sqrt(ll * rr) : null
         complete = true
-        opts.progress?.(100, 'Saved')
         return game
           ? { ...common, ...summary }
           : {
@@ -280,6 +279,10 @@ export async function bounce(revision: number, preview = false, opts: PrintOptio
         if (!complete) await unlink(file).catch(() => {})
       }
     })
+    // A heartbeat during browser shutdown must never follow the final 100%.
+    clearInterval(heartbeat)
+    opts.progress?.(100, 'Saved')
+    return result
   } finally {
     clearInterval(heartbeat)
   }

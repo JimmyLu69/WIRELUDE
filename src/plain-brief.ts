@@ -34,7 +34,7 @@ function voice(s: string) {
   return Object.hasOwn(names, s) ? names[s] : voices.find((v) => v.toLowerCase() === s.toLowerCase())
 }
 export function plainRequest(raw: string, bars: number) {
-  const text = raw
+  let text = raw
     .trim()
     .replace(
       /(?:[,，。;；\s]*)(?:(?:其他|其它|其余|其餘|别的)(?:都|全部|保持)?(?:不动|不動|不变|不改|原样)|(?:leave|keep) (?:everything|all) else (?:alone|unchanged|untouched))[。.!！ ]*$/i,
@@ -49,11 +49,19 @@ export function plainRequest(raw: string, bars: number) {
     return { text: '最后' + Math.min(4, bars) + '小节整体降低2dB', strict, inferred: true }
   // A missing range normally means the entire piece. Reject unresolved
   // boundaries before clause splitting, including in protection clauses.
+  // Only consume a beat range when the corresponding action actually
+  // supports it. Unresolved time words must never widen to the whole song.
   const scope = text
+    .replace(
+      /(?:attack|release|decay|delay time|起音|释放|釋放|衰减时间|延迟时间)\s*(?:to|at|设为|调到|设置为|为)?\s*[:：=]?\s*(?:\d+(?:\.\d+)?|\.\d+)\s*(?:seconds?|秒|s)(?![a-z])/gi,
+      '',
+    )
+    .replace(/(?:最后|最後)[\d一二两三四五六七八]+拍(?:留白|不动|保留)(?=\s*[,，。;；.!！]|$)/g, '')
+    .replace(/(?:leave|keep) (?:the )?(?:last|final) (\w+) beats? (?:empty|clear|unchanged|free)\b/gi, '')
     .replace(/@\[([^\]]+)\]/g, '')
-    .replace(/(?:开头|開頭|末尾|最后|最後)\s*[\d一二三四五六七八九十两兩]*\s*(?:小[节節]|拍)/g, '')
+    .replace(/(?:开头|開頭|末尾|最后|最後)\s*[\d一二三四五六七八九十两兩]+\s*小[节節]/g, '')
   if (
-    /开头|開頭|开始部分|一开始|开场|前面|前段|中间|中間|中段|后面|后边|后段|後段|后半|前半|结尾|結尾|末尾|尾段|尾声|尾聲|最后|最後|[\d一二三四五六七八九十两]+\s*(?:分[钟鐘]|秒)|\d+:\d{2}|\b(?:beginning|opening|ending|middle|at (?:the )?(?:start|end)|first half|second half|\d+\s*(?:seconds?|minutes?))\b/i.test(
+    /尾巴|尾部|收尾|临近|临到|结束|結束|一小段|这一段|那一段|第\s*[\d一二三四五六七八九十两兩]+\s*(?:个|個)?段|[\d一二三四五六七八九十两兩]+\s*拍(?!号|號)|\d+(?:\.\d+)?\s*(?:sec(?:onds?)?|s|min(?:utes?)?)(?![a-z])|\b(?:last|first|final)\s+\w+\s+beats?\b|开头|開頭|开始部分|一开始|开场|前面|前段|中间|中間|中段|后面|后边|后段|後段|后半|前半|结尾|結尾|末尾|尾段|尾声|尾聲|最后|最後|[\d一二三四五六七八九十两]+\s*(?:分[钟鐘]|秒)|\d+:\d{2}|\b(?:beginning|opening|ending|middle|at (?:the )?(?:start|end)|first half|second half|\d+\s*(?:seconds?|minutes?))\b/i.test(
       scope,
     )
   )
@@ -62,6 +70,18 @@ export function plainRequest(raw: string, bars: number) {
         ? '时间范围不明确，请写具体小节，例如「最后两小节加一点留白，别动弦乐」。没有改动。'
         : 'Specify an exact bar range, for example “more space in the last two bars”. No edits made.',
     )
+  if (
+    /就不(?:太)?好听|不想再?听到|不该|别再加|不太想|不想不|不希望不|不需要不|不愿意|不喜[欢歡]|不該|并非要|不应该|不應該|(?:不想|不要|别|不希望)[^,，;；。]*?(?:但是|而是|只把|只改|然后)/.test(
+      text,
+    )
+  )
+    throw Error('请将要保留和修改的内容分开说明，例如「鼓别动，贝斯降低2dB」。没有改动。')
+  text = text.replace(/^(?:请)?(?:减少|减小|降低)(?:一点|一点点|一些)(.+?)的混响$/, '$1的混响少一点')
+  const audition = text.replace(
+    /(?:把|将)?鼓(?:组|点)?(?:先)?(?:去掉|拿掉|关掉)(?:听听|试听|试试|一下)?(?=\s*[,，。;；.!！]|$)/g,
+    '鼓静音',
+  )
+  if (audition !== text) return { text: audition, strict, inferred: true }
   if (
     /^(?:先)?(?:把|将)?鼓(?:组|点)?(?:先)?(?:去掉|拿掉|关掉|静音)(?:听听|试听|试试|一下)?[。!！]?$/.test(text)
   )

@@ -169,7 +169,48 @@ export class PatternCache {
   }
 }
 const windowCaches = new WeakMap<Project, PatternCache>()
+// One immutable project, clock, tail and routing per export. Only ordinary
+// strips whose sidechain sources cannot change across prefixes are eligible.
+// Cache *after* inserts and the fader. Summation never mutates these buffers.
+export class ExportStrips {
+  private values = new Map<string, AudioBuffer | Blob[]>()
+  private available = 192 * 1024 * 1024
+  private eligible = new Set<string>()
+  constructor(lanes: Lane[]) {
+    for (const lane of laneOrder(lanes)) {
+      if (
+        lane.source === 'group' ||
+        lane.source === 'mix' ||
+        lane.vca ||
+        lane.chain.some((f) => !f.bypass && f.key && !this.eligible.has(f.key))
+      )
+        continue
+      this.eligible.add(lane.id)
+    }
+  }
+  async read(id: string, frames: number, rate: number) {
+    const entry = this.values.get(id)
+    if (!Array.isArray(entry)) return entry
+    const b = stereo(frames, rate)
+    for (const [i, blob] of entry.entries())
+      b.getChannelData(i).set(new Float32Array(await blob.arrayBuffer()))
+    return b
+  }
+  store(id: string, b: AudioBuffer) {
+    if (!this.eligible.has(id)) return
+    const size = b.length * 8
+    if (size <= this.available) {
+      this.available -= size
+      this.values.set(id, b)
+    } else
+      this.values.set(
+        id,
+        [0, 1].map((i) => new Blob([b.getChannelData(i) as Float32Array<ArrayBuffer>])),
+      )
+  }
+}
 export type RenderOptions = {
+  exportStrips?: ExportStrips
   samples?: import('./sample-stream.ts').SampleSession
   seekStates?: SeekStates
   tailSeconds?: number
@@ -542,7 +583,8 @@ async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
     await deadline()
     const clips = performanceClips(lane)
     const begin = performance.now()
-    const b = buses.get(lane.id) ?? stereo(frames, rate)
+    const reused = await opts.exportStrips?.read(lane.id, frames, rate)
+    const b = reused ?? buses.get(lane.id) ?? stereo(frames, rate)
     buses.delete(lane.id)
     // Isolated drum keys share the original performance and window origin.
     const originalClock = clock,
@@ -611,82 +653,86 @@ async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
       const full = await cachedVoice(lane, notes, dt, length, rate, 0, keys, opts.samples)
       placeClip(target, full, c, dt, clock, offsetFrame)
     }
-    if (lane.frozen) {
-      const audio = await decodeSample(decode, lane.frozen)
-      placeClip(
-        b,
-        audio,
-        {
-          ...lane.clips[0],
-          trimHead: 0,
-          trimTail: 0,
-          at: 0,
-          length: audio.duration / dt,
-          offset: 0,
-          stretch: 1,
-          gain: 1,
-          reverse: false,
-          fadeIn: 0,
-          fadeOut: 0,
-        },
-        dt,
-        undefined,
-        offsetFrame,
-      )
-    } else
-      for (const c of clips) {
-        const at = (s: number) => (clock ? clock.at(s) : s * dt)
-        if (
-          opts.window &&
-          (at(c.at + c.length) * rate <= offsetFrame || at(c.at) * rate >= offsetFrame + frames)
+    if (!reused) {
+      if (lane.frozen) {
+        const audio = await decodeSample(decode, lane.frozen)
+        placeClip(
+          b,
+          audio,
+          {
+            ...lane.clips[0],
+            trimHead: 0,
+            trimTail: 0,
+            at: 0,
+            length: audio.duration / dt,
+            offset: 0,
+            stretch: 1,
+            gain: 1,
+            reverse: false,
+            fadeIn: 0,
+            fadeOut: 0,
+          },
+          dt,
+          undefined,
+          offsetFrame,
         )
-          continue
-        if (c.samples.length)
-          placeClip(b, await decodeSample(decode, c.samples[c.take]), c, dt, clock, offsetFrame)
-        else if (lane.source === 'mix' || IDS.some((id) => id === lane.source))
-          placeClip(b, await pattern(lane.source, c.patternNotes), c, dt, clock, offsetFrame)
-        else await drawVoice(b, c)
-      }
-    if (lane.moves?.length && !lane.frozen) {
-      const at = (s: number) => (clock ? clock.at(s) : s * dt)
-      await mixPassages(
-        b,
-        lane,
-        offsetFrame,
-        at,
-        async (part, keys) => {
-          const stem = stereo(frames, rate)
-          // A rendered mix may be split into its four voices for listening.
-          if (lane.source !== 'mix' && IDS.some((k) => k === lane.source) && part !== lane.source) return stem
-          for (const c of clips) {
-            if (
-              at(c.at + c.length) * rate <= offsetFrame ||
-              at(c.at) * rate >= offsetFrame + frames ||
-              c.samples.length
-            )
-              continue
-            let voice: AudioBuffer
-            if (lane.source === 'mix' || lane.source === part) {
-              const notes = c.patternNotes?.[part] ?? p.tracks.find((t) => t.id === part)!.notes
-              voice = await pattern(
-                part,
-                keys?.length ? { [part]: notes.filter((n) => keys.includes(n.pitch)) } : c.patternNotes,
+      } else
+        for (const c of clips) {
+          const at = (s: number) => (clock ? clock.at(s) : s * dt)
+          if (
+            opts.window &&
+            (at(c.at + c.length) * rate <= offsetFrame || at(c.at) * rate >= offsetFrame + frames)
+          )
+            continue
+          if (c.samples.length)
+            placeClip(b, await decodeSample(decode, c.samples[c.take]), c, dt, clock, offsetFrame)
+          else if (lane.source === 'mix' || IDS.some((id) => id === lane.source))
+            placeClip(b, await pattern(lane.source, c.patternNotes), c, dt, clock, offsetFrame)
+          else await drawVoice(b, c)
+        }
+      if (lane.moves?.length && !lane.frozen) {
+        const at = (s: number) => (clock ? clock.at(s) : s * dt)
+        await mixPassages(
+          b,
+          lane,
+          offsetFrame,
+          at,
+          async (part, keys) => {
+            const stem = stereo(frames, rate)
+            // A rendered mix may be split into its four voices for listening.
+            if (lane.source !== 'mix' && IDS.some((k) => k === lane.source) && part !== lane.source)
+              return stem
+            for (const c of clips) {
+              if (
+                at(c.at + c.length) * rate <= offsetFrame ||
+                at(c.at) * rate >= offsetFrame + frames ||
+                c.samples.length
               )
-            } else {
-              await drawVoice(stem, c, keys)
-              continue
+                continue
+              let voice: AudioBuffer
+              if (lane.source === 'mix' || lane.source === part) {
+                const notes = c.patternNotes?.[part] ?? p.tracks.find((t) => t.id === part)!.notes
+                voice = await pattern(
+                  part,
+                  keys?.length ? { [part]: notes.filter((n) => keys.includes(n.pitch)) } : c.patternNotes,
+                )
+              } else {
+                await drawVoice(stem, c, keys)
+                continue
+              }
+              placeClip(stem, voice, c, dt, clock, offsetFrame)
             }
-            placeClip(stem, voice, c, dt, clock, offsetFrame)
-          }
-          return stem
-        },
-        opts.onMove,
-      )
+            return stem
+          },
+          opts.onMove,
+        )
+      }
+      opts.inspect?.push(inspectSignal(lane.id, b, performance.now() - begin))
+      if (!lane.frozen) await apply(b, lane.chain, lane.id)
+      if (opts.lane === lane.id && opts.rawLane) return b
+      fader(lane, b, dt, clock, lane.vca ? byId.get(lane.vca) : undefined, offsetFrame)
+      opts.exportStrips?.store(lane.id, b)
     }
-    opts.inspect?.push(inspectSignal(lane.id, b, performance.now() - begin))
-    if (!lane.frozen) await apply(b, lane.chain, lane.id)
-    if (opts.lane === lane.id && opts.rawLane) return b
-    fader(lane, b, dt, clock, lane.vca ? byId.get(lane.vca) : undefined, offsetFrame)
     if (opts.lane === lane.id) return b
     if (keep.has(lane.id)) keys.set(lane.id, b)
     if (lane.mute || !inSolo(lane)) continue

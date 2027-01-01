@@ -29,6 +29,7 @@
 - 对已启用的参数均衡插槽，试 `Set piano slot 1 frequency 2 kHz gain -3 dB Q 1.2`。编号从 1 开始。效果器种类须匹配。只改湿声比例时单独发指令。检查回放与导出时，可依次选择源轨、插槽、Σ 总线合计和母带。
 - `wirelude_render` 的 `game` 留空时输出 WAV。显式传 `{"revision":12,"game":{"introBars":2,"tailSeconds":4}}` 导出游戏分层 ZIP。支持进度令牌。传 `preview:true` 导出待审稿，修订号必须来自刚读取的会话。默认分层在编组和母带之前。需要还原成品时传 `"game":{"processed":true,"introBars":2,"tailSeconds":4}`，或运行 `node --import tsx server/cli.ts render 12 --game --processed --intro 2 --tail 4`（将 12 换成当前修订号）。检查清单的 `processed`、`signalPath`、`gain`。全部层在 100% 时合成带公共安全增益的最终循环，改变比例会改变非线性处理的贡献。详见 [2.7.0](2.7.0.md)。
 - 2.9.2 遇到「结尾」「开头」等不明确的范围会中止，请写成「最后四小节加一点留白，别动弦乐」。轨道同时有房间与效果链混响时，用「弦乐的自带混响少一点」或「弦乐的插入混响少一点」。重写会检查同时发声的伴奏音，保留原有节奏。调用前仍要读取最新修订号和锁定状态。
+- 2.9.3 会分别检查保护范围与实际改动。例如「前八小节别动，贝斯降低2dB」应从第 9 小节开始。遇到「尾巴」「最后四拍」等不能唯一定位的时间词，先确认具体小节。不要去掉时间词重试。测听报告的 `quality.ensemble` 分列鼓、贝斯、主奏、和声与动态，`quality.voiceCoverage` 表示查重覆盖率。打开风格文件时保留 `repairBacking`，以便复现长段落的局部伴奏改写。
 - 2.9.2 的浏览器测听会在本地比较同一轮入围的最多三版。只有风格文件时，Agent 可以重建乐谱和测量匹配度，无法复查原音。此时 `quality.independence` 为 `null`，请在审阅说明里标明缺少原音。相似片段未命中也不能证明整曲原创。
 - 2.9.1 的测听报告增加了 `report.after.raw` 和 `report.after.quality.rawStyle`，分别表示未按覆盖率折算的综合匹配分与风格分。手动拍号可通过 `scorecard.meterMatches` 核对，音频估计的拍号置信度单独计算。只把同一分析器在相同参考范围和相同时间段的结果用于版本比较。
 - 2.9.0 允许风格文件用 `repairs` 保存每版局部改写的小节位图。请传入完整 JSON，报告见 `report.after.quality`。其中 `style`、`independence`、`musicality` 分别表示风格相似度、旋律独立性、音乐性，`coverage` 和 `confidence` 表示可比覆盖率和分析置信度。仅凭风格文件调用时，`independence` 为 `null`，不应解读为零分或已通过原音比对。

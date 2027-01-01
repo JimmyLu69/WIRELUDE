@@ -169,7 +169,13 @@ function continuousCycles(audio: AudioBuffer) {
 // Sparse attacks in separate four-second excerpts can agree on an alias.
 // Cross-check the pulse on longer, continuous regions. A replacement needs
 // independent support from energy and high-frequency changes.
-export function verifyLongPulse(x: Float32Array, y: Float32Array, rate: number, current: number) {
+export function verifyLongPulse(
+  x: Float32Array,
+  y: Float32Array,
+  rate: number,
+  current: number,
+  variable = false,
+) {
   const hop = Math.round(rate * 0.01)
   const span = Math.min(2200, Math.floor(x.length / hop / 4))
   if (span < 800) return current
@@ -222,7 +228,25 @@ export function verifyLongPulse(x: Float32Array, y: Float32Array, rate: number, 
         score = next
       }
     }
-    return score > 0.24 && score > old * 1.3 ? value : current
+    if (score <= 0.24 || score <= old * 1.3) return current
+    if (variable) {
+      // A global pulse must also explain each active region. A real
+      // accelerando or two different tempi must keep the regional map.
+      let votes = 0
+      for (let k = 0; k < 4; k++) {
+        const local = (bpm: number) => {
+          let sum = 0
+          for (let j = 1; j <= 4; j++) {
+            const lag = Math.round((60 * rate * j) / (hop * bpm))
+            for (let i = k * span + lag; i < (k + 1) * span; i++) sum += level[i] * level[i - lag]
+          }
+          return sum
+        }
+        if (local(value) > 1.1 * local(current)) votes++
+      }
+      if (votes < 3) return current
+    }
+    return value
   })
   return best[0] === best[1] ? best[0] : current
 }

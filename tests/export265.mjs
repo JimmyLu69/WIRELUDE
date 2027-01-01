@@ -87,6 +87,7 @@ try {
   assert.doesNotMatch(init, /i<players\.Length/)
   assert.match(init, /players\[i\+layers\.Length\]/)
   assert.equal(progress.at(-1), 100)
+  assert.equal(progress.indexOf(100), progress.length - 1, 'Saved must be the last notification')
   assert.equal(JSON.parse((await cli('read')).stdout).revision, r)
   console.log('Game', m.layers.length, m.loopStartFrame, m.loopEndFrameExclusive, progress)
 } finally {

@@ -441,7 +441,7 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
     )
       throw Error('No effect added. Select an existing processor to bypass it.')
     const negative =
-      /(?:不要|别|別|禁止|不许|不准|不用|不改|不动|不動|不变|不變|do not\b|don['’]t\b|never\b|without\b)/i.test(
+      /(?:不想|不希望|不需要|不必|不打算|不愿|不願|不准|不允许|不要|别|別|禁止|不许|不用|不改|不动|不動|不变|不變|do not\b|don['’]t\b|never\b|without\b)/i.test(
         phrase,
       )
     const hold =
@@ -480,7 +480,12 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
       }
     }
   }
-  if (!steps.length) throw Error('Only protection was requested. No changes made.')
+  if (!steps.length)
+    throw Error(
+      /[\u4e00-\u9fff]/.test(text)
+        ? '只有保护要求，没有改动。可以说「鼓别动，贝斯降低2dB」。'
+        : 'Only protection was requested. No changes made.',
+    )
   const plan: Passage[] = []
   const prefix = holds.length ? holds.join(',') + ',' : ''
   const parse = (s: string) => readBrief(prefix + s, score.sections.length, score.music.form)

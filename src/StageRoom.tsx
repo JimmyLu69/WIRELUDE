@@ -266,9 +266,19 @@ export function GameScore({
   const pack = useRef<CuePack | undefined>(undefined)
   const bank = useBank(open)
   const pending = useRef<Promise<CuePack> | undefined>(undefined)
+  useEffect(() => {
+    bank.stop()
+    pack.current = undefined
+    pending.current = undefined
+  }, [p, processed, endBar, introBars, postRoll])
   const get = async () => {
     if (pack.current) return pack.current
-    const job = (pending.current ??= gameLayers(p, { processed }))
+    const job = (pending.current ??= gameLayers(p, {
+      processed,
+      bars: endBar || undefined,
+      introBars,
+      tailSeconds: postRoll,
+    }))
     try {
       const next = await job
       if (job !== pending.current) throw Error(w('Mix changed. Try again.', '混音已改变，请再试。'))
@@ -282,9 +292,23 @@ export function GameScore({
     const d = bank.ref.current,
       a = pack.current
     if (!d?.active || !a || !d.duration) return
-    const edge = nextEdge(d.now + 0.04, d.anchor, d.duration, beat ? a.plan.beats : a.plan.bars)
+    const intro = a.loopStartFrame / 48000
+    const points = beat ? a.plan.beats : a.plan.bars
+    const repeating = intro > 0 && d.now + 0.04 >= d.anchor + d.duration
+    const edge = repeating
+      ? nextEdge(
+          d.now + 0.04,
+          d.anchor + d.duration,
+          d.duration - intro,
+          points.filter((x) => x >= intro).map((x) => x - intro),
+        )
+      : nextEdge(d.now + 0.04, d.anchor, d.duration, points)
     d.mix(stateGains(a, m, i), edge, fade)
-    when((edge - d.anchor) % d.duration)
+    when(
+      intro && edge >= d.anchor + d.duration
+        ? intro + ((edge - d.anchor - d.duration) % (d.duration - intro))
+        : (edge - d.anchor) % d.duration,
+    )
   }
   function input() {
     const { cues, gains } = cuePlan(text, matrix)
@@ -305,7 +329,13 @@ export function GameScore({
               : run(() =>
                   bank.start(async (d) => {
                     const pack = await get()
-                    d.start(pack.buffers, stateGains(pack, matrix, state))
+                    d.start(
+                      pack.buffers,
+                      stateGains(pack, matrix, state),
+                      pack.loopStartFrame
+                        ? { buffers: pack.repeats, start: pack.loopStartFrame / 48000 }
+                        : undefined,
+                    )
                     when(0)
                   }),
                 )
@@ -391,16 +421,15 @@ export function GameScore({
         <button
           onClick={() =>
             run(async () => {
-              const value =
-                pack.current && !introBars && !endBar && postRoll === 4
-                  ? pack.current
-                  : await gameLayers(p, {
-                      archive: true,
-                      introBars,
-                      bars: endBar || undefined,
-                      tailSeconds: postRoll,
-                      processed,
-                    })
+              const value = pack.current
+                ? pack.current
+                : await gameLayers(p, {
+                    archive: true,
+                    introBars,
+                    bars: endBar || undefined,
+                    tailSeconds: postRoll,
+                    processed,
+                  })
               download(await exportGame(value, matrix, fade, beat, path), 'Wirelude-score.zip')
             })
           }

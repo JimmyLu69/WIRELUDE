@@ -7,7 +7,9 @@ import { barEnergy, unmetered } from './reference-arrange.ts'
 import { conductor } from './conductor.ts'
 import type { Lane } from './production.ts'
 
-type Take = ReturnType<typeof referenceSketch> & { alternatives?: { seed: number; repairs: number }[] }
+type Take = ReturnType<typeof referenceSketch> & {
+  alternatives?: { seed: number; repairs: number; repairBacking?: boolean }[]
+}
 const timeline = (take: Take) => take.edits.find((e) => e.op === 'production')!.value!.timeline!
 function eventsOf(take: Take, lane: Lane) {
   const song = timeline(take)
@@ -43,18 +45,71 @@ export function leadIndex(take: Take) {
 }
 // Keep simultaneous attacks in separate voices. Scanning a chord as if it
 // were a fast scale creates false matches. Ignore drums and static pedals.
-function voicedLines(events: Events) {
-  const voices: Events[] = []
-  let onset = -Infinity,
-    voice = 0
-  for (const e of events.sort((a, b) => a.at - b.at || b.pitch - a.pitch)) {
-    if (e.at - onset > 0.04) {
-      onset = e.at
-      voice = 0
-    }
-    ;(voices[voice++] ??= []).push(e)
+function voicedLines(events: Events, foreground: boolean) {
+  const groups: Events[] = []
+  for (const e of events) {
+    const chord = groups.at(-1)
+    // A short roll is one attack. Bound by musical time and clock time.
+    if (
+      !chord ||
+      e.at - chord[0].at > 0.24 ||
+      (e.seconds != null && chord[0].seconds != null && e.seconds - chord[0].seconds > 0.035)
+    )
+      groups.push([e])
+    else chord.push(e)
   }
+  const poly = groups.some((g) => g.length > 1)
+  if (foreground && (!poly || (groups.filter((g) => g.length > 1).length === 1 && groups.length >= 6)))
+    return [events]
+  const voices: Events[] = []
+  const count = new Map<number, number>()
+  for (const g of groups) {
+    g.sort((a, b) => b.pitch - a.pitch)
+    for (const [j, n] of g.entries()) (voices[j] ??= []).push(n)
+    if (g.length > 1) for (const p of new Set(g.map((n) => n.pitch))) count.set(p, (count.get(p) ?? 0) + 1)
+  }
+  // Follow a moving voice through a pedal or a repeated two-note figure.
+  // Unison events can belong to both the pedal and the moving voice.
+  if (poly && groups.length >= 5) {
+    const pedal = [...count]
+      .filter(([, n]) => n >= groups.length * 0.42)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2)
+    const recurring = new Set(pedal.map(([p]) => p))
+    const trace: Events = []
+    const continuous: Events[] = []
+    for (const g of groups) {
+      const moving = g.filter((n) => !recurring.has(n.pitch))
+      const options = moving.length ? moving : g
+      const prior = trace.at(-1)
+      const cost = (e: Events[number], last?: Events[number]) =>
+        last
+          ? Math.abs(e.pitch - last.pitch) +
+            2 * Math.abs(e.velocity - last.velocity) +
+            Math.min(3, Math.abs(e.length - last.length))
+          : -e.velocity
+      trace.push(options.reduce((a, b) => (cost(a, prior) <= cost(b, prior) ? a : b)))
+      const free = new Set(g)
+      for (const v of continuous) {
+        if (!free.size) break
+        const prev = v.at(-1)
+        const note = [...free].reduce((a, b) => (cost(a, prev) <= cost(b, prev) ? a : b))
+        free.delete(note)
+        v.push(note)
+      }
+      for (const n of free) continuous.push([n])
+    }
+    if (recurring.size) voices.push(trace)
+    voices.push(...continuous)
+  }
+  const seen = new Set<string>()
   return voices
+    .filter((v) => {
+      const id = v.map((n) => n.at + '/' + n.pitch).join(',')
+      if (seen.has(id)) return false
+      seen.add(id)
+      return true
+    })
     .map((v) => {
       // Collapse a literal accompaniment ostinato to its first statement.
       // A tune carried by the bass still has to pass the same checks.
@@ -83,114 +138,230 @@ function voicedLines(events: Events) {
     })
     .filter((v) => v.length >= 5 && new Set(v.map((n) => n.pitch)).size >= 3)
 }
+// Coherent hand-offs can be shorter than a standalone motif. Only join
+// non-competing attacks; never flatten simultaneous backing into an arpeggio.
+function candidates(take: Take) {
+  const parts = timeline(take)
+    .lanes.filter((l) => l.from !== 'drums')
+    .map((lane) => ({
+      events: eventsOf(take, lane),
+      foreground: lane.musicalRole === 'melody' || lane.name === 'Response' || lane.name === 'Pulse',
+    }))
+    .filter((p) => p.events.length)
+  const result = parts.flatMap(({ events, foreground }) =>
+    voicedLines(events, foreground).map((voice) => ({ voice, foreground })),
+  )
+  let incomplete = false
+  const fragments = parts.filter((p) => p.events.length < 5)
+  if (fragments.length > 2) {
+    const relay = fragments.flatMap((p) => p.events).sort((a, b) => a.at - b.at)
+    if (
+      relay.length >= 5 &&
+      relay.every((n, i) => !i || (n.at - relay[i - 1].at >= 0.25 && n.at - relay[i - 1].at <= 24))
+    )
+      result.push({ voice: relay, foreground: true })
+  }
+  const handed = new Set<number>()
+  for (let i = 0; i < parts.length; i++) {
+    const a = parts[i].events
+    for (let j = i + 1; j < parts.length; j++) {
+      const b = parts[j].events
+      if (a.length >= 5 && b.length >= 5 && !parts[i].foreground && !parts[j].foreground) continue
+      const short = a.length < 5 || b.length < 5
+      const combined = [...a, ...b].sort((x, y) => x.at - y.at)
+      if (combined.length < 5) continue
+      const hand: Events = []
+      const left = new Set(a)
+      let swaps = 0
+      function flush() {
+        // A bass pulse and an upper arpeggio often interlock on purpose.
+        // A handoff follows a plausible register even when the timbre changes.
+        const jumps = hand
+          .slice(1)
+          .flatMap((n, k) => (left.has(n) !== left.has(hand[k]) ? [Math.abs(n.pitch - hand[k].pitch)] : []))
+        const coherent =
+          swaps === 1 && short
+            ? jumps[0] <= 19
+            : jumps.filter((d) => d > 12).length <= jumps.length * 0.32 && mean(jumps) <= 10
+        if (hand.length >= 5 && swaps && coherent && (short || swaps <= 2 || swaps >= hand.length * 0.7)) {
+          result.push({ voice: hand.slice(), foreground: true })
+          if (hand.filter((n) => left.has(n)).length === a.length) handed.add(i)
+          if (hand.filter((n) => !left.has(n)).length === b.length) handed.add(j)
+        }
+        hand.length = 0
+        swaps = 0
+      }
+      for (let k = 0; k < combined.length; k++) {
+        const n = combined[k],
+          prev = hand.at(-1)
+        if (
+          (combined[k - 1] && n.at - combined[k - 1].at < 0.25) ||
+          (combined[k + 1] && combined[k + 1].at - n.at < 0.25)
+        ) {
+          flush()
+          continue
+        }
+        if (prev && n.at - prev.at > 24) flush()
+        if (hand.length && left.has(n) !== left.has(hand.at(-1)!)) swaps++
+        hand.push(n)
+      }
+      flush()
+    }
+  }
+  for (const [i, p] of parts.entries())
+    if (p.events.length < 5 && new Set(p.events.map((n) => n.pitch)).size >= 2 && !handed.has(i))
+      incomplete = true
+  const pitched = parts.flatMap((p) =>
+    new Set(p.events.map((n) => n.pitch)).size >= 3 || p.foreground ? p.events : [],
+  )
+  const tested = new Set(result.flatMap((p) => (p.voice.length >= 5 ? p.voice : [])))
+  const checked = pitched.filter((n) => tested.has(n)).length
+  const coverage = pitched.length ? Math.round((100 * checked) / pitched.length) : 0
+  return { result, incomplete, coverage }
+}
 export function screen(take: Take, guards: MotifIndex[]) {
   return checkVoices(take, guards)
 }
 function checkVoices(take: Take, guards: MotifIndex[], cache?: Map<string, boolean>) {
   const hits = new Set<number>()
+  const observations = new Set<string>()
   let compared = 0,
     shared = 0
-  if (guards.length)
-    for (const lane of timeline(take).lanes) {
-      if (lane.from === 'drums') continue
-      const raw = eventsOf(take, lane)
-      const foreground = lane.musicalRole === 'melody' || lane.name === 'Response' || lane.name === 'Pulse'
-      for (const voice of foreground ? [raw] : voicedLines(raw))
-        for (const [variant, line] of lines(voice).entries()) {
-          if (line.length < 5) continue
-          const pitches = line.map((n) => n.pitch)
-          const index = motifIndex([pitches])
-          const exact = guards.some((g) => collides(g, index))
-          let located = false
-          for (let i = 0; i + 5 <= line.length; i++) {
-            const hook = pitches.slice(i, i + 5)
-            const short = motifIndex([hook])
-            let hit = false
-            for (const k of short.hooks) {
-              compared++
-              if (guards.some((g) => g.hooks.has(k))) shared++
-              if (guards.some((g) => g.repeated.has(k) || (index.repeated.has(k) && g.hooks.has(k))))
-                hit = true
-            }
-            if (!hit) {
-              const sample = line.slice(i, i + 8)
-              // A rest can mark a new short statement. An internal hole
-              // warrants a seven-onset check even inside a longer phrase.
-              const boundary = i === 0 || line[i].at - line[i - 1].at >= 6
-              const gaps = sample.slice(1).map((n, j) => n.at - sample[j].at)
-              const hole =
-                sample.length === 8 &&
-                gaps.some((v, j) => j > 0 && j < 5 && v >= 1.7 * Math.max(gaps[j - 1], gaps[j + 1]))
-              const local = pitches.slice(i, i + 8)
-              const part = exact ? motifIndex([local]) : undefined
-              const shortSample =
-                !variant &&
-                (local.length !== 5 || !boundary) &&
-                (short.hooks.size || foreground || gaps.slice(0, 4).some((x) => x < 1))
-                  ? sample.slice(0, 5)
-                  : null
-              const cut = hole ? sample.slice(0, 7) : null
-              // Keep the cache local to a single search. Independent of key,
-              // but specific to the actual timing, boundary and comparison set.
-              const key =
-                cache &&
-                [
-                  !!variant,
-                  boundary,
-                  !!shortSample,
-                  ...sample.map(
-                    (n) =>
-                      n.pitch -
-                      sample[0].pitch +
-                      '/' +
-                      (n.at - sample[0].at) +
-                      '/' +
-                      (n.seconds! - sample[0].seconds!),
-                  ),
-                ].join(',')
-              const spectral = () => {
-                const cached = key ? cache?.get(key) : undefined
-                if (cached != null) return cached
-                const match = guards.some(
-                  (g) =>
-                    g.grid &&
-                    (((local.length === 8 || boundary) &&
-                      (!variant || local.length > 6) &&
-                      overlapping(g.grid, sample, !!variant)) ||
-                      (shortSample && overlapping(g.grid, shortSample, true)) ||
-                      (cut && overlapping(g.grid, cut))),
-                )
-                if (key && cache && cache.size < 24000) cache.set(key, match)
-                return match
-              }
-              if (
-                guards.some(
-                  (g) =>
-                    (part && collides(g, part)) ||
-                    nearLine(g, local) ||
-                    (local.length === 8 && nearLine(g, local.slice(0, 7))) ||
-                    (i + 9 <= line.length && nearLine(g, pitches.slice(i, i + 9))),
-                ) ||
-                spectral()
+  const { result, incomplete, coverage } = guards.length
+    ? candidates(take)
+    : { result: [], incomplete: true, coverage: 0 }
+  for (const { voice, foreground } of result) {
+    for (const [variant, line] of lines(voice).entries()) {
+      if (line.length < 5) continue
+      const pitches = line.map((n) => n.pitch)
+      const index = motifIndex([pitches])
+      const exact = guards.some((g) => collides(g, index))
+      let located = false
+      for (let i = 0; i + 5 <= line.length; i++) {
+        const hook = pitches.slice(i, i + 5)
+        const short = motifIndex([hook])
+        let hit = false
+        for (const k of short.hooks) {
+          // Multiple voice hypotheses must not dilute a shared hook
+          // by counting the same five attacks over and over.
+          const token =
+            k +
+            '/' +
+            line
+              .slice(i, i + 5)
+              .map((n) => n.at + '/' + n.pitch)
+              .join(',')
+          if (!observations.has(token)) {
+            observations.add(token)
+            compared++
+            if (guards.some((g) => g.hooks.has(k))) shared++
+          }
+          if (guards.some((g) => g.repeated.has(k) || (index.repeated.has(k) && g.hooks.has(k)))) hit = true
+        }
+        if (!hit) {
+          const sample = line.slice(i, i + 8)
+          // A rest can mark a new short statement. An internal hole
+          // warrants a seven-onset check even inside a longer phrase.
+          const boundary = i === 0 || line[i].at - line[i - 1].at >= 6
+          const gaps = sample.slice(1).map((n, j) => n.at - sample[j].at)
+          const hole =
+            sample.length === 8 &&
+            gaps.some((v, j) => j > 0 && j < 5 && v >= 1.7 * Math.max(gaps[j - 1], gaps[j + 1]))
+          const local = pitches.slice(i, i + 8)
+          const part = exact ? motifIndex([local]) : undefined
+          const shortSample =
+            !variant &&
+            (local.length !== 5 || !boundary) &&
+            (short.hooks.size || foreground || gaps.slice(0, 4).some((x) => x < 1))
+              ? sample.slice(0, 5)
+              : null
+          const cut = hole ? sample.slice(0, 7) : null
+          // Keep the cache local to a single search. Independent of key,
+          // but specific to the actual timing, boundary and comparison set.
+          const key =
+            cache &&
+            [
+              !!variant,
+              boundary,
+              !!shortSample,
+              ...sample.map(
+                (n) =>
+                  n.pitch -
+                  sample[0].pitch +
+                  '/' +
+                  (n.at - sample[0].at) +
+                  '/' +
+                  (n.seconds! - sample[0].seconds!),
+              ),
+            ].join(',')
+          const spectral = () => {
+            const cached = key ? cache?.get(key) : undefined
+            if (cached != null) return cached
+            const match = guards.some(
+              (g) =>
+                g.grid &&
+                (((local.length === 8 || boundary) &&
+                  (!variant || local.length > 6) &&
+                  overlapping(g.grid, sample, !!variant)) ||
+                  (shortSample && overlapping(g.grid, shortSample, true)) ||
+                  (cut && overlapping(g.grid, cut))),
+            )
+            if (key && cache && cache.size < 24000) cache.set(key, match)
+            return match
+          }
+          const tag =
+            cache &&
+            'phrase/' +
+              pitches
+                .slice(i, i + 9)
+                .map((n) => n - pitches[i])
+                .join(',')
+          let symbolic = tag ? cache!.get(tag) : undefined
+          if (symbolic === undefined) {
+            symbolic = guards.some(
+              (g) =>
+                nearLine(g, local) ||
+                (local.length === 8 && nearLine(g, local.slice(0, 7))) ||
+                (i + 9 <= line.length && nearLine(g, pitches.slice(i, i + 9))),
+            )
+            if (tag && cache && cache.size < 24000) cache.set(tag, symbolic)
+          }
+          if ((part && guards.some((g) => collides(g, part))) || symbolic || spectral()) hit = true
+        }
+        if (hit) {
+          located = true
+          hits.add(line[i + 3].bar)
+        }
+      }
+      // Recover the original bar of a match across held or doubled
+      // pitches, retaining the conservative fallback for unknown spans.
+      if (exact) {
+        const distinct = line.filter((e, i) => !i || e.pitch !== line[i - 1].pitch)
+        if (distinct.length < line.length)
+          for (let j = 0; j + 5 <= distinct.length; j++) {
+            const local = motifIndex([distinct.slice(j, j + 8).map((n) => n.pitch)])
+            if (
+              guards.some(
+                (g) =>
+                  collides(g, local) || [...local.hooks].some((k) => index.repeated.has(k) && g.hooks.has(k)),
               )
-                hit = true
-            }
-            if (hit) {
+            ) {
+              hits.add(distinct[j + 3].bar)
               located = true
-              hits.add(line[i + 3].bar)
             }
           }
-          // Run-length compression can move an exact match beyond eight onsets.
-          if (exact && !located) for (const n of line) hits.add(n.bar)
-        }
+        if (!located) for (const n of line) hits.add(n.bar)
+      }
     }
+  }
   return {
     hits,
     compared,
     shared,
+    coverage,
     independence: hits.size
       ? 0
-      : !compared || !guards.every((g) => g.hooks.size)
+      : incomplete || coverage < 80 || !compared || !guards.every((g) => g.hooks.size)
         ? null
         : Math.round(100 * (1 - shared / compared)),
   }
@@ -345,9 +516,9 @@ export function shortlist(
   guards: MotifIndex[],
   direction: Direction,
   used = new Set<string>(),
+  cache = new Map<string, boolean>(),
 ) {
   const ranked: { take: Take; loss: number; signature: string }[] = []
-  const cache = new Map<string, boolean>()
   const relation = unmetered(style)
     ? 0.33
     : 0.12 * mean(style.detail?.form.map((s) => +(s.repeat >= 0)) ?? [])
@@ -399,7 +570,7 @@ export function shortlist(
         (bars > 8 && mask.toString(2).split('1').length - 1 > bars / 2)
       )
         break
-      take = referenceSketch(style, take.seed, direction, bars, mask)
+      take = referenceSketch(style, take.seed, direction, bars, mask, bars >= 16)
       check = checkVoices(take, guards, cache)
     }
     if (check.hits.size) continue
@@ -407,7 +578,9 @@ export function shortlist(
     const signature = line.map((n) => n.pitch - line[0].pitch).join(',')
     if (line.length >= 6 && used.has(signature)) continue
     const loss =
-      (take === original.take ? original.loss : cost(take)) + (100 - (check.independence ?? 100)) * 0.004
+      (take === original.take ? original.loss : cost(take)) +
+      (100 - (check.independence ?? (guards.length ? 96 : 100))) * 0.004 +
+      (check.shared > 0 ? 0.004 : 0)
     ranked.push({ take, signature, loss })
     if (ranked.length >= 3) break
   }
@@ -422,8 +595,9 @@ export function selectTakes(
 ) {
   const used = new Set<string>(),
     takes: Take[] = []
+  const cache = new Map<string, boolean>()
   for (const direction of directions) {
-    const [winner, ...alternatives] = shortlist(style, bars, initial, guards, direction, used)
+    const [winner, ...alternatives] = shortlist(style, bars, initial, guards, direction, used, cache)
     if (!winner) {
       if (partial) continue
       return []
@@ -431,7 +605,11 @@ export function selectTakes(
     used.add(winner.signature)
     takes.push({
       ...winner.take,
-      alternatives: alternatives.map(({ take }) => ({ seed: take.seed, repairs: take.repairs })),
+      alternatives: alternatives.map(({ take }) => ({
+        seed: take.seed,
+        repairs: take.repairs,
+        repairBacking: take.repairBacking,
+      })),
     })
   }
   return takes

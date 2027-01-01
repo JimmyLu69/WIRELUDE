@@ -6,6 +6,48 @@ import type { Fingerprint } from './mix-analysis.ts'
 import type { evidence } from './music-critic.ts'
 import type { Profile } from './hearing.ts'
 
+// Only built-in, pitched voices can be assigned to pitched parts. Never
+// persist lane ids, external samples or a reference's actual notes.
+const pitched = z.enum([
+  'lead',
+  'pad',
+  'bass',
+  'modalKeys',
+  'pickedbass',
+  'doubleBass',
+  'electricBass',
+  'clarinet',
+  'archtop',
+  'strings',
+  'feltkeys',
+  'harp',
+  'piano',
+  'guitar',
+  'winds',
+  'violin',
+  'trumpet',
+  'cello',
+  'guzheng',
+])
+const kit = z.enum(['drums', 'membrane', 'rustykit', 'drumRoom'])
+const identity = z
+  .object({
+    family: z.enum(['electronic', 'chip', 'zither', 'brass', 'guitar', 'bowed', 'reed', 'keys']).optional(),
+    parts: z
+      .object({
+        lead: pitched,
+        pad: pitched,
+        bass: pitched,
+        answer: pitched,
+        texture: pitched,
+        strings: pitched,
+        drums: kit,
+        percussion: kit,
+      })
+      .partial()
+      .strict(),
+  })
+  .strict()
 const toneIdentity = z.object({ width: ratio, body: ratio, sub: ratio }).strict()
 const palette = z
   .object({
@@ -83,6 +125,7 @@ export const detailSchema = z
     backing: z.array(backingSchema).length(8).optional(),
     color: colorSchema.optional(),
     tone: toneIdentity.optional(),
+    identity: identity.optional(),
     mix,
     harmony,
     form: z.array(section).length(8),
