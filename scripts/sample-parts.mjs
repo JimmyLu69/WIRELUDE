@@ -115,6 +115,20 @@ function split(bank, zones, emit) {
     return [start - offset, length, start]
   })
 }
+// The shorter final Ogg page has different lacing, timestamps and CRC.
+// Retain those bytes from the full file, omit the shared pages and packets.
+function remainder(full, attack) {
+  let same = 0
+  while (same < attack.length && attack[same] === full[same]) same++
+  const last = attack.lastIndexOf('OggS')
+  const from = last + 27 + attack[last + 26]
+  const to = full.indexOf(attack.subarray(from), same)
+  const count = to < same ? 0 : attack.length - from
+  const offset = count ? to : same
+  const header = Buffer.alloc(16)
+  ;[same, from, count, offset].forEach((v, i) => header.writeUInt32LE(v, i * 4))
+  return Buffer.concat([header, full.subarray(same, offset), full.subarray(offset + count)])
+}
 export function sampleParts(target, read) {
   const manifest = {}
   const standard = JSON.parse(read('src/acoustic-catalog.ts').toString().split('export const catalog = ')[1])
@@ -134,9 +148,29 @@ export function sampleParts(target, read) {
       .slice(0, 16)
     const dir = join(target, 'takes', hash)
     mkdirSync(dir, { recursive: true })
+    // Independent, packet-aligned attacks from the same recordings. Retain
+    // the exact bank URLs so previously cached full takes remain usable.
+    const full = []
+    const zonesFull = split(bank, zones, (slot, data) => {
+      full.push(data)
+      writeFileSync(join(dir, id + '-' + slot + '.ogg'), data)
+    })
+    const head = id === 'upright' ? 66150 : 61740
+    const starts = split(
+      bank,
+      zones.map(([start, length]) => [start, Math.min(length, head + 2048)]),
+      (slot, data) => {
+        if (zones[slot][1] > head + 4096) {
+          writeFileSync(join(dir, id + '-' + slot + '-a2.ogg'), data)
+          writeFileSync(join(dir, id + '-' + slot + '-r2.bin'), remainder(full[slot], data))
+        }
+      },
+    )
     manifest[id] = {
       hash,
-      zones: split(bank, zones, (slot, data) => writeFileSync(join(dir, id + '-' + slot + '.ogg'), data)),
+      zones: zonesFull,
+      head,
+      attacks: starts.map(([offset], slot) => (zones[slot][1] > head + 4096 ? offset : -1)),
     }
   }
   return manifest

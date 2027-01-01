@@ -4,7 +4,14 @@ import { applyEdits, validateProject } from '../src/core.ts'
 import { demoProject } from '../src/demo.ts'
 import { melodyParts } from '../src/reference-review.ts'
 import { playedPattern, sourceNotes } from '../src/production.ts'
-import { describeReference, planar, blendReferences, type Reference } from '../src/reference-style.ts'
+import {
+  referenceBlend,
+  unassigned,
+  describeReference,
+  planar,
+  blendReferences,
+  type Reference,
+} from '../src/reference-style.ts'
 import { requestSample, MissingTake, sharedDecode, sampleSession } from '../src/sample-stream.ts'
 import { previewScore, previewWindows, seam } from '../src/reference-stream.ts'
 import { leadOptions, sectionalVoice } from '../src/reference-voices.ts'
@@ -217,17 +224,14 @@ test('A clear rhythmic source survives softer references. Independent keyboard a
   refs[2].weight = 0
   assert.equal(blendReferences(refs).detail?.identity?.parts.lead, 'piano')
 })
-test('A saved automatic duet reopens note for note, including the piano handoff and one bounded master trim', () => {
+test('Saved multi-source roles reopen note for note, including every player and one bounded master trim', () => {
   const style = blendReferences(band())
   const s = referenceSketch(style, 8121, 'balanced', 32)
   const restored = restoreTake(openStyle(styleFile(style, 32, s.seed)), 'balanced')
   const map = (take: typeof s) => {
     const song = validateProject(applyEdits(demoProject(), take.edits))
     const voices = song.production!.timeline!.lanes.filter((l) => l.musicalRole === 'melody')
-    assert.deepEqual(
-      voices.map((l) => l.source),
-      ['strings', 'piano'],
-    )
+    assert.deepEqual(voices.map((l) => l.source).sort(), ['lead', 'piano', 'strings'])
     const trim = song.production!.master.filter((f) => f.kind === 'trim')
     assert.equal(trim.length, 1)
     assert(trim[0].gain! > 0 && trim[0].gain! <= 11)
@@ -236,8 +240,8 @@ test('A saved automatic duet reopens note for note, including the piano handoff 
         l.clips.flatMap((c) => sourceNotes(song, l, c).map((n) => [c.at + n.step, n.pitch, l.source])),
       )
       .sort((a, b) => Number(a[0]) - Number(b[0]))
-    assert.equal(notes[0][2], 'piano')
-    assert.equal(notes.at(-1)![2], 'strings')
+    for (const role of ['strings', 'piano', 'lead']) assert(notes.some((n) => n[2] === role))
+    assert(new Set(melodyParts(take).flatMap((x) => x.entries)).size >= 4)
     assert.equal(new Set(notes.map((n) => n[0])).size, notes.length)
     assert.equal(notes.length, take.phrases.flatMap((f) => f.lead).length)
     return notes
@@ -396,4 +400,79 @@ test('Hosted slices keep streaming past 12s but a stalled reader still retries o
   await failed
   assert.equal(attempts[2].aborted, true)
   assert.equal(attempts.length, 3)
+})
+
+test('Explicit zeroes, manual pins and inherited role weights resolve identically in the editor and composer', () => {
+  for (const role of [
+    'groove',
+    'tone',
+    'mood',
+    'bass',
+    'drums',
+    'harmony',
+    'phrasing',
+    'structure',
+    'mix',
+  ] as const) {
+    const [a, b] = band()
+    a.weight = 50
+    b.weight = 0
+    a.weights = { [role]: 0 }
+    assert.equal(unassigned([a, b]), role)
+    assert.throws(() => referenceBlend([a, b]), /weights/)
+    const pin = { groove: '', tone: '', mood: '', [role]: b.id }
+    assert.equal(unassigned([a, b], pin), undefined)
+    assert.equal(referenceBlend([a, b], pin).leads[role], b.id)
+  }
+  const [a, b] = band()
+  a.weight = b.weight = 0
+  a.weights = { groove: 100, tone: 100, mood: 100 }
+  assert.equal(unassigned([a, b]), undefined)
+  assert.deepEqual(Object.values(referenceBlend([a, b]).leads), Array(9).fill(a.id))
+})
+test('A saved minor source cannot lock the meter. Following and pinning the same groove agree on drums', () => {
+  const [a, b] = band()
+  a.weight = 100
+  b.weight = 5
+  Object.assign(a.profile.rhythm!, { meter: '4/4', certainty: 0.87 })
+  Object.assign(b.profile.rhythm!, { meter: '3/4', manualMeter: true, certainty: 0.95 })
+  assert.equal(blendReferences([a, b]).rhythm!.meter, '4/4')
+  const pin = { groove: a.id, tone: b.id, mood: b.id }
+  const tone = (drums: string) => blendReferences([a, b], { ...pin, drums }).detail!.identity!.parts.drums
+  assert.equal(tone(''), tone(a.id))
+  assert.equal(blendReferences([a, b], { ...pin, groove: b.id }).rhythm!.meter, '3/4')
+})
+test('Five to twelve note cells retain their recurrence at a rounding boundary with 7.5 ms drift', () => {
+  for (let n = 5; n <= 12; n++) {
+    const score = (j: number) =>
+      phraseRepetition(
+        Array.from({ length: 8 }, (_, bar) =>
+          Array.from({ length: n }, (_, i) => ({
+            bar,
+            at: bar * 24 + 0.4 + i * 1.75 + ((i % 2 ? 1 : -1) * (bar - 3.5) * j) / 3.5,
+            length: 1,
+            pitch: 61 + ((i * 5) % 8),
+          })),
+        ).flat(),
+      )
+    assert(score(0) > 0.6)
+    assert(Math.abs(score(0) - score(0.06)) < 0.1)
+  }
+})
+test('Wind, brass and string quick previews retain their own voices and leave the take unchanged', () => {
+  const project = applyEdits(
+    demoProject(),
+    referenceSketch(blendReferences(band()), 296, 'balanced', 16).edits,
+  )
+  const tl = project.production!.timeline!
+  tl.lanes = (['strings', 'violin', 'cello', 'winds', 'clarinet', 'trumpet', 'harp'] as const).map(
+    (source, i) => ({ ...tl.lanes[0], id: String(i), source }),
+  )
+  const fast = previewScore(project).production!.timeline!
+  assert.deepEqual(
+    fast.lanes.map((l) => l.source),
+    tl.lanes.map((l) => l.source),
+  )
+  assert(fast.lanes.every((l) => 'previewModel' in l && l.previewModel))
+  assert(!tl.lanes.some((l) => 'previewModel' in l))
 })

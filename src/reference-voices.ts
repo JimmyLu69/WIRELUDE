@@ -64,7 +64,18 @@ export function voiceFamily(detail: Details) {
   if (detail.palette.guitar > 0.52 && attack > 0.66 && lowPulse > 0.22) return 'guitar'
   // A bright bowed ensemble with connected notes can have very little
   // bass pulse. Sustain and continuous pitch movement outweigh brightness.
-  if (bowed > 0.68 && sustainedModulation > 0.46 && separation < 0.19 && decay < 0.29) return 'bowed'
+  if (
+    sustainedModulation > 0.46 &&
+    separation < 0.19 &&
+    decay < 0.29 &&
+    (bowed > 0.68 ||
+      (detail.palette.strings > 0.5 &&
+        detail.palette.sustain > 0.51 &&
+        vibrato > 0.69 &&
+        separation < 0.08 &&
+        rake < 0.24))
+  )
+    return 'bowed'
   // Pedalled chords also have a long tail. Require separate attacks,
   // little glide and a polyphonic body before preferring keys to strings.
   if (keyEvidence(detail) >= 0.77) return 'keys'
@@ -221,7 +232,13 @@ export function chooseVoices(style: Style, detail: Details, direction: Direction
     else if (family === 'bowed') {
       const section = p.strings > 0.65 && p.sustain > 0.5 && width > 0.36
       voices.lead = section ? 'strings' : 'violin'
-      if (section) {
+      if (
+        section ||
+        (p.sustain > 0.5 &&
+          p.strings > 0.5 &&
+          (detail.expression?.vibrato ?? 0) > 0.69 &&
+          (detail.expression?.separation ?? 1) < 0.08)
+      ) {
         voices.answer = 'winds'
         voices.bass = 'cello'
         voices.pad = 'strings'

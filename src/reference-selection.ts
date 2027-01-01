@@ -475,6 +475,7 @@ export function phraseRepetition(events: CellNote[]) {
     byBar.get(e.bar)!.push(e)
   }
   const shapes = new Map<string, CellNote[][]>()
+  const grids = new Map<number, CellNote[][]>()
   const cells = new Map<string, number>()
   let short = 0
   const add = (id: string, weight: number, free: number) => {
@@ -483,9 +484,14 @@ export function phraseRepetition(events: CellNote[]) {
     cells.set(id, prior + 1)
   }
   for (const [bar, line] of byBar) {
-    const grid = line.map((n) => Math.round((n.at - line[0].at) * 2)).join(',')
     if (line.length > 1) {
-      add('grid/' + grid, 0.26, Math.max(3, Math.ceil(byBar.size / 7)))
+      const similar = grids.get(line.length) ?? []
+      const matches = similar.filter((a) =>
+        line.every((n, i) => Math.abs(n.at - line[0].at - (a[i].at - a[0].at)) < 0.26),
+      )
+      if (matches.length >= Math.max(3, Math.ceil(byBar.size / 7))) short += 0.26
+      similar.push(line)
+      grids.set(line.length, similar)
       if (line.length <= 4) {
         const contour = line.map((n) => n.pitch - line[0].pitch).join(',')
         const family = shapes.get(contour) ?? []
@@ -510,19 +516,36 @@ export function phraseRepetition(events: CellNote[]) {
       )
     }
   }
-  const counts = new Map<string, number>()
+  const counts = new Map<string, CellNote[][]>()
   let repeats = 0,
     loops = 0
   for (let i = 4; i < events.length; i++) {
     const line = events.slice(i - 4, i + 1)
     if (line[4].bar - line[0].bar > 2) continue
+    // Overlapping windows trace longer phrases. Bin only pitch intervals:
+    // two attacks on opposite sides of a rounding boundary can be 1 ms apart.
     const key = line
       .slice(1)
-      .map((n, j) => [n.pitch - line[j].pitch, Math.round((n.at - line[j].at) * 2)].join('/'))
+      .map((n, j) => n.pitch - line[j].pitch)
       .join(',')
-    const seen = counts.get(key) ?? 0
-    counts.set(key, seen + 1)
-    if (seen) repeats += seen === 1 ? 0.25 : 1
+    const prior = counts.get(key) ?? []
+    let seen = 0,
+      closest = 0
+    for (let j = prior.length - 1; j >= 0; j--) {
+      const candidate = prior[j]
+      const error = mean(
+        line.slice(1).map((n, k) => Math.abs(n.at - line[k].at - (candidate[k + 1].at - candidate[k].at))),
+      )
+      const fit = pulseSimilarity(line, candidate) * bound(1 - Math.max(0, error - 0.22) * 1.45)
+      if (fit >= 0.63) {
+        seen++
+        closest = Math.max(closest, fit)
+      }
+      if (seen >= 2 && closest > 0.98) break
+    }
+    prior.push(line)
+    counts.set(key, prior)
+    if (seen) repeats += (seen === 1 ? 0.25 : 1) * closest
     if (line.slice(2).every((n, j) => n.pitch === line[j].pitch)) loops++
   }
   return bound((repeats + loops) / Math.max(1, events.length - 4) + short / Math.max(1, byBar.size))

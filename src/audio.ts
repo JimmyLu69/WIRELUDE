@@ -673,7 +673,8 @@ export class Engine {
           player.start(start)
           at = start + buffer.duration - edge
           // Bound the scheduled PCM even for a very fast renderer.
-          while (live.size >= 3 && this.preview === request) await new Promise((r) => setTimeout(r, 100))
+          while (live.size >= 3 && at - ctx.currentTime > 5 && this.preview === request)
+            await new Promise((r) => setTimeout(r, 100))
           if (this.preview !== request) return
           next = await tail?.next()
         }

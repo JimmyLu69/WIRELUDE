@@ -175,7 +175,57 @@ export function arrange(
   const priority = (v: Lane['source']) => (v === 'piano' ? '0' : v === 'lead' ? 'z' : v)
   const first = partner && priority(partner) < priority(voices.lead)
   const quota = Math.round((first ? share : 1 - share) * pairs)
+  // A saved v2.9.8 duet retains its original order. New blends distribute
+  // whole phrases among all distinct colors using largest remainders.
+  const players = id?.inferred && id.players?.some((x) => x.voice === voices.lead) ? id.players : undefined
+  const order: Lane['source'][] = []
+  if (players) {
+    const seats = players
+      .map(({ voice, share }) => ({
+        voice,
+        share,
+        count: Math.floor(pairs * share),
+        extra: (pairs * share) % 1,
+        played: 0,
+      }))
+      .sort((a, b) => b.extra - a.extra || (a.voice < b.voice ? -1 : 1))
+    const spare = pairs - seats.reduce((s, x) => s + x.count, 0)
+    for (let i = 0; i < spare; i++) seats[i].count++
+    // Carry a phrase across an unbroken passage, prefer a new player at
+    // a change in texture. Reprise and answer positions use different timbres.
+    for (let i = 0; i < pairs; i++) {
+      const bar = i * 2,
+        bin = Math.floor((bar * 8) / bars),
+        span = spanAt(bar)
+      const part = span ?? form[bin],
+        energy = span?.energy ?? style.energy[bin]
+      const changed =
+        bar > 0 && (span ? span !== spanAt(bar - 1) : bin !== Math.floor(((bar - 1) * 8) / bars))
+      const score = (x: (typeof seats)[number]) => {
+        const bold = ['lead', 'trumpet', 'guitar', 'guzheng'].includes(x.voice)
+        const same = order[i - 1] === x.voice
+        const local = bold ? energy + part.drums : 1 - energy + part.space
+        const noise = rand(i + 1, 141 + x.voice.charCodeAt(0) + (sparse ? 40 : driving ? 90 : 0))()
+        const repeat =
+          part.repeat >= 0 && part.repeat < bin && order[Math.floor((part.repeat * pairs) / 8)] === x.voice
+        return (
+          ((i + 1) * x.count) / pairs -
+          x.played +
+          0.44 * local +
+          0.56 * noise +
+          (same ? (changed ? -0.5 : 0.73) : 0) +
+          (repeat ? 0.44 : 0) +
+          (bold ? (driving ? 0.34 : sparse ? -0.27 : 0) : 0)
+        )
+      }
+      const next = seats.filter((x) => x.played < x.count).sort((a, b) => score(b) - score(a))[0]
+      next.played++
+      order.push(next.voice)
+    }
+  }
+  const guest = (bar: number) => order[Math.floor(bar / 2)]
   const partnerCarries = (bar: number) => {
+    if (order.length) return guest(bar) === partner
     let x = Math.floor(bar / 2),
       rank = 0
     for (let n = pairs; n > 1; n /= 2) {
@@ -184,7 +234,7 @@ export function arrange(
     }
     return first ? rank < quota : rank >= quota
   }
-  const duet = !!partner && quota > 0 && quota < pairs
+  const duet = !!partner && (order.length ? order.includes(partner) : quota > 0 && quota < pairs)
   const dialogue = duet && bars >= 16 && bowedLead && voices.pad === 'piano' && partner === 'piano'
   const colorsByPart = Array.from({ length: 8 }, (_, i) => sectionalVoice(detail, i))
   const relay =
@@ -192,7 +242,8 @@ export function arrange(
     bowedLead &&
     colorsByPart.includes('winds') &&
     colorsByPart.includes('strings') &&
-    partner !== 'winds'
+    partner !== 'winds' &&
+    !order.includes('winds')
   const windsCarry = (bar: number) => relay && colorsByPart[Math.floor((bar * 8) / bars)] === 'winds'
   const keysCarry = (bar: number) => (duet && partnerCarries(bar)) || windsCarry(bar)
   const parts = Array.from({ length: bars / 8 }, () => core())
@@ -1086,7 +1137,8 @@ export function arrange(
                 delay: 0.08,
                 lfoDepth: 0.04,
               }
-            : main === 'lead' && (voices.lead === 'lead' || (duet && partner === 'lead'))
+            : main === 'lead' &&
+                (voices.lead === 'lead' || order.includes('lead') || (duet && partner === 'lead'))
               ? {
                   wave: 'square' as const,
                   acoustic: 0,
@@ -1417,8 +1469,16 @@ export function arrange(
     })
     if (solo.clips.some((c) => c.notes.length)) lanes.push(solo)
   }
-  if (duet) handoff(partner!, partnerCarries)
-  if (relay) handoff('winds', (bar) => windsCarry(bar) && (!duet || !partnerCarries(bar)))
+  if (order.length) {
+    for (const voice of new Set(order)) {
+      if (voice !== voices.lead) handoff(voice, (bar) => guest(bar) === voice)
+    }
+  } else if (duet) handoff(partner!, partnerCarries)
+  if (relay)
+    handoff(
+      'winds',
+      (bar) => windsCarry(bar) && (order.length ? guest(bar) === voices.lead : !duet || !partnerCarries(bar)),
+    )
   // When a string section hands off to a wind solo, the number of
   // attacks can change much faster than the intended crescendo. Estimate
   // the played power in each bar and limit the gain correction at the seam.

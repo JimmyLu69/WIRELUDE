@@ -661,7 +661,45 @@ function model(
           Math.exp(-t * (22 - opening * 19))
     }
     // Detuned modes of the bridge, pitch pressure, bamboo air and a vowel tract.
-    if (lane.source === 'modalKeys') {
+    if (lane.source === 'trumpet') {
+      const rise = Math.min(1, t * (20 + 26 * v))
+      const lip = phase + 0.12 * Math.sin(t * 31) * Math.min(1, t * 4) - 0.34 * Math.exp(-t * 38)
+      const buzz = Math.tanh((1.1 + v * 1.3) * Math.sin(lip))
+      s =
+        rise *
+        (0.7 * buzz +
+          0.36 * Math.sin(2 * lip) +
+          0.2 * v * Math.sin(3 * lip) +
+          0.1 * v * Math.sin(4 * lip) +
+          0.028 * n * Math.exp(-t * 16))
+    } else if (lane.source === 'strings' || lane.source === 'cello' || lane.source === 'violin') {
+      const section = lane.source === 'strings'
+      const main = phase + 0.29 * Math.sin(33 * t) * Math.min(1, t * 3)
+      const bridge = (p: number) =>
+        Math.sin(p) + 0.46 * Math.sin(2 * p) + 0.26 * Math.sin(3 * p) + 0.12 * Math.sin(4 * p)
+      const bow = section
+        ? (bridge(main) + bridge(main * 1.004 + 0.35) + bridge(main * 0.997 - 0.35)) / 3
+        : bridge(main)
+      s =
+        (0.78 * bow + (lane.source === 'cello' ? 0.18 : 0.04) * Math.sin(main) + 0.04 * n * lane.noise) *
+        Math.min(1, t * (section ? 9 : 19))
+    } else if (lane.source === 'winds' || lane.source === 'clarinet') {
+      const bore = phase + Math.sin(t * 32) * Math.min(t * 3, 1) * 0.15
+      s =
+        (Math.sin(bore) +
+          (lane.source === 'clarinet' ? 0.35 : 0.07) * Math.sin(3 * bore) +
+          0.08 * Math.sin(2 * bore) +
+          n * (0.035 + 0.04 * Math.exp(-t * 18))) *
+        Math.min(1, t * 38) *
+        0.82
+    } else if (lane.source === 'harp') {
+      s =
+        (Math.sin(phase) +
+          0.46 * Math.sin(2.001 * phase) * Math.exp(-t * 3) +
+          0.25 * Math.sin(3.004 * phase) * Math.exp(-t * 6) +
+          0.09 * n * Math.exp(-t * 37)) *
+        Math.exp(-1.55 * t)
+    } else if (lane.source === 'modalKeys') {
       s = 0
       for (let j = 0; j < modeRatios.length; j++) {
         const ratio = modeRatios[j]
@@ -776,9 +814,13 @@ export async function renderPlayer(
     player.output!.connect(air)
     patches.set('bank', player)
   }
-  const live = await recordedPlayer(ctx, lane, air, session, notesWithTime)
-  if (session && !lane.bank && !live) {
+  // Only present on ephemeral preview lanes. Keep the source for articulation,
+  // and keep modelled buffers distinct from recordings in the dry voice cache.
+  const modelled = (lane as Lane & { previewModel?: boolean }).previewModel
+  const live = modelled ? undefined : await recordedPlayer(ctx, lane, air, session, notesWithTime)
+  if (session && !modelled && !lane.bank && !live) {
     const selected = new Map<number, Map<number, number>>()
+    const extent = new Map<number, Map<number, number>>()
     const ordinal = new Map<number, number>()
     for (const h of notesWithTime) {
       const { index, turn, n, count, amplitude } = planTake(lane, h, ordinal)
@@ -786,11 +828,24 @@ export async function renderPlayer(
       const slots = selected.get(index) ?? new Map<number, number>()
       for (let k = 0; k < n; k++)
         for (let i = 0; i < count; i++)
-          for (const z of acousticTakes(index, h.pitch, amplitude(k), turn + k * count + i))
+          for (const z of acousticTakes(index, h.pitch, amplitude(k), turn + k * count + i)) {
             if (!slots.has(z.slot)) slots.set(z.slot, h.t)
+            if (session.attacks) {
+              const times = extent.get(index) ?? new Map<number, number>()
+              const bend = h.expression?.reduce((a, b) => Math.max(a, Math.abs(b.bend)), 0) ?? 0
+              const gate =
+                h.length + (lane.source === 'piano' ? (h.damper ?? 0) : 0) + 0.25 + 0.55 * lane.pedal
+              const seconds =
+                0.1 + Math.min(gate, frames / rate - h.t) * 2 ** ((z.cents + 100 * bend + 85) / 1200)
+              times.set(z.slot, Math.max(times.get(z.slot) ?? 0, seconds))
+              extent.set(index, times)
+            }
+          }
       selected.set(index, slots)
     }
-    await Promise.all([...selected].map(([index, slots]) => prepareSelected(ctx, index, slots, session)))
+    await Promise.all(
+      [...selected].map(([index, slots]) => prepareSelected(ctx, index, slots, session, extent.get(index))),
+    )
   }
   let previous = 0,
     allocated = 0
@@ -1063,7 +1118,7 @@ export async function renderPlayer(
         })
       } else if (live) {
         live(h, h.connected ? previous : 0, elapsed)
-      } else if (index !== undefined) {
+      } else if (!modelled && index !== undefined) {
         const key =
           style === 'legato'
             ? 'legato-' + index

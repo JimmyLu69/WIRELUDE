@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## [2.9.9] - 2027-01-01
+
+**Reference Studio · Faster first sound and ensemble writing** · [Open the studio](https://wirelude.vercel.app/#reference) · [Measurements and limits](docs/2.9.9.md) · [中文指南](docs/reference-studio.md)
+
+- Drop audio, play a source and set weights as the editor loads. Short notes can use the original instrument’s attack packets. Sustained notes reuse downloaded bytes.
+- Resolve all nine roles consistently, keep explicit zeroes and show missing assignments without losing uploads. Compare normalized influence with actual scored parts.
+- Distribute new lead phrases across compatible players. Keep the dominant meter, recognize narrow string recordings and check uncertain beats at several starting points.
+- Preserve instrument families in quick auditions. Detect longer transposed repetitions despite small timing changes.
+- Six recordings passed 42 joint lead, backing, tempo and meter checks. The empty-cache 10 Mbps signal test reached full sound in 0.59 s. At 0.35 Mbps it needed 20.49 s to buffer continuous playback. The 10 s slow-link target remains open.
+
+参考创作支持边加载边选曲，按声部查看混合比例和乐器接奏。修复零权重白屏、弱参考改拍号、弦乐误识别、古筝裁头变速和重复动机漏判。原音质按需读取录音分片，慢网会增加缓冲以减少断音。
+
 ## [2.9.8] - 2027-01-01
 
 **Reference Studio · Fast previews and weighted solos** · [Try it](https://wirelude.vercel.app/#reference) · [Results and limits](docs/2.9.8.md) · [中文指南](docs/reference-studio.md)

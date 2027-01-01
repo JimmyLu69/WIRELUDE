@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react'
 import { rememberChoice } from './taste.ts'
 import { referenceProposal } from './reference-review.ts'
 import { checkRepair, directMusic } from './ear.ts'
+import { intake } from './reference-early.ts'
 import OfflineDSP from './offline-worker.ts?worker&inline'
 import { registerOfflineDSP } from './async-dsp.ts'
 import { musicReview } from './music-critic.ts'
@@ -1875,7 +1876,10 @@ if (portable && location.hash === '#render') {
     },
   })
 } else {
-  const mount = () => createRoot(document.getElementById('root')!).render(<App />)
+  const mount = async () => {
+    if (intake.ready) await intake.ready()
+    createRoot(document.getElementById('root')!).render(<App />)
+  }
   if (languageReady) void languageReady.then(mount)
   else mount()
 }

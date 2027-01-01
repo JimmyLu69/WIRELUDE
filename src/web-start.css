@@ -1,0 +1,136 @@
+.wl-intake {
+  --ink: #1f2025;
+  --dim: #6a6b75;
+  --paper: #fff;
+  --line: #dfe0e8;
+  --accent: #6456d6;
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  font:
+    15px/1.45 system-ui,
+    sans-serif;
+  color: var(--ink);
+  background: #f5f5f7;
+  padding: clamp(18px, 4vw, 52px);
+}
+.wl-intake header,
+.wl-intake section {
+  max-width: 760px;
+  margin: auto;
+}
+.wl-intake header {
+  display: flex;
+  align-items: center;
+  font-size: 15px;
+  font-weight: 740;
+  gap: 10px;
+  letter-spacing: 1px;
+}
+.wl-intake header img {
+  width: 26px;
+  height: 26px;
+}
+.wl-intake header span {
+  font-size: 12px;
+  letter-spacing: 0;
+  font-weight: 500;
+  color: var(--dim);
+}
+.wl-intake progress {
+  margin-inline-start: auto;
+  accent-color: var(--accent);
+  width: 80px;
+  height: 5px;
+}
+.wl-intake section {
+  margin-block: clamp(36px, 12vh, 125px) 30px;
+}
+.wl-intake h1 {
+  font-size: clamp(26px, 4.2vw, 38px);
+  letter-spacing: -0.04em;
+  margin: 0;
+}
+.wl-intake p {
+  margin: 8px 0 26px;
+  color: var(--dim);
+}
+.wl-intake label {
+  display: grid;
+  text-align: center;
+  justify-items: center;
+  align-content: center;
+  position: relative;
+  gap: 12px;
+  min-height: 210px;
+  padding: 20px;
+  border: 1px dashed var(--line);
+  border-radius: 20px;
+  background: var(--paper);
+  cursor: pointer;
+}
+.wl-intake label:focus-within,
+.wl-intake label:hover {
+  outline: 2px solid var(--accent);
+}
+.wl-intake svg {
+  width: 105px;
+  fill: var(--accent);
+}
+.wl-intake input[type='file'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+}
+.wl-intake small,
+.wl-intake footer {
+  color: var(--dim);
+  font-size: 13px;
+}
+.wl-intake article {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto minmax(58px, 20%) auto;
+  gap: 10px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.wl-intake article strong {
+  font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wl-intake article audio {
+  height: 34px;
+  width: 100%;
+  grid-column: 1/-1;
+}
+.wl-intake input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.wl-intake button {
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: 8px;
+  color: var(--ink);
+  font: inherit;
+  min-height: 33px;
+  min-width: 33px;
+  cursor: pointer;
+}
+@media (prefers-color-scheme: dark) {
+  .wl-intake {
+    --ink: #f4f4fa;
+    --dim: #b6b6c0;
+    --accent: #aca0ff;
+    --paper: #25252b;
+    --line: #484951;
+    background: #17171b;
+    color-scheme: dark;
+  }
+}

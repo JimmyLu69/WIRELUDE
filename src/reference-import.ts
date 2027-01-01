@@ -1,3 +1,4 @@
+import { intake } from './reference-early.ts'
 import { directions } from './reference-sketch.ts'
 import { selectTakes, type screen } from './reference-selection.ts'
 import AnalysisWorker from './reference-worker.ts?worker&inline'
@@ -148,8 +149,20 @@ export class ReferenceImporter {
     if (owner) return owner.analyze(file, region)
     if (file.size > fileLimit) throw Error('large')
     const generation = this.generation
-    const id = this.ids.get(file) ?? crypto.randomUUID()
+    const start = intake.pending.get(file)
+    intake.pending.delete(file)
+    const id = start?.id ?? this.ids.get(file) ?? crypto.randomUUID()
     let result = this.ids.has(file) ? await this.query({ id, region }) : null
+    if (start) {
+      if (!this.worker) this.worker = start.worker
+      const analyzed = await start.work
+      if (this.worker !== start.worker || !analyzed) {
+        start.worker.terminate()
+        if (this.worker === start.worker) this.worker = undefined
+      }
+      if (generation !== this.generation) throw Error('disposed')
+      if (region === 'whole') result = analyzed
+    }
     if (!result) {
       const decoded = await new OfflineAudioContext(2, 1, 24000).decodeAudioData(await file.arrayBuffer())
       if (generation !== this.generation) throw Error('disposed')

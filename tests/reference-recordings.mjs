@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 
 const file = process.argv[2]
-assert(file, 'Pass a local JSON manifest. See docs/2.9.8.md.')
+assert(file, 'Pass a local JSON manifest. See docs/2.9.9.md.')
 const records = JSON.parse(await readFile(file, 'utf8'))
 assert(Array.isArray(records) && records.length)
 const bundle = await build({
@@ -26,9 +26,11 @@ const bundle = await build({
   const raw=Array.from({length:Math.min(2,audio.numberOfChannels)},(_,i)=>audio.getChannelData(i))
   const ch=raw.length===1?[raw[0],raw[0]]:raw
   const whole=describeReference(audio)
-  return ['whole','opening','middle','ending','mono','quiet','trim'].map(test=>{
+  return ['whole','opening','middle','ending','mono','quiet','trim','narrow','swapped','padded','trim1'].map(test=>{
     const mono=test==='mono'?ch[0].map((x,i)=>(x+ch[1][i])/2):null
-    const data=mono?[mono]:test==='quiet'?ch.map(c=>c.map(x=>x*10**(-12/20))):test==='trim'?ch.map(c=>c.subarray(12000)):null
+    const data=test==='narrow'?ch.map(c=>c.map((x,i)=>0.15*x+0.425*(ch[0][i]+ch[1][i]))):
+      test==='swapped'?[ch[1],ch[0]]:test==='padded'?ch.map(c=>{const a=new Float32Array(c.length+12000);a.set(c,12000);return a}):
+      test==='trim1'?ch.map(c=>c.subarray(24000)):mono?[mono]:test==='quiet'?ch.map(c=>c.map(x=>x*10**(-12/20))):test==='trim'?ch.map(c=>c.subarray(12000)):null
     const measurement=data?describeReference(planar(data,24000)):test==='whole'?whole:describeReference(audio,test,whole.profile)
     const p=blendReferences([{...measurement,id:'local',name:'local',weight:1}])
     const v=chooseVoices(p,p.detail,'balanced',p.rhythm)
@@ -70,7 +72,17 @@ try {
       const pulse = r.bpm == null || (m.bpm != null && Math.abs(m.bpm - r.bpm) <= 2)
       const meter = r.meter == null || m.meter === r.meter
       const family = !r.family || m.family === r.family
-      return { ...m, pass: pulse && meter && family && m.tempoConsistent }
+      const role = (key) => (r[key]?.length ? r[key].includes(m[key][0]) : null)
+      return {
+        ...m,
+        pulse,
+        meterOK: meter,
+        familyOK: family,
+        lead1: role('lead'),
+        backing1: role('backing'),
+        answer1: role('answer'),
+        pass: pulse && meter && family && m.tempoConsistent,
+      }
     })
     const top = (role, n) =>
       r[role]?.length ? checks[0][role].slice(0, n).some((v) => r[role].includes(v)) : null
@@ -101,11 +113,29 @@ const summary = Object.fromEntries(
   ['lead1', 'lead2', 'backing1', 'backing2', 'answer1'].map((k) => [k, count(results.map((r) => r[k]))]),
 )
 summary.fixed = count(results.filter((r) => r.stable).flatMap((r) => r.checks.map((x) => x.pass)))
+const perturbations = results
+  .filter((r) => r.stable)
+  .flatMap((r) =>
+    r.checks.filter((m) =>
+      ['whole', 'mono', 'quiet', 'narrow', 'swapped', 'padded', 'trim1'].includes(m.test),
+    ),
+  )
+for (const k of ['lead1', 'backing1', 'answer1', 'pulse', 'meterOK', 'familyOK'])
+  summary['variants_' + k] = count(perturbations.map((m) => m[k]))
+summary.combined = count(
+  perturbations.map((m) =>
+    m.lead1 == null || m.backing1 == null ? null : m.lead1 && m.backing1 && m.pulse && m.meterOK,
+  ),
+)
 console.log(summary)
 await mkdir('artifacts', { recursive: true })
 await writeFile('artifacts/reference-recordings.json', JSON.stringify({ summary, results }, null, 2))
 assert.equal(summary.fixed.hits, summary.fixed.total, 'Fixed tempo, meter, family or project clock mismatch')
 if (process.env.WIRELUDE_VOICE_GATE === '1') {
+  assert(
+    summary.combined.total && summary.combined.hits === summary.combined.total,
+    'Leading instrument, accompaniment, tempo or meter changed on a labelled variant',
+  )
   assert(summary.lead1.total && summary.lead1.hits / summary.lead1.total >= 0.9)
   assert(summary.backing1.total && summary.backing1.hits / summary.backing1.total >= 0.85)
 }

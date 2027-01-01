@@ -36,6 +36,16 @@ const identity = z
     support: ratio.optional(),
     inferred: z.boolean().optional(),
     duet: pitched.optional(),
+    players: z
+      .array(z.object({ voice: pitched, share: ratio }).strict())
+      .min(1)
+      .max(6)
+      .refine(
+        (xs) =>
+          new Set(xs.map((x) => x.voice)).size === xs.length &&
+          Math.abs(xs.reduce((s, x) => s + x.share, 0) - 1) < 1e-5,
+      )
+      .optional(),
     parts: z
       .object({
         lead: pitched,

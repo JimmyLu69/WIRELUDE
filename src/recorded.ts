@@ -65,6 +65,7 @@ export async function recordedPlayer(
   let buffer: AudioBuffer | undefined, slices: Map<number, AudioBuffer> | undefined
   let collecting = false
   const requested = new Map<number, number>()
+  const extent = new Map<number, number>()
   const rows = catalog[id] as Zone[]
   const zones = new Map<string, Zone[]>()
   for (const row of rows) {
@@ -103,6 +104,8 @@ export async function recordedPlayer(
       for (const gain of hats) gain.gain.setTargetAtTime(0, t, 0.006)
       hats.length = 0
     }
+    const decay =
+      style === 'mute' ? 0.013 : piano ? 0.086 + (lane.touch ?? 0) * 0.075 * (h.pedal ?? 0) ** 2 : 0.044
     const mix = (mic: string, l: number, gain: number, off = false) => {
       if (gain < 0.0001) return
       const key = [root, l, mic].join('-')
@@ -117,8 +120,19 @@ export async function recordedPlayer(
       const skipped = off ? 0 : elapsed * speed
       if (skipped >= count / sr) return
       const slot = rows.indexOf(matches[seq % matches.length])
+      const at = t + (off ? gate : 0)
+      if (at >= ctx.length / ctx.sampleRate) return
       if (collecting) {
-        if (!requested.has(slot)) requested.set(slot, t)
+        if (!requested.has(slot)) requested.set(slot, at)
+        const bend =
+          (style === 'harmonic' || lane.glideMs || ['hammer', 'pull', 'slide'].includes(style) ? 2 : 1.15) *
+          2 **
+            ((Math.abs(lane.bendCents ?? 0) / 100 +
+              (h.expression?.reduce((a, b) => Math.max(a, Math.abs(b.bend)), 0) ?? 0)) /
+              12)
+        // After 17 time constants the release is below -147 dB.
+        const time = Math.min(ctx.length / ctx.sampleRate - at, off || kit ? Infinity : gate + 17 * decay)
+        extent.set(slot, Math.max(extent.get(slot) ?? 0, 0.04 + Math.max(0, time) * speed * bend))
         return
       }
       const src = ctx.createBufferSource(),
@@ -172,12 +186,7 @@ export async function recordedPlayer(
         const ramp = style === 'hammer' ? 0.009 : style === 'pull' ? 0.016 : style === 'slide' ? 0.035 : 0.024
         amp.gain.linearRampToValueAtTime(level, when + Math.min(gate * 0.35, ramp))
       }
-      if (!off)
-        amp.gain.setTargetAtTime(
-          0,
-          when + gate - elapsed,
-          style === 'mute' ? 0.013 : piano ? 0.086 + touch * 0.075 * (h.pedal ?? 0) ** 2 : 0.044,
-        )
+      if (!off) amp.gain.setTargetAtTime(0, when + gate - elapsed, decay)
       if (kit && (root === 44 || root === 46)) hats.push(amp)
       if (!off && ((piano && lane.softPedal) || (!kit && !piano && (lane.palm || lane.pickPoint != null)))) {
         const eq = ctx.createBiquadFilter()
@@ -257,7 +266,10 @@ export async function recordedPlayer(
       slices = new Map(
         await loadZones(session, id, (s) =>
           Promise.all(
-            Array.from(requested, async ([slot, t]) => [slot, await loadTake(id, slot, s, t)] as const),
+            Array.from(
+              requested,
+              async ([slot, t]) => [slot, await loadTake(id, slot, s, t, extent.get(slot))] as const,
+            ),
           ),
         ),
       )

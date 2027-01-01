@@ -1,6 +1,7 @@
 // Scope loading to a single reference render. A shared fetch stays alive until
 // its last subscriber leaves, including when two candidates use the same piano.
 export type SampleProgress = {
+  retries?: number
   done: number
   total: number
   bytes: number
@@ -15,6 +16,7 @@ export type SampleSession = {
   notify?: (progress: SampleProgress) => void
   progress: SampleProgress
   onsets?: Map<string, number>
+  attacks?: boolean
 }
 export function sampleSession(signal?: AbortSignal, notify?: SampleSession['notify']): SampleSession {
   return {
@@ -54,13 +56,37 @@ function acquire(signal: AbortSignal, onset: number) {
     waiting.set(start, onset)
   })
 }
-type Manifest = Record<string, { hash: string; zones: [number, number, number][] }>
+type Manifest = Record<
+  string,
+  { hash: string; zones: [number, number, number][]; head?: number; attacks?: number[] }
+>
 let manifest: Manifest | undefined
 export function hasTakes(id?: string) {
   manifest ??= JSON.parse(document.getElementById('wl-takes')?.textContent || '{}') as Manifest
   return id ? Object.hasOwn(manifest, id) : !!Object.keys(manifest).length
 }
 const pcm = new Map<string, AudioBuffer>()
+const packed = new WeakMap<AudioBuffer, ArrayBuffer>()
+export function completeTake(attack: ArrayBuffer, rest: ArrayBuffer) {
+  const header = new DataView(rest)
+  const same = header.getUint32(0, true),
+    from = header.getUint32(4, true),
+    count = header.getUint32(8, true),
+    at = header.getUint32(12, true)
+  if (
+    same > attack.byteLength ||
+    from + count > attack.byteLength ||
+    at < same ||
+    at - same + 16 > rest.byteLength
+  )
+    throw Error('Invalid continuation')
+  const bytes = new Uint8Array(same + count + rest.byteLength - 16)
+  bytes.set(new Uint8Array(attack, 0, same))
+  bytes.set(new Uint8Array(rest, 16, at - same), same)
+  bytes.set(new Uint8Array(attack, from, count), at)
+  bytes.set(new Uint8Array(rest, 16 + at - same), at + count)
+  return bytes.buffer
+}
 let size = 0
 const shelf = 'wirelude-takes-v1'
 let cleaning = Promise.resolve()
@@ -91,19 +117,29 @@ export function sharedDecode<K, T>(load: (key: K, session: SampleSession) => Pro
   }
 }
 const take = sharedDecode((key: string, session) => {
-  const [id, slot] = key.split('/')
-  return decodeTake(id, Number(slot), session)
+  const [id, slot, short] = key.split('/')
+  return decodeTake(id, Number(slot), session, !!short)
 })
-export function loadTake(id: string, slot: number, session: SampleSession, onset = 0) {
+export function loadTake(id: string, slot: number, session: SampleSession, onset = 0, seconds = Infinity) {
   const times = (session.onsets ??= new Map())
   const key = id + '/' + slot
   times.set(key, Math.min(times.get(key) ?? Infinity, onset))
-  return take(key, session)
+  const bank = manifest![id]
+  const early = session.attacks && seconds * 44100 <= (bank.head ?? 0) && (bank.attacks?.[slot] ?? -1) >= 0
+  return take(early ? key + '/a' : key, session)
 }
-async function decodeTake(id: string, slot: number, session: SampleSession) {
+async function decodeTake(
+  id: string,
+  slot: number,
+  session: SampleSession,
+  short = false,
+): Promise<AudioBuffer> {
   session.signal?.throwIfAborted()
-  const { hash, zones } = manifest![id]
-  const url = '/takes/' + hash + '/' + id + '-' + slot + '.ogg'
+  const { hash, zones, head, attacks } = manifest![id]
+  const path = '/takes/' + hash + '/' + id + '-' + slot
+  const full = path + '.ogg'
+  if (short && pcm.has(full)) short = false
+  const url = short ? path + '-a2.ogg' : full
   const hit = pcm.get(url)
   if (hit) {
     session.progress.cacheHits++
@@ -111,8 +147,24 @@ async function decodeTake(id: string, slot: number, session: SampleSession) {
     pcm.set(url, hit)
     return hit
   }
-  const [start, length] = zones[slot]
-  const bytes = await requestSample(url, session, session.onsets?.get(id + '/' + slot))
+  const [start, length] = short ? [attacks![slot], head!] : zones[slot]
+  const prefix = short ? undefined : pcm.get(path + '-a2.ogg')
+  const attack = prefix && packed.get(prefix)
+  const onset = session.onsets?.get(id + '/' + slot)
+  const readFull = () => requestSample(full, session, onset)
+  const request = attack
+    ? requestSample(path + '-r2.bin', session, onset)
+        .then((data) => completeTake(attack, data))
+        .catch((e) => {
+          if (e instanceof MissingTake) return readFull()
+          throw e
+        })
+    : requestSample(url, session, onset)
+  const bytes = await request.catch((e) => {
+    if (short && e instanceof MissingTake) return null
+    throw e
+  })
+  if (!bytes) return decodeTake(id, slot, session)
   const startDecode = performance.now()
   let decoded: AudioBuffer
   try {
@@ -133,6 +185,7 @@ async function decodeTake(id: string, slot: number, session: SampleSession) {
     buffer.getChannelData(c).set(decoded.getChannelData(c).subarray(start, start + length))
   if (!pcm.has(url)) {
     pcm.set(url, buffer)
+    if (short) packed.set(buffer, bytes)
     size += length * 8
     while (size > 96 * 1024 ** 2 && pcm.size) {
       const key = pcm.keys().next().value!
@@ -177,7 +230,7 @@ export async function loadZones<T>(
     }
   }
 }
-async function get(url: string, signal: AbortSignal, onset: number) {
+async function get(url: string, signal: AbortSignal, onset: number, progressInfo: SampleProgress) {
   await acquire(signal, onset)
   try {
     if (url.startsWith('/takes/') && typeof caches !== 'undefined') {
@@ -233,6 +286,7 @@ async function get(url: string, signal: AbortSignal, onset: number) {
         clearTimeout(deadline)
         signal.removeEventListener('abort', cancel)
       }
+      progressInfo.retries = (progressInfo.retries ?? 0) + 1
       await new Promise((r) => setTimeout(r, 120))
     }
   } finally {
@@ -253,7 +307,7 @@ export async function requestSample(url: string, session: SampleSession, onset =
   let job = downloading.get(url)
   if (!job || job.controller.signal.aborted) {
     const controller = new AbortController()
-    const task = get(url, controller.signal, onset).finally(() => {
+    const task = get(url, controller.signal, onset, progress).finally(() => {
       if (downloading.get(url)?.controller === controller) downloading.delete(url)
     })
     job = { controller, task, users: 0 }

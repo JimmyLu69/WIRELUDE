@@ -43,7 +43,11 @@ const index = readFileSync(join(target, 'index.html'))
 for (const entry of readdirSync(join(target, 'assets'))) {
   if (!/^[\w.-]+\.(css|js|json|woff2?)$/.test(entry)) throw Error('Unexpected public asset ' + entry)
   const path = '/assets/' + entry
-  if (!entry.endsWith('.json') && index.includes('"' + path + '"')) shell.push(path)
+  if (
+    (!entry.endsWith('.json') && index.includes('"' + path + '"')) ||
+    /^(main|reference-worker|offline-worker)-.*\.(js|css)$/.test(entry)
+  )
+    shell.push(path)
 }
 const worker = read('scripts/web-worker.js').toString().replace('__SHELL__', JSON.stringify(shell))
 const template = gzipSync(read('dist/Wirelude.html'), { level: 4 })
@@ -76,6 +80,10 @@ const sources = [
   'scripts/doctor.mjs',
   'scripts/web-worker.js',
   'scripts/web-bundle.mjs',
+  'src/web-start.ts',
+  'src/web-start.css',
+  'src/reference-early.ts',
+  'src/codec-check.ts',
   'src/LoopTools.tsx',
   'src/tapTempo.ts',
   'src/effects-sync.ts',

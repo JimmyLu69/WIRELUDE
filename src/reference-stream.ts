@@ -14,13 +14,13 @@ const models: Partial<Record<Lane['source'], Lane['source']>> = {
   archtop: 'guitar',
   piano: 'modalKeys',
   feltkeys: 'modalKeys',
-  strings: 'erhu',
-  violin: 'erhu',
-  cello: 'erhu',
-  winds: 'dizi',
-  clarinet: 'pipe',
-  trumpet: 'shakuhachi',
-  harp: 'guqin',
+  strings: 'strings',
+  violin: 'violin',
+  cello: 'cello',
+  winds: 'winds',
+  clarinet: 'clarinet',
+  trumpet: 'trumpet',
+  harp: 'harp',
 }
 export function previewScore(project: Project) {
   const production = project.production!,
@@ -28,7 +28,12 @@ export function previewScore(project: Project) {
   const lanes = timeline.lanes.map((l) => {
     const source = models[l.source]
     if (!source || l.bank || l.pack || l.frozen) return l
-    return { ...l, source, softPedal: l.source === 'feltkeys' ? 0.76 : l.softPedal }
+    return {
+      ...l,
+      source,
+      previewModel: source === l.source,
+      softPedal: l.source === 'feltkeys' ? 0.76 : l.softPedal,
+    }
   })
   return { ...project, production: { ...production, timeline: { ...timeline, lanes } } }
 }
@@ -68,14 +73,23 @@ export async function streamPreview(
     rate = mode === 'quick' ? 24000 : 48000
   if (mode === 'quick') project = previewScore(project)
   const samples = sampleSession(signal, notify)
-  // Start the network-free render with one bar. For explicit studio sound
-  // reserve at least seven seconds for the next fetch on the hosted player.
+  // Stage the first second from packet-aligned original attacks. Subsequent
+  // windows retain the same score, render rate, preroll and release tails.
   const windows = previewWindows(project, rate, mode === 'quick' ? 1 : 2)
   if (mode === 'full') {
-    while (windows.length > 1 && windows[0].frames < rate * 7) {
-      const following = windows.splice(1, 1)[0]
-      windows[0].frames = following.start + following.frames
-    }
+    const end = Math.round(rate * 0.78)
+    const start = end - Math.round(rate * seam)
+    const next = windows[0]
+    const split = Math.min(Math.round(2.22 * rate), next.frames - Math.round(rate * 0.15))
+    const rest = split - Math.round(rate * seam)
+    windows.splice(
+      0,
+      1,
+      { start: 0, warm: 0, frames: end },
+      { start, warm: start, frames: split - start },
+      { start: rest, warm: rest, frames: next.frames - rest },
+    )
+    samples.attacks = true
   }
   let cursor = 0
   async function next() {
@@ -99,13 +113,34 @@ export async function streamPreview(
     }
     // Retain the two opening windows on long songs and all of a short
     // one. A single slow-tempo arrangement otherwise pins hundreds of MB.
-    if (i < 2 || project.production!.timeline!.bars <= 8) cache[i] = out
+    if (i < (mode === 'full' ? 3 : 2) || project.production!.timeline!.bars <= 8) cache[i] = out
     return out
   }
   const opening = (await next())!
+  // Use observed network time to increase runway on a congested link.
+  // Only rendered original-instrument audio counts towards this reserve.
+  const primed: AudioBuffer[] = []
+  if (mode === 'full') {
+    const { loadEnd, retries } = samples.progress
+    const target = retries || loadEnd > 2400 ? 6.5 : loadEnd > 1450 ? 3.7 : loadEnd > 650 ? 2 : 0
+    let ahead = opening.duration
+    while (ahead < target) {
+      const chunk = await next()
+      if (!chunk) break
+      primed.push(chunk)
+      ahead += chunk.duration - seam
+    }
+  }
   samples.notify = undefined
   return {
     opening,
-    continuation: { abort: () => controller.abort(), next, overlap: seam } satisfies Continuation,
+    continuation: {
+      abort: () => controller.abort(),
+      next: async () => {
+        signal.throwIfAborted()
+        return primed.shift() ?? next()
+      },
+      overlap: seam,
+    } satisfies Continuation,
   }
 }

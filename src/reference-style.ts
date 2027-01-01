@@ -195,7 +195,8 @@ export function describeReference(
       ? habits?.steady
       : undefined
   let { bpm } = fallback ?? time
-  const { confidence, sync } = fallback ?? time
+  let { confidence } = fallback ?? time
+  const { sync } = fallback ?? time
   const rhythm = fallback
     ? {
         ...time.rhythm,
@@ -261,13 +262,55 @@ export function describeReference(
   }
   // Four disjoint bass-onset windows can also resolve short performances.
   // Require at least four bars of support, and never erase a tempo map.
-  const bassGrid =
+  let bassGrid =
     (region === 'whole' || duration > 32) &&
     !feel.manualMeter &&
     feel.speed.every((k) => k === 1) &&
     (!bpm || (duration <= 32 && duration * bpm >= 16 * 60 && feel.certainty < 0.24))
       ? harmonicPulse(x, y, sampleRate)
       : undefined
+  // Short clips can start between beats. Recheck the low-band grid at
+  // independent offsets before accepting a competing 4:3 pulse.
+  if (
+    region === 'whole' &&
+    fixed &&
+    duration >= 15 &&
+    !feel.manualMeter &&
+    feel.certainty < 0.16 &&
+    (!bpm || (bassGrid && Math.abs(Math.abs(Math.log2(bpm / bassGrid.bpm)) - Math.log2(4 / 3)) < 0.05))
+  ) {
+    const votes = [
+      bassGrid,
+      ...[0.25, 0.5, 0.75].map((seconds) => {
+        const offset = Math.round(sampleRate * seconds)
+        return harmonicPulse(x.subarray(offset), y.subarray(offset), sampleRate)
+      }),
+    ].filter((v) => v != null)
+    const winner = votes
+      .sort((a, b) => b.confidence - a.confidence)
+      .find(
+        (v) =>
+          v.confidence >= 0.32 &&
+          duration * v.bpm >= 960 &&
+          votes.filter((w) => w.meter === v.meter && Math.abs(w.bpm - v.bpm) <= 2).length >= (bpm ? 3 : 2),
+      )
+    if (winner && (!bpm || (feel.division !== 3 && confidence < 0.8))) {
+      const old = bpm
+      bpm = winner.bpm
+      bassGrid = winner
+      feel = recoverFeel(view, bpm, { ...feel, accents: [0, 0, 0, 0], certainty: 0 })
+      feel = {
+        ...feel,
+        meter: winner.meter,
+        certainty: winner.confidence,
+        alternative: old && Math.abs(old - bpm) > 2 ? old : null,
+      }
+      confidence = winner.confidence
+    } else if (!bpm && !bassGrid && votes.length === 1 && votes[0].confidence >= 0.33) {
+      const estimate = refinePulse(view, votes[0].bpm)
+      if (Math.abs(estimate - votes[0].bpm) <= 1) bassGrid = votes[0]
+    }
+  }
   const recovered =
     bassGrid &&
     (duration > 32 ||
@@ -458,6 +501,35 @@ export function referenceExcerpt(audio: AudioBuffer, measurement: ReturnType<typ
 export function blendReferences(refs: Reference[], sources: Sources = automatic, align = true): Style {
   return referenceBlend(refs, sources, align).profile
 }
+const follows = {
+  drums: 'groove',
+  bass: 'tone',
+  harmony: 'mood',
+  phrasing: 'mood',
+  structure: 'mood',
+  mix: 'tone',
+} as const
+type Role = keyof Sources
+// An explicit role is independent of its parent. A zero is a veto, never a missing value.
+function inputs(refs: Reference[], sources: Sources, role: Role) {
+  const inherited = role in follows ? follows[role as keyof typeof follows] : role
+  const which = refs.some((r) => r.weights?.[role] != null) || sources[role] ? role : inherited
+  const pin = refs.find((r) => r.id === sources[which])
+  const weight = (r: Reference) => r.weights?.[which] ?? r.weight
+  return { pin, weight, which }
+}
+export function roleShares(refs: Reference[], sources: Sources, role: Role) {
+  const { pin, weight } = inputs(refs, sources, role)
+  const raw = refs.map((r) => (pin ? Number(r === pin) : weight(r)))
+  const sum = raw.reduce((a, b) => a + b, 0)
+  return raw.map((x) => (sum ? x / sum : 0))
+}
+export function unassigned(refs: Reference[], sources: Sources = automatic) {
+  return (['groove', 'tone', 'mood', ...Object.keys(follows)] as Role[]).find((k) => {
+    const { pin, weight } = inputs(refs, sources, k)
+    return !pin && !refs.some((r) => weight(r) > 0)
+  })
+}
 export function referenceBlend(refs: Reference[], sources: Sources = automatic, align = true) {
   const leads = {} as Record<keyof Sources, string>
   const used = new Set<string>()
@@ -476,26 +548,11 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
     )
   }
   function channel(which: keyof Sources) {
-    const parent = {
-      drums: 'groove',
-      bass: 'tone',
-      harmony: 'mood',
-      phrasing: 'mood',
-      structure: 'mood',
-      mix: 'tone',
-    } as const
-    const inherited = which in parent ? parent[which as keyof typeof parent] : which
-    const explicit = refs.some((r) => r.weights?.[which] != null)
-    const pin = refs.find((r) => r.id === (sources[which] || (!explicit && sources[inherited])))
-    const weighted = refs.map((r) => ({
-      ...r,
-      weight: r.weights?.[which] ?? (!explicit ? r.weights?.[inherited] : undefined) ?? r.weight,
-    }))
+    const { pin, weight } = inputs(refs, sources, which)
+    const weighted = refs.map((r) => ({ ...r, weight: weight(r) }))
     for (const [i, r] of weighted.entries()) keys.set(r, keys.get(refs[i])!)
     const list = pin ? [pin] : weighted.filter((r) => r.weight > 0).sort(compare)
-    if (!list.length && explicit) list.push(...refs.filter((r) => r.weight > 0).sort(compare))
-    if (!list.length && sources[inherited]) list.push(...refs.filter((r) => r.id === sources[inherited]))
-    if (!list.length) throw Error('weights')
+    if (!list.length) throw Error('weights: ' + which)
     const mean = (f: (p: Style) => number, subset = list) => {
       const weight = (r: Reference) => (pin || list.length === 1 ? 1 : r.weight)
       return (
@@ -504,7 +561,7 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
     }
     leads[which] = list[0].id
     for (const r of list) used.add(r.id)
-    return { mean, list, leader: list[0].profile }
+    return { mean, list, leader: list[0].profile, pinned: !!pin }
   }
   const groove = channel('groove'),
     tone = channel('tone'),
@@ -639,7 +696,7 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
   // should retain its straight grid even when another source adds v2 timbre.
   const timed = groove.list.filter((r) => r.profile.bpm != null)
   const pulse: Rhythm | undefined =
-    groove.list.find((r) => r.profile.rhythm?.manualMeter)?.profile.rhythm ??
+    (groove.leader.rhythm?.manualMeter ? groove.leader.rhythm : undefined) ??
     timed.find((r) => (r.profile.rhythm?.certainty ?? 0) > 0.24)?.profile.rhythm ??
     timed.find((r) => r.profile.rhythm)?.profile.rhythm ??
     groove.leader.rhythm ??
@@ -659,6 +716,7 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
   const delays = bass.list.filter((r) => r.profile.rhythm?.feel?.bassDelay != null)
   const rhythm = pulse && {
     ...pulse,
+    ...(pulse.manualMeter && !groove.pinned && groove.list.length > 1 ? { manualMeter: false } : {}),
     division: drums.leader.rhythm?.division,
     feel:
       timing.length || delays.length
@@ -737,8 +795,15 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
         support >= 0.16 && !keys && partner.family !== 'electronic' && partner.family !== 'chip'
           ? partner.voices.lead
           : main.voices.answer
+      // Store anonymous, normalized role shares. Repeated instruments
+      // share one lane even when several references contribute the color.
+      const byVoice = new Map<typeof main.voices.lead, number>()
+      for (const m of members) byVoice.set(m.voices.lead, (byVoice.get(m.voices.lead) ?? 0) + m.weight)
+      const total = [...byVoice.values()].reduce((a, b) => a + b, 0)
+      const players = [...byVoice].map(([voice, weight]) => ({ voice, share: weight / total }))
       return {
         family: main.family,
+        players,
         support,
         duet: partner.voices.lead,
         parts: { ...main.voices, pad: harmony, answer },
@@ -754,10 +819,15 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
       const p = selected.profile
       return p.detail && p.rhythm ? chooseVoices(p, p.detail, 'balanced', p.rhythm) : undefined
     }
-    const low = sources.bass ? locked(bass) : auto && strongest('bass', bass, (p) => p.bass)
-    const kit = sources.drums
+    const requested = (k: 'drums' | 'bass') =>
+      refs.some((r) => r.weights?.[inputs(refs, sources, k).which] != null)
+    const low = bass.pinned
+      ? locked(bass)
+      : (auto || requested('bass')) && strongest('bass', bass, (p) => p.bass)
+    const kit = drums.pinned
       ? locked(drums)
-      : auto && strongest('drums', drums, (p) => p.confidence * (p.detail?.palette.drums ?? 0))
+      : (auto || requested('drums') || sources.tone) &&
+        strongest('drums', drums, (p) => p.confidence * (p.detail?.palette.drums ?? 0))
     if (band || low || kit) {
       const parts = {
         ...band,
@@ -768,7 +838,11 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
         family: auto?.family ?? (band ? voiceFamily(tone.leader.detail!) : undefined),
         support: auto?.support,
         ...(auto && !sources.tone
-          ? { inferred: true, duet: auto.duet as NonNullable<Details['identity']>['duet'] }
+          ? {
+              inferred: true,
+              players: auto.players as NonNullable<Details['identity']>['players'],
+              duet: auto.duet as NonNullable<Details['identity']>['duet'],
+            }
           : {}),
         parts: parts as NonNullable<Details['identity']>['parts'],
       }

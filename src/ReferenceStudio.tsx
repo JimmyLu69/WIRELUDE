@@ -10,6 +10,7 @@ import {
   Square,
   X,
 } from 'lucide-react'
+import { intake } from './reference-early.ts'
 import { melodyParts } from './reference-review.ts'
 import { previewScore, streamPreview, type Continuation } from './reference-stream.ts'
 import { sampleSession, type SampleProgress } from './sample-stream.ts'
@@ -28,6 +29,8 @@ import { download } from './util.ts'
 import {
   automatic,
   referenceBlend,
+  unassigned,
+  roleShares,
   regions,
   type ReferenceRegion,
   maxSources,
@@ -457,7 +460,22 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
   const streaming = useRef<{ sketch: Sketch; p: Project; parts: AudioBuffer[] } | undefined>(undefined)
   const jobId = useRef(0)
   const abort = useRef<AbortController | undefined>(undefined)
+  const priming = useRef<
+    | {
+        sketch: Sketch
+        p: Project
+        controller: AbortController
+        parts: AudioBuffer[]
+        task: Promise<Awaited<ReturnType<typeof streamPreview>> | undefined>
+      }
+    | undefined
+  >(undefined)
+  function cancelPrime() {
+    priming.current?.controller.abort()
+    priming.current = undefined
+  }
   function stopAudition() {
+    cancelPrime()
     jobId.current++
     abort.current?.abort()
     if (aud && listening !== undefined) idle()
@@ -466,6 +484,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
   }
   useEffect(() => {
     if (!visible) {
+      cancelPrime()
       check(undefined)
       abort.current?.abort()
       jobId.current++
@@ -485,6 +504,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
     alive.current = true
     return () => {
       alive.current = false
+      cancelPrime()
       abort.current?.abort()
       importer.close()
     }
@@ -494,12 +514,10 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
   }, [aud])
   const locked = p.tracks.some((t) => t.locked) || p.production?.timeline?.lanes.some((l) => l.locked)
   const unavailable = draft || !!locked
+  const missing = unassigned(refs, pins)
   const blend = useMemo(
-    () =>
-      refs.length && (refs.some((r) => r.weight > 0) || (pins.groove && pins.tone && pins.mood))
-        ? referenceBlend(refs, pins, align)
-        : null,
-    [refs, pins, align],
+    () => (!missing ? referenceBlend(refs, pins, align) : null),
+    [refs, pins, align, missing],
   )
   const raw = blend?.profile
   const originals = sketches.map((s, i) => audits[i]?.original ?? s)
@@ -542,6 +560,10 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
     saveAudits({})
     show([])
   }
+  useEffect(() => {
+    if (!visible || busy || !intake.files.length) return
+    upload(intake.files.splice(0))
+  }, [visible, busy])
   function upload(files: File[]) {
     if (!files.length || busy) return
     run(async () => {
@@ -567,7 +589,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
               const item: LocalReference = {
                 id: crypto.randomUUID(),
                 name: w('Saved style', '已保存的风格'),
-                weight: 50,
+                weight: intake.weights.get(file) ?? 50,
                 profile,
                 levels: profile.energy.flatMap((e) => Array(8).fill(Math.sqrt(e))),
                 seconds: 0,
@@ -587,7 +609,12 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
             if (analyzed?.status === 'rejected') throw analyzed.reason
             const profile = analyzed?.value ?? (await importer.analyze(file))
             if (!alive.current) return
-            const item = { ...profile, id: crypto.randomUUID(), weight: 50, name: file.name }
+            const item = {
+              ...profile,
+              id: crypto.randomUUID(),
+              weight: intake.weights.get(file) ?? 50,
+              name: file.name,
+            }
             accepted = [...accepted, item]
             reset()
             setRefs(accepted)
@@ -659,6 +686,34 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
     show(selected)
   }
   const preview = (s: Sketch) => applyEdits(unavailable ? demoProject() : p, s.edits)
+  // Opt in by selecting Full, or pointing at Full while listening to a
+  // quick take. Do not request other candidates, or speculate on save-data.
+  function prime(i: number) {
+    const s = sketches[i]
+    if (
+      !hosted ||
+      part >= 0 ||
+      !s ||
+      busy ||
+      !active.current ||
+      (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData
+    )
+      return
+    if (priming.current?.sketch === s && priming.current.p === p) return
+    cancelPrime()
+    const controller = new AbortController(),
+      parts: AudioBuffer[] = []
+    const task = streamPreview(
+      preview(s),
+      controller,
+      (step) => {
+        if (!controller.signal.aborted && alive.current && abort.current === controller) reportProgress(step)
+      },
+      parts,
+      'full',
+    ).catch(() => undefined)
+    priming.current = { sketch: s, p, parts, controller, task }
+  }
   const sourceNames = {
     phrasing: w('Phrases', '乐句'),
     groove: w('Groove', '律动'),
@@ -671,6 +726,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
     mix: w('Mix', '混音'),
   }
   function choice(k: keyof Sources) {
+    const shares = roleShares(refs, pins, k)
     return (
       <div key={k} className="ref-blend">
         <label>
@@ -713,6 +769,9 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                   letter(refs.findIndex((r) => r.id === blend.leads[k]))
                 : ''}
             </summary>
+            <small>
+              {shares.map((v, i) => letter(i) + ' ' + Math.round(v * 1000) / 10 + '%').join(' · ')}
+            </small>
             {refs.map((r, i) => (
               <label key={r.id}>
                 {letter(i)}
@@ -726,7 +785,6 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                   value={r.weights?.[k] ?? r.weight}
                   onChange={(e) => {
                     const weight = Number(e.currentTarget.value)
-                    if (!weight && !refs.some((x) => x !== r && (x.weights?.[k] ?? x.weight) > 0)) return
                     reset()
                     setRefs(refs.map((x) => (x === r ? { ...x, weights: { ...x.weights, [k]: weight } } : x)))
                   }}
@@ -1176,6 +1234,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                 </>
               ) : (
                 <small role="alert">
+                  {missing && <strong>{sourceNames[missing]} · </strong>}
                   {w('Raise at least one weight for auto blend.', '请把至少一首的权重调高，再自动混合。')}
                 </small>
               )}
@@ -1260,9 +1319,17 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                   disabled={busy}
                   aria-pressed={quick === fast}
                   className={quick === fast ? 'selected' : ''}
+                  onPointerEnter={() => {
+                    if (!fast && quick && aud && typeof listening === 'number') prime(listening)
+                  }}
                   onClick={() => {
                     if (quick === fast) return
+                    const selected = typeof listening === 'number' ? listening : 0
+                    const pending = fast ? undefined : priming.current
+                    if (pending) priming.current = undefined
                     stopAudition()
+                    if (pending) priming.current = pending
+                    if (!fast) prime(selected)
                     streaming.current = undefined
                     last.current = undefined
                     setQuick(fast)
@@ -1439,19 +1506,27 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                             prepare(i)
                             try {
                               const cached = last.current
-                              const controller = (abort.current = new AbortController())
+                              const warm =
+                                !quick && part < 0 && priming.current?.sketch === s && priming.current.p === p
+                                  ? priming.current
+                                  : undefined
+                              if (warm) priming.current = undefined
+                              else cancelPrime()
+                              const controller = (abort.current = warm?.controller ?? new AbortController())
                               if (part < 0) {
-                                if (streaming.current?.sketch !== s || streaming.current.p !== p)
-                                  streaming.current = { sketch: s, p, parts: [] }
-                                const { opening, continuation } = await streamPreview(
-                                  preview(s),
-                                  controller,
-                                  (step) => {
-                                    if (!controller.signal.aborted && alive.current) reportProgress(step)
-                                  },
-                                  streaming.current.parts,
-                                  quick ? 'quick' : hosted ? 'full' : 'local',
-                                )
+                                if (warm || streaming.current?.sketch !== s || streaming.current.p !== p)
+                                  streaming.current = { sketch: s, p, parts: warm?.parts ?? [] }
+                                const { opening, continuation } =
+                                  (await warm?.task) ??
+                                  (await streamPreview(
+                                    preview(s),
+                                    controller,
+                                    (step) => {
+                                      if (!controller.signal.aborted && alive.current) reportProgress(step)
+                                    },
+                                    streaming.current.parts,
+                                    quick ? 'quick' : hosted ? 'full' : 'local',
+                                  ))
                                 if (!alive.current || !active.current || token !== jobId.current) {
                                   controller.abort()
                                   return

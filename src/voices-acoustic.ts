@@ -165,6 +165,7 @@ export async function prepareSelected(
   index: number,
   slots: Map<number, number>,
   session: SampleSession,
+  needed?: Map<number, number>,
 ) {
   const { id, zones } = entries[index]
   if (cache.has(index) || !hasTakes(id)) return prepareAcoustic(ctx, index, session)
@@ -174,7 +175,7 @@ export async function prepareSelected(
       Promise.all(
         Array.from(slots, async ([slot, t]) => {
           const [root, layer, take, , , from, to] = zones[slot]
-          const buffer = await loadTake(id, slot, s, t)
+          const buffer = await loadTake(id, slot, s, t, needed?.get(slot))
           const local = sources[index].byKey.get(root)!.findIndex((x) => x.slot === slot)
           const group = notes.get(root) ?? []
           group[local] = { root, layer, take, buffer, loopStart: from / 44100, loopEnd: to / 44100 }

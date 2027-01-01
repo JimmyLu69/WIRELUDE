@@ -9,6 +9,27 @@ export async function webBundle(root, outDir) {
   await build({
     root,
     publicDir: false,
+    plugins: [
+      {
+        name: 'wirelude-browser-entry',
+        enforce: 'pre',
+        transformIndexHtml: {
+          order: 'pre',
+          handler: (html) => html.replace('/src/main.tsx', '/src/web-start.ts'),
+        },
+        transform(code, id) {
+          if (id.endsWith('/src/reference-import.ts') || id.endsWith('/src/main.tsx'))
+            return code.replaceAll('?worker&inline', '?worker')
+          if (id.endsWith('/src/codec-check.ts'))
+            return code
+              .replace("import { Mp3Encoder } from '@breezystack/lamejs'", '')
+              .replace(
+                'const encoder = new Mp3Encoder',
+                "const {Mp3Encoder}=await import('@breezystack/lamejs')\n  const encoder = new Mp3Encoder",
+              )
+        },
+      },
+    ],
     logLevel: 'error',
     resolve: {
       alias: [
