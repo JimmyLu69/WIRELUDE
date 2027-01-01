@@ -1,6 +1,6 @@
 import { analyzeDetails, type Details } from './reference-features.ts'
 import { phraseStats } from './reference-phrasing.ts'
-import { beatMap, recoverFeel, type Rhythm } from './reference-rhythm.ts'
+import { beatMap, recoverFeel, refinePulse, type Rhythm } from './reference-rhythm.ts'
 import { fingerprint } from './mix-analysis.ts'
 import { soundProfile } from './hearing.ts'
 import { evidence } from './music-critic.ts'
@@ -179,22 +179,40 @@ export function describeReference(audio: AudioBuffer, region: ReferenceRegion = 
         alternative: fallback.bpm >= 120 ? Math.round(fallback.bpm / 2) : fallback.bpm * 2,
       }
     : time.rhythm
-  let feel = bpm && duration <= 32 ? recoverFeel(view, bpm, rhythm) : rhythm
+  const fixed = duration <= 32 && rhythm.speed.every((v) => v === 1)
+  if (fixed && bpm && duration >= 5 && confidence < 0.92) bpm = refinePulse(view, bpm)
+  let feel = bpm && fixed ? recoverFeel(view, bpm, rhythm) : rhythm
+  if (bpm && fixed && feel.division !== 3 && duration >= 4 && confidence < 0.92) {
+    const cross = recoverFeel(view, bpm, { ...rhythm, accents: [0, 0, 0, 0], certainty: 0 })
+    if (
+      cross.division === 3 &&
+      cross.certainty > Math.max(0.14, feel.certainty) &&
+      cross.feel &&
+      Math.min(cross.feel.weights[1], cross.feel.weights[2]) > 0.18
+    )
+      feel = cross
+  }
   // A loud downbeat can hide every other compound pulse. Require two stable
   // intermediate attacks per faster beat before accepting the doubled rate.
-  if (bpm && bpm <= 80 && duration <= 32 && feel.certainty <= 0.24 && (feel.division ?? 1) <= 3) {
+  if (bpm && bpm <= 80 && fixed && feel.certainty <= 0.31) {
     const fast = recoverFeel(view, bpm * 2, { ...rhythm, accents: [0, 0, 0, 0], certainty: 0 })
     if (
-      fast.division === 3 &&
-      fast.certainty > 0.24 &&
       fast.feel &&
-      Math.min(fast.feel.weights[1], fast.feel.weights[2]) > 0.18
+      fast.accents.some(Boolean) &&
+      ((fast.division === 3 &&
+        fast.certainty > 0.24 &&
+        Math.min(fast.feel.weights[1], fast.feel.weights[2]) > 0.18) ||
+        (fast.division === 2 && fast.feel.weights[1] > 0.14 && fast.certainty > feel.certainty + 0.06) ||
+        (bpm <= 65 &&
+          (fast.division ?? 1) > 1 &&
+          fast.feel.weights[1] > 0.11 &&
+          fast.certainty >= feel.certainty - 0.05))
     ) {
       feel = { ...fast, alternative: bpm }
       bpm *= 2
-      if (habits?.guard.grid) habits.guard.grid.bpm = bpm
     }
   }
+  if (habits?.guard.grid) habits.guard.grid.bpm = bpm
   const profile: Style = {
     bpm,
     confidence: bound(confidence),
@@ -369,13 +387,13 @@ export function blendReferences(refs: Reference[], sources: Sources = automatic,
       const band = blendBlock(tone, (d) => d.backing?.[i])
       const low = blendBlock(bass, (d) => d.backing?.[i])
       const kit = blendBlock(drums, (d) => d.backing?.[i])
-      if (!band && !low) return undefined
+      if (!band && !low && !kit) return undefined
       return {
-        layers: band?.layers ?? 0,
-        sustain: band?.sustain ?? palette.sustain,
-        offbeat: low?.offbeat ?? 0,
-        bassMotion: low?.bassMotion ?? 0,
-        pulse: low?.pulse ?? 0,
+        layers: band?.layers,
+        sustain: band?.sustain,
+        offbeat: low?.offbeat,
+        bassMotion: low?.bassMotion,
+        pulse: low?.pulse,
         kit: kit?.kit,
         shuffle: kit?.shuffle,
         lock: low?.lock,
@@ -417,16 +435,23 @@ export function blendReferences(refs: Reference[], sources: Sources = automatic,
           alternative: null,
         }
       : undefined)
+  const timing = drums.list.filter((r) => r.profile.rhythm?.feel?.weights.some(Boolean))
+  const delays = bass.list.filter((r) => r.profile.rhythm?.feel?.bassDelay != null)
   const rhythm = pulse && {
     ...pulse,
     division: drums.leader.rhythm?.division,
-    feel: drums.leader.rhythm?.feel
-      ? {
-          offsets: pulse.accents.map((_, i) => drums.mean((p) => p.rhythm?.feel?.offsets[i] ?? 0)),
-          weights: pulse.accents.map((_, i) => bound(drums.mean((p) => p.rhythm?.feel?.weights[i] ?? 0))),
-          bassDelay: bass.mean((p) => p.rhythm?.feel?.bassDelay ?? 0),
-        }
-      : undefined,
+    feel:
+      timing.length || delays.length
+        ? {
+            offsets: pulse.accents.map((_, i) =>
+              timing.length ? drums.mean((p) => p.rhythm!.feel!.offsets[i], timing) : 0,
+            ),
+            weights: pulse.accents.map((_, i) =>
+              timing.length ? bound(drums.mean((p) => p.rhythm!.feel!.weights[i], timing)) : 0,
+            ),
+            bassDelay: delays.length ? bass.mean((p) => p.rhythm!.feel!.bassDelay!, delays) : undefined,
+          }
+        : undefined,
     swing: Math.min(
       0.75,
       Math.max(

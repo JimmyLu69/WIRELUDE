@@ -11,6 +11,12 @@ import {
   type PerformanceNote,
 } from './production.ts'
 const names = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B']
+export function chordRoot(name: string) {
+  const spelling = /^[A-G][#b♯♭]?/.exec(name)?.[0]
+  if (!spelling) return -1
+  const natural = names.indexOf(spelling[0])
+  return (natural + (/[♯#]/.test(spelling) ? 1 : /[♭b]/.test(spelling) ? -1 : 0) + 12) % 12
+}
 const round = (n: number) => Math.round(n * 100) / 100
 const scale = [0, 2, 4, 5, 7, 9, 11],
   minor = [0, 2, 3, 5, 7, 8, 10]

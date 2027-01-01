@@ -1,7 +1,7 @@
 // The index lives with the imported audio in memory. No pitch, timing or
 // fingerprint is included in a portable recipe, a project or the agent API.
 export type TimedPitch = { pitch: number; at: number; seconds?: number }
-type Peak = { chunk: number; peaks: number[] }
+type Peak = { chunk: number; peaks: number[]; strengths?: number[] }
 export function peakGrid(frames: Peak[], dt: number, bpm: number | null) {
   // Two overlapping registers. Each bit represents a possible transposition.
   // Pool adjacent frames independently inside each continuous excerpt.
@@ -16,15 +16,35 @@ export function peakGrid(frames: Peak[], dt: number, bpm: number | null) {
           if (p < base || p >= base + 32) continue
           const bit = 1 << (p - base)
           masks[i] |= bit
-          if (
-            frames[j].peaks.indexOf(p) < 2 &&
-            (frames[j - 3]?.chunk !== f.chunk || !frames[j - 3].peaks.slice(0, 2).includes(p))
+          // A sustained voice slipping in and out of the loudest pair
+          // is not another attack. Require a fresh peak or a real rise.
+          const current = frames[j],
+            prior = frames[j - 3]
+          const pos = current.peaks.indexOf(p)
+          const old = prior?.chunk === f.chunk ? prior.peaks.indexOf(p) : -1
+          const rise = old < 0 || (current.strengths?.[pos] ?? 0) > 3 * (prior.strengths?.[old] ?? Infinity)
+          const stable = [j - 1, j + 1].some(
+            (k) => frames[k]?.chunk === f.chunk && frames[k].peaks.includes(p),
           )
-            attacks[i] |= bit
+          const sustained =
+            [j - 4, j - 5, j - 6, j - 7].filter((k) => {
+              const earlier = frames[k]
+              if (earlier?.chunk !== f.chunk) return false
+              const index = earlier.peaks.indexOf(p)
+              return (
+                index >= 0 &&
+                (earlier.strengths?.[index] ?? 0) > (current.strengths?.[pos] ?? Infinity) * 0.72
+              )
+            }).length >= 2
+          if (pos < 2 && rise && stable && !sustained && (old < 0 || old >= 2)) attacks[i] |= bit
         }
       }
     }
-    return { masks, attacks }
+    // Pack onset positions separately. A window with fewer than four
+    // possible attacks cannot meet any of the pitch checks below.
+    const live = new Uint32Array(Math.ceil(attacks.length / 32) + 1)
+    for (let i = 0; i < attacks.length; i++) if (attacks[i]) live[i >>> 5] |= 1 << (i & 31)
+    return { masks, attacks, base, live }
   })
   return { dt, bpm, registers, chunks: Uint8Array.from(frames, (f) => f.chunk) }
 }
@@ -61,7 +81,7 @@ export function motifIndex(lines: number[][]) {
       for (let j = 0; j <= 5; j++) {
         const k = key(a.slice(j, j + 3))
         const list = anchors.get(k) ?? []
-        if (list.length < 32) list.push(a)
+        if (list.length < 32 && !list.some((row) => row.every((v, k) => v === a[k]))) list.push(a)
         anchors.set(k, list)
       }
     }
@@ -155,58 +175,106 @@ function warp(
 // that any one of them stays loudest. Relative times allow tempo changes.
 // Bit-sliced counters test all possible keys at once. Require fresh attacks
 // as well as pitch support to reject sustained chords under a different tune.
+function possibleStarts(live: Uint32Array, word: number, offsets: number[]) {
+  let once = 0,
+    twice = 0,
+    three = 0,
+    four = 0
+  for (const t of offsets) {
+    const k = word + (t >>> 5),
+      bit = t & 31
+    const x = bit ? (live[k] >>> bit) | (live[k + 1] << (32 - bit)) : live[k]
+    four |= three & x
+    three |= twice & x
+    twice |= once & x
+    once |= x
+  }
+  return four
+}
 export function overlapping(grid: NonNullable<MotifIndex['grid']>, notes: TimedPitch[]) {
-  if (notes.length !== 8) return false
+  const n = notes.length
+  if (n < 5 || n > 10) return false
   const pitches = notes.map((n) => n.pitch),
     low = Math.min(...pitches)
   if (new Set(pitches).size < 3 || Math.max(...pitches) - low >= 32) return false
+  if (n <= 6 && !distinct(pitches)) return false
   const shifts = pitches.map((p) => p - low)
   const times = notes.map((n) => n.at - notes[0].at)
   const measured = notes[0].seconds !== undefined
   const seconds = measured
     ? notes.map((n) => n.seconds! - notes[0].seconds!)
     : times.map((t) => (t * 15) / (grid.bpm ?? 120))
-  const steps = times[7]
-  if (!steps || !seconds[7]) return false
+  const steps = times[n - 1]
+  if (!steps || !seconds[n - 1]) return false
   const ratios = [1]
-  if (grid.bpm) ratios.push((steps * 15) / (grid.bpm * seconds[7]))
+  if (grid.bpm) {
+    // Pick the closest metrical octave in performed time. Trying every
+    // octave multiplies unrelated matches in repeating accompaniment.
+    const rate = (steps * 15) / (grid.bpm * seconds[n - 1])
+    const closest = [rate, rate / 2, rate * 2].sort(
+      (a, b) => Math.abs(Math.log2(a)) - Math.abs(Math.log2(b)),
+    )[0]
+    ratios.push(closest)
+  }
   if (!measured) ratios.push(0.5, 2)
   const seen = new Set<number>()
   for (const ratio of ratios) {
     const offsets = seconds.map((t) => Math.round((t * ratio) / grid.dt))
-    const end = offsets[7]
+    const end = offsets[n - 1]
     if (end < 10 || seen.has(end)) continue
     seen.add(end)
-    for (const { masks, attacks } of grid.registers) {
-      for (let i = 0; i + end < masks.length; i++) {
-        if (grid.chunks[i] !== grid.chunks[i + end]) continue
-        let all = -1,
-          one = 0,
-          close = -1,
-          first = 0,
-          second = 0,
-          third = 0,
-          fourth = 0,
-          fifth = 0,
-          sixth = 0
-        for (let j = 0; j < 8; j++) {
-          const x = i + offsets[j],
-            bit = masks[x] >>> shifts[j],
-            hit = attacks[x] >>> shifts[j]
-          close &= bit | (bit << 1) | (bit >>> 1)
-          one = (one & bit) | all
-          all &= bit
-          if (!one) break
-          sixth |= fifth & hit
-          fifth |= fourth & hit
-          fourth |= third & hit
-          third |= second & hit
-          second |= first & hit
-          first |= hit
-          if (j === 7) {
-            if (all & fourth || one & sixth || one & close & fifth) return true
-            if (one & fourth & close && warp(grid, attacks, i, offsets, shifts, one & fourth & close))
-              return true
+    for (const { masks, attacks, base, live } of grid.registers) {
+      // Only six notes of the upper register extend beyond the first.
+      const highest = Math.max(...shifts)
+      const legal = base === 50 ? -1 : -1 << Math.max(0, 26 - highest)
+      const firstOffset = offsets[1]
+      for (let word = 0; word * 32 + end < masks.length; word++) {
+        let starts = possibleStarts(live, word, offsets)
+        while (starts) {
+          const flag = starts & -starts
+          starts ^= flag
+          const i = word * 32 + 31 - Math.clz32(flag)
+          if (i + end >= masks.length) break
+          if (grid.chunks[i] !== grid.chunks[i + end]) continue
+          const a = masks[i] >>> shifts[0],
+            b = masks[i + firstOffset] >>> shifts[1]
+          if (!((a | b) & legal)) continue
+          let all = legal,
+            one = 0,
+            close = -1,
+            first = 0,
+            second = 0,
+            third = 0,
+            fourth = 0,
+            fifth = 0,
+            sixth = 0
+          for (let j = 0; j < n; j++) {
+            const x = i + offsets[j],
+              bit = masks[x] >>> shifts[j],
+              hit = attacks[x] >>> shifts[j]
+            close &= bit | (bit << 1) | (bit >>> 1)
+            one = (one & bit) | all
+            all &= bit
+            if (!one) break
+            sixth |= fifth & hit
+            fifth |= fourth & hit
+            fourth |= third & hit
+            third |= second & hit
+            second |= first & hit
+            first |= hit
+            if (j === n - 1) {
+              if (n <= 6) {
+                if (all & (n === 5 ? fifth : sixth)) return true
+                break
+              }
+              if (n === 7) {
+                if (all & fourth || one & sixth || one & close & fifth) return true
+                break
+              }
+              if (all & fifth || one & sixth || one & close & fifth) return true
+              if (one & fourth & close && warp(grid, attacks, i, offsets, shifts, one & fourth & close))
+                return true
+            }
           }
         }
       }

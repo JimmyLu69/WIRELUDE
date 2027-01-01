@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { sampleSession, type SampleProgress } from './sample-stream.ts'
 import { refineReference, type Correction } from './reference-review.ts'
-import { selectTakes, leadIndex } from './reference-selection.ts'
+import { leadIndex } from './reference-selection.ts'
 import { ReferenceImporter } from './reference-import.ts'
 import { meters, type Rhythm } from './reference-rhythm.ts'
 import { conductor } from './conductor.ts'
@@ -113,8 +113,9 @@ function Score({
         {w('Heuristic, out of 100', '指标估分，满分 100')}
       </small>
       <small>
-        {w('Style match', '风格相似度')} {q.style} · {w('Melody independence', '旋律独立性')}{' '}
-        {q.independence ?? '—'} · {w('Musicality', '音乐性')} {q.musicality ?? '—'}
+        {w('Style match', '风格相似度')} {q.style} · {w('Before coverage adjustment', '覆盖率折算前')}{' '}
+        {q.rawStyle} · {w('Melody independence', '旋律独立性')} {q.independence ?? '—'} ·{' '}
+        {w('Musicality', '音乐性')} {q.musicality ?? '—'}
       </small>
       <small>
         {w('Evidence coverage', '可比覆盖率')} {q.coverage}% · {w('Analysis confidence', '分析置信度')}{' '}
@@ -479,7 +480,9 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
     (r) => r.region !== 'saved' && (r.weight > 0 || Object.values(pins).includes(r.id)),
   )
   const guards = audioRefs.flatMap((r) =>
-    r.region !== 'saved' && r.guard && (r.guard.exact.size || r.guard.hooks.size) ? [r.guard] : [],
+    r.region !== 'saved' && r.guard && (r.guard.grid || r.guard.exact.size || r.guard.hooks.size)
+      ? [r.guard]
+      : [],
   )
   const style = raw?.rhythm
     ? {
@@ -487,6 +490,8 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
         rhythm: {
           ...raw.rhythm,
           meter: meter || raw.rhythm.meter,
+          manualMeter: meter ? true : raw.rhythm.manualMeter,
+          certainty: meter ? 1 : raw.rhythm.certainty,
           speed: steady ? Array(8).fill(1) : raw.rhythm.speed,
         },
       }
@@ -494,7 +499,12 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
   const [bars, lengthen] = useState<SketchLength>(8)
   const compound = style?.rhythm?.meter === '6/8'
   const bpm = Math.min(compound ? 160 : 200, offset ?? (style ? tempo(style) : 100))
-  const titles = [w('Balanced', '均衡'), w('Stripped back', '留白'), w('More drive', '推进')]
+  const titles = sketches.map(
+    (s) =>
+      [w('Balanced', '均衡'), w('Stripped back', '留白'), w('More drive', '推进')][
+        directions.indexOf(s.direction)
+      ],
+  )
   function reset() {
     stopAudition()
     last.current = undefined
@@ -597,16 +607,21 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
     if (!remaining.length) override(undefined)
     setErrors([])
   }
-  function generate() {
+  async function generate() {
     if (!style) return
     reset()
     const seed = crypto.getRandomValues(new Uint32Array(1))[0]
-    const selected = selectTakes({ ...style, bpm }, bars, seed, guards)
+    const selected = await importer.select({ ...style, bpm }, bars, seed, guards, true)
+    if (!alive.current) return
     if (!selected.length) {
       setErrors([w('Repeated phrases detected. Try again.', '检测到相似乐句，请重新生成。')])
       return
     }
-    setErrors([])
+    setErrors(
+      selected.length === 3
+        ? []
+        : [w('Some takes were blocked by the melody check.', '部分版本未通过旋律查重。')],
+    )
     show(selected)
   }
   const preview = (s: Sketch) => applyEdits(unavailable ? demoProject() : p, s.edits)
@@ -1048,7 +1063,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                       '只提取风格特征，重新创作旋律和伴奏。',
                     )}
                   </small>
-                  <button className="primary ref-create" disabled={busy} onClick={generate}>
+                  <button className="primary ref-create" disabled={busy} onClick={() => run(generate)}>
                     {sketches.length ? <RefreshCw size={15} /> : <ArrowRight size={15} />}
                     {sketches.length
                       ? w('Try three more', '再来三版')
@@ -1074,11 +1089,11 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
         {!!sketches.length && (
           <div className="ref-output" ref={result}>
             <h4>
-              {w('Three takes', '三版试听')}{' '}
+              {sketches.length === 3 ? w('Three takes', '三版试听') : w('Listen', '试听')}{' '}
               <small>
                 {bars} {w('bars · editable timeline', '小节 · 可编辑时间线')}
               </small>
-              {style && (
+              {style && originals.length === 3 && (
                 <button
                   className="ref-save-style"
                   disabled={busy}

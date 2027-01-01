@@ -13,198 +13,205 @@ import type { Project } from './types.ts'
 
 type Sketch = ReturnType<typeof referenceSketch>
 const similarity = (errors: number[]) => Math.round(100 * (1 - bound(mean(errors.map(Math.abs)))))
-export function compareStyles(target: Style, measured: Style) {
+type Axis = 'rhythm' | 'harmony' | 'tone' | 'structure' | 'dynamics' | 'mix'
+const gap = (a: number[], b: number[]) => mean(a.map((v, i) => Math.abs(v - b[i])))
+// Each requested trait has a separate availability test. During an audition
+// the baseline and challenger can be scored on the exact intersection.
+export function compareStyles(target: Style, measured: Style, common: Style[] = []) {
+  const errors: Record<Axis, number[]> = {
+    rhythm: [],
+    harmony: [],
+    tone: [],
+    structure: [],
+    dynamics: [],
+    mix: [],
+  }
+  let wanted = 0,
+    available = 0
+  function metric<T>(
+    axis: Axis,
+    read: (s: Style) => T | undefined | null,
+    distance: (a: T, b: T) => number,
+    weight = 1,
+  ) {
+    const a = read(target)
+    if (a == null) return
+    wanted += weight
+    const b = read(measured)
+    if (b == null || common.some((s) => read(s) == null)) return
+    available += weight
+    errors[axis].push(Math.abs(distance(a, b)))
+  }
+  const scalar = (axis: Axis, read: (s: Style) => number | undefined, scale = 1) =>
+    metric(axis, read, (a, b) => scale * (a - b))
+  metric(
+    'rhythm',
+    (s) => s.bpm,
+    (a, b) => Math.min(1, Math.abs(Math.log2(a / b))),
+  )
+  scalar('rhythm', (s) => (s.bpm ? s.syncopation : undefined))
+  scalar('rhythm', (s) => s.activity)
+  metric(
+    'rhythm',
+    (s) => s.rhythm?.speed,
+    (a, b) => 4 * gap(a, b),
+  )
+  const pulse = (s: Style) => (s.rhythm?.accents.some(Boolean) ? s.rhythm : undefined)
+  metric(
+    'rhythm',
+    (s) => pulse(s)?.accents,
+    (a, b) => 2 * gap(a, b),
+  )
+  scalar('rhythm', (s) => pulse(s)?.swing, 4)
+  scalar('rhythm', (s) => pulse(s)?.triplet)
+  metric(
+    'rhythm',
+    (s) => pulse(s)?.division,
+    (a, b) => +(a !== b),
+  )
+  metric(
+    'rhythm',
+    (s) => (s.rhythm && (s.rhythm.manualMeter || s.rhythm.certainty > 0.24) ? s.rhythm.meter : undefined),
+    (a, b) => +(a !== b),
+  )
+  const feel = (s: Style) => (s.rhythm?.feel?.weights.some(Boolean) ? s.rhythm.feel : undefined)
+  metric('rhythm', (s) => feel(s)?.weights, gap)
+  metric(
+    'rhythm',
+    (s) => feel(s)?.offsets,
+    (a, b) => 5 * gap(a, b),
+  )
+  scalar('rhythm', (s) => s.rhythm?.feel?.bassDelay, 5)
+  for (const k of [
+    'bassMotion',
+    'offbeat',
+    'pulse',
+    'kit',
+    'lock',
+    'shuffle',
+    'texture',
+    'reply',
+    'layers',
+    'sustain',
+  ] as const) {
+    const axis = ['texture', 'reply', 'layers', 'sustain'].includes(k) ? 'tone' : 'rhythm'
+    const part: number[] = []
+    for (let i = 0; i < 8; i++) {
+      const read = (s: Style) => s.detail?.backing?.[i]?.[k]
+      const a = read(target),
+        b = read(measured)
+      if (a == null) continue
+      wanted += 1 / 8
+      if (b == null || common.some((s) => read(s) == null)) continue
+      available += 1 / 8
+      part.push(Math.abs(a - b))
+    }
+    if (part.length) errors[axis].push(mean(part))
+  }
+  scalar('harmony', (s) => s.minor)
+  for (const k of [
+    'seventh',
+    'extension',
+    'rate',
+    'modulation',
+    'cadence',
+    'seconds',
+    'thirds',
+    'fifths',
+    'smooth',
+    'resolution',
+    'inversion',
+    'borrowing',
+    'applied',
+  ] as const)
+    scalar('harmony', (s) => s.detail?.harmony[k])
+  const colorStart = errors.harmony.length
+  for (const k of ['major7', 'dominant7', 'minor7', 'sus2', 'sus4', 'ninth', 'hold'] as const)
+    scalar('harmony', (s) => s.detail?.harmony[k])
+  const colors = errors.harmony.splice(colorStart)
+  if (colors.length)
+    errors.harmony.push(
+      Math.min(
+        1,
+        colors.reduce((a, b) => a + b, 0),
+      ),
+    )
+  scalar('tone', (s) => s.bass)
+  scalar('tone', (s) => s.bright)
+  for (const k of [
+    'sustain',
+    'drums',
+    'register',
+    'keys',
+    'bass',
+    'strings',
+    'winds',
+    'guitar',
+    'synth',
+  ] as const)
+    scalar('tone', (s) => s.detail?.palette[k])
+  for (const k of ['motion', 'short', 'center'] as const)
+    metric('tone', (s) => s.detail?.lines?.map((x) => x[k]), gap)
+  for (const k of ['center', 'motion', 'span', 'leaps', 'short', 'turns', 'burst'] as const)
+    scalar('tone', (s) => s.detail?.phrasing?.[k])
+  for (const k of ['hollow', 'brilliance', 'decay', 'lowPulse'] as const)
+    scalar('tone', (s) => s.detail?.color?.[k])
+  for (const k of ['separation', 'slide', 'vibrato', 'rake', 'accent'] as const)
+    scalar('tone', (s) => s.detail?.expression?.[k])
+  metric('structure', (s) => s.energy, gap)
+  metric(
+    'structure',
+    (s) => s.energy,
+    (a, b) => mean(a.map((e, i) => +(e < 0.023 !== b[i] < 0.023))),
+  )
+  metric(
+    'structure',
+    (s) => s.detail?.form,
+    (a, b) =>
+      2 *
+      mean(
+        a.map(
+          (f, i) =>
+            0.3 * +(f.role !== b[i].role) +
+            0.35 * +(f.repeat !== b[i].repeat) +
+            0.35 * Math.abs(f.change - b[i].change),
+        ),
+      ),
+  )
+  metric(
+    'structure',
+    (s) => s.detail?.sections,
+    (a, b) =>
+      mean(
+        Array.from({ length: 32 }, (_, i) => {
+          const u = a.findLast((p) => p.start <= i / 32)!,
+            v = b.findLast((p) => p.start <= i / 32)!
+          return (
+            0.35 * +(u.role !== v.role) + 0.35 * +(u.color !== v.color) + 0.3 * Math.abs(u.energy - v.energy)
+          )
+        }),
+      ),
+  )
+  scalar('dynamics', (s) => s.contrast)
+  scalar('dynamics', (s) => s.detail?.mix.compression)
+  scalar('mix', (s) => s.width)
+  for (const k of ['space', 'drive', 'sub', 'body', 'low'] as const) scalar('mix', (s) => s.detail?.mix[k])
+  const components = Object.fromEntries(
+    Object.entries(errors).map(([axis, values]) => [axis, similarity(values)]),
+  ) as Record<Axis, number>
+  const raw = Number(mean(Object.values(components)).toFixed(2))
+  const coverage = Number(((100 * available) / wanted).toFixed(2))
   const ref = target.detail,
     obs = measured.detail
-  const r = target.rhythm,
-    o = measured.rhythm
-  const pulse = !!(r && o && r.accents.some(Boolean) && o.accents.some(Boolean))
-  const subdivision = !!(r?.feel?.weights.some(Boolean) && o?.feel?.weights.some(Boolean))
-  const reliableMeter = !!(r && o && r.certainty > 0.24 && o.certainty > 0.24)
-  // Do not turn a fallback meter into evidence. Report the fraction of
-  // requested descriptor families we can actually compare.
-  // All six required profile axes have base measurements.
-  const fields = (s: Style) =>
-    [s.activity, s.minor, s.bright, s.energy, s.contrast, s.width]
-      .map((v) => v != null)
-      .concat([
-        !!s.bpm,
-        !!s.rhythm?.accents.some(Boolean),
-        !!s.rhythm?.feel?.weights.some(Boolean),
-        (s.rhythm?.certainty ?? 0) > 0.24,
-        !!s.detail,
-        !!s.detail?.sections,
-        !!s.detail?.backing,
-        !!s.detail?.lines,
-        !!s.detail?.phrasing,
-        !!s.detail?.color,
-        !!s.detail?.expression,
-        s.detail?.harmony.fifths != null,
-      ])
-  const available = fields(measured)
-  const wanted = fields(target)
-  const coverage = Math.round(100 * mean(wanted.flatMap((use, i) => (use ? [+available[i]] : []))))
-  const tempo =
-    target.bpm && measured.bpm
-      ? Math.min(1, Math.abs(Math.log2(target.bpm / measured.bpm)))
-      : target.bpm
-        ? 0.5
-        : 0
-  const gap = (a: number[], b: number[]) => mean(a.map((v, i) => Math.abs(v - b[i])))
-  const colors = ['major7', 'dominant7', 'minor7', 'sus2', 'sus4', 'ninth', 'hold'] as const
-  const families = ['keys', 'bass', 'strings', 'winds', 'guitar', 'synth'] as const
-  const formError =
-    ref && obs
-      ? mean(
-          ref.form.map((f, i) => {
-            const v = obs.form[i]
-            return (
-              Number(f.role !== v.role) * 0.3 +
-              Number(f.repeat !== v.repeat) * 0.35 +
-              0.35 * Math.abs(f.change - v.change)
-            )
-          }),
-        )
-      : 0
-  const sections =
-    ref?.sections && obs?.sections
-      ? mean(
-          Array.from({ length: 32 }, (_, i) => {
-            const a = ref.sections!.findLast((s) => s.start <= i / 32)!,
-              b = obs.sections!.findLast((s) => s.start <= i / 32)!
-            return (
-              0.35 * Number(a.role !== b.role) +
-              0.35 * Number(a.color !== b.color) +
-              0.3 * Math.abs(a.energy - b.energy)
-            )
-          }),
-        )
-      : 0
-  const components = {
-    rhythm: similarity([
-      ...(target.bpm && measured.bpm ? [tempo, target.syncopation - measured.syncopation] : []),
-      target.activity - measured.activity,
-      ...(ref?.backing && obs?.backing
-        ? (['bassMotion', 'offbeat', 'pulse'] as const).map((k) =>
-            gap(
-              ref.backing!.map((b) => b[k]),
-              obs.backing!.map((b) => b[k]),
-            ),
-          )
-        : []),
-      ...(r && o && pulse
-        ? [
-            4 * (r.swing - o.swing),
-            r.triplet - o.triplet,
-            ...(r.division && o.division ? [+(r.division !== o.division)] : []),
-            2 * gap(r.accents, o.accents),
-            4 * gap(r.speed, o.speed),
-            ...(r.feel && o.feel && subdivision
-              ? [
-                  gap(r.feel.weights, o.feel.weights),
-                  5 * gap(r.feel.offsets, o.feel.offsets),
-                  5 * (r.feel.bassDelay - o.feel.bassDelay),
-                ]
-              : []),
-            ...(reliableMeter ? [r.meter === o.meter ? 0 : 1] : []),
-          ]
-        : []),
-    ]),
-    harmony: similarity([
-      target.minor - measured.minor,
-      ...(ref && obs
-        ? [
-            ref.harmony.seventh - obs.harmony.seventh,
-            ref.harmony.extension - obs.harmony.extension,
-            ref.harmony.rate - obs.harmony.rate,
-            ref.harmony.modulation - obs.harmony.modulation,
-            ref.harmony.cadence - obs.harmony.cadence,
-            Math.min(
-              1,
-              colors.reduce((v, k) => v + Math.abs((ref.harmony[k] ?? 0) - (obs.harmony[k] ?? 0)), 0),
-            ),
-            ...(['seconds', 'thirds', 'fifths', 'smooth', 'resolution'] as const).flatMap((k) =>
-              ref.harmony[k] != null && obs.harmony[k] != null ? [ref.harmony[k] - obs.harmony[k]] : [],
-            ),
-          ]
-        : []),
-    ]),
-    tone: similarity([
-      target.bass - measured.bass,
-      target.bright - measured.bright,
-      ...(ref && obs
-        ? [
-            ref.palette.sustain - obs.palette.sustain,
-            ...(ref.backing && obs.backing
-              ? (['layers', 'sustain'] as const).map((k) =>
-                  gap(
-                    ref.backing!.map((b) => b[k]),
-                    obs.backing!.map((b) => b[k]),
-                  ),
-                )
-              : []),
-            ...(ref.lines && obs.lines
-              ? (['motion', 'short', 'center'] as const).map((k) =>
-                  gap(
-                    ref.lines!.map((b) => b[k]),
-                    obs.lines!.map((b) => b[k]),
-                  ),
-                )
-              : []),
-            ...(ref.phrasing && obs.phrasing
-              ? (['center', 'motion', 'span', 'leaps', 'short', 'turns', 'burst'] as const).map(
-                  (k) => ref.phrasing![k] - obs.phrasing![k],
-                )
-              : []),
-            ...(ref.color && obs.color
-              ? (['hollow', 'brilliance', 'decay', 'lowPulse'] as const).map(
-                  (k) => ref.color![k] - obs.color![k],
-                )
-              : []),
-            ...(ref.expression && obs.expression
-              ? (['separation', 'slide', 'vibrato', 'rake', 'accent'] as const).map(
-                  (k) => ref.expression![k] - obs.expression![k],
-                )
-              : []),
-            ref.palette.drums - obs.palette.drums,
-            ref.palette.register - obs.palette.register,
-            ...families.map((k) => ref.palette[k] - obs.palette[k]),
-          ]
-        : []),
-    ]),
-    structure: similarity([
-      gap(target.energy, measured.energy),
-      mean(target.energy.map((e, i) => +(e < 0.023 !== measured.energy[i] < 0.023))),
-      ...(ref && obs ? [2 * formError] : []),
-      ...(ref?.sections && obs?.sections ? [sections] : []),
-    ]),
-    dynamics: similarity([
-      target.contrast - measured.contrast,
-      ...(ref && obs ? [ref.mix.compression - obs.mix.compression] : []),
-    ]),
-    mix: similarity([
-      target.width - measured.width,
-      ...(ref && obs
-        ? [
-            ref.mix.space - obs.mix.space,
-            ref.mix.drive - obs.mix.drive,
-            ref.mix.sub - obs.mix.sub,
-            ref.mix.body - obs.mix.body,
-            ref.mix.low - obs.mix.low,
-          ]
-        : []),
-    ]),
-  }
-  const raw = mean(Object.values(components))
   const confidence = Math.round(
-    coverage *
+    100 *
       mean([
         Math.min(target.confidence, measured.confidence),
         ...(ref && obs ? [Math.min(ref.harmony.confidence, obs.harmony.confidence)] : []),
         ...(ref?.phrasing && obs?.phrasing ? [Math.min(ref.phrasing.clarity, obs.phrasing.clarity)] : []),
       ]),
   )
-  return { components, coverage, confidence, score: Number(((raw * coverage) / 100).toFixed(2)) }
+  return { components, raw, coverage, confidence, score: Number(((raw * coverage) / 100).toFixed(2)) }
 }
 
 function excerpt(project: Project, style: Style, center: number, seconds: number) {
@@ -212,7 +219,7 @@ function excerpt(project: Project, style: Style, center: number, seconds: number
   const clock = conductor(timeline, project.bpm)
   const rate = 24000
   const span = Math.round(rate * clock.duration)
-  const frames = Math.min(span, rate * seconds)
+  const frames = Math.min(span, Math.round(rate * seconds))
   const section = (i: number) => clock.at(clock.markers[(i * timeline.bars) / 8]?.start ?? clock.span)
   const start = Math.round(
     Math.max(0, Math.min(span - frames, ((section(center) + section(center + 1)) * rate) / 2 - frames / 2)),
@@ -245,18 +252,26 @@ function excerpt(project: Project, style: Style, center: number, seconds: number
     start: start / rate,
   }
 }
-function passages(project: Project, style: Style) {
+export function passages(project: Project, style: Style) {
   const loud = style.energy.indexOf(Math.max(...style.energy))
   const other = style.energy
     .map((v, i) => ({ i, v }))
     .filter(({ i, v }) => Math.abs(i - loud) > 1 && v > 0.09 && style.detail?.form[i].role !== 'rest')
     .sort((a, b) => a.v - b.v)[0]
-  if (other && style.energy[loud] - other.v > 0.19) {
-    const a = excerpt(project, style, loud, 3),
-      b = excerpt(project, style, other.i, 3)
-    if (Math.abs(a.start - b.start) >= 3) return [a, b]
+  // Three complete accent cycles plus a margin for a partial beat.
+  const duration = (i: number) => {
+    const beats = style.rhythm?.meter === '3/4' ? 9 : style.rhythm?.meter === '6/8' ? 7 : 12
+    return Math.max(
+      3,
+      Math.min(9, ((beats + 0.5) * 60) / ((style.bpm ?? project.bpm) * (style.rhythm?.speed[i] ?? 1))),
+    )
   }
-  return [excerpt(project, style, loud, 6)]
+  if (other && style.energy[loud] - other.v > 0.19) {
+    const a = excerpt(project, style, loud, duration(loud)),
+      b = excerpt(project, style, other.i, duration(other.i))
+    if (a.start + a.seconds <= b.start || b.start + b.seconds <= a.start) return [a, b]
+  }
+  return [excerpt(project, style, loud, Math.max(6, duration(loud)))]
 }
 // The score pass reads the full arrangement without rendering its audio.
 export function inspectScore(p: Project, target: Style) {
@@ -304,6 +319,9 @@ export function inspectScore(p: Project, target: Style) {
     }
   })
   return {
+    meterMatches:
+      !target.rhythm?.manualMeter ||
+      clock.markers.every((m) => m.beats + '/' + m.unit === target.rhythm!.meter),
     bars: bars.length,
     notes: errors.reduce((a, b) => a + b.notes, 0),
     form: similarity(errors.map((e) => e.form)),
@@ -355,15 +373,65 @@ export function adjust(
   const prod = result.edits.find((e) => e.op === 'production')!.value!
   const lanes = prod.timeline!.lanes
   const size = Math.max(-1, Math.min(1, delta * 1.6))
-  if (['harmony', 'melody', 'activity', 'orchestration'].includes(kind) && target.detail && target.rhythm) {
-    const profile = structuredClone(target)
-    const h = profile.detail!.harmony
-    if (kind === 'harmony') {
-      h.seventh = bound(h.seventh + size)
-      h.extension = Math.min(h.seventh, bound(h.extension + size * 0.75))
-      h.ninth = Math.min(h.extension, h.ninth ?? 0)
-      h.rate = bound(h.rate + size * 0.2)
+  if (kind === 'harmony' && target.detail) {
+    // Color the sounding voicing in place. Never reroll the progression,
+    // displace a bass anchor, or add a semitone against a sustained voice.
+    const clock = conductor(prod.timeline!, sketch.bpm)
+    const h = target.detail.harmony
+    const pad = lanes.find((l) => l.from === 'pad')!
+    for (const [i, c] of pad.clips.entries()) {
+      const source = c.localNotes ? c.notes : sketch.phrases[i].pad
+      const groups = new Map<number, typeof source>()
+      for (const n of source) {
+        const group = groups.get(n.step) ?? []
+        group.push(n)
+        groups.set(n.step, group)
+      }
+      const supporting = lanes
+        .filter((l) => l !== pad && l.from !== 'drums')
+        .flatMap((l) => {
+          const clip = l.clips[i]
+          return !clip ? [] : clip.localNotes ? clip.notes : sketch.phrases[i][l.from!]
+        })
+      const colored = [...groups.values()].flatMap((group) => {
+        if (group.length < 3 || !size) return group
+        const [base, , third] = group
+        const b = clock.markers[clock.barAt(c.at + base.step)]
+        if (region && (clock.at(b.start) >= region.start + region.seconds || clock.at(b.end) <= region.start))
+          return group
+        const present = supporting.filter(
+          (n) => n.step < base.step + third.length && n.step + n.length > base.step,
+        )
+        const use = ((Math.imul(1 + b.bar, 0x9e3779b1) + sketch.seed) >>> 0) / 2 ** 32
+        if (use > Math.min(1, Math.abs(size) * 1.75)) return group
+        if (size < 0)
+          return group.filter((n, k) => k < 3 || present.some((v) => v.pitch % 12 === n.pitch % 12))
+        if (group.length >= 5) return group
+        const seventh = (h.major7 ?? 0) > (h.dominant7 ?? 0) + (h.minor7 ?? 0) ? 11 : 10
+        let pitch = base.pitch + (group.length === 3 ? seventh : 14)
+        while (pitch < group.at(-1)!.pitch) pitch += 12
+        if (
+          pitch > 84 ||
+          group.some((n) => n.pitch % 12 === pitch % 12) ||
+          present.some((n) => n.length > 1.5 && [1, 11].includes((n.pitch - pitch + 120) % 12))
+        )
+          return group
+        return [...group, { ...third, pitch, velocity: third.velocity * 0.84 }]
+      })
+      c.localNotes = true
+      c.notes = colored
+      result.phrases[i].pad = colored.map((n) => ({
+        ...n,
+        step: Math.round(n.step),
+        length: Math.max(1, Math.round(n.length)),
+      }))
     }
+    result.notes.pad = result.phrases[0].pad
+    for (const e of result.edits) if (e.op === 'replace' && e.track === 'pad') e.notes = result.notes.pad
+    return result
+  }
+  if (['melody', 'activity', 'orchestration'].includes(kind) && target.detail && target.rhythm) {
+    const profile = structuredClone(target)
     if (kind === 'activity' || kind === 'melody') {
       profile.activity = bound(profile.activity + size)
       for (const f of [...profile.detail!.form, ...(profile.detail!.sections ?? [])]) {
@@ -380,7 +448,7 @@ export function adjust(
       lanes.splice(4, lanes.length - 4, ...other.slice(4))
       result.instruments = lanes.map((l) => l.source)
     } else {
-      const part = kind === 'harmony' ? 'pad' : kind === 'melody' ? 'lead' : 'drums'
+      const part = kind === 'melody' ? 'lead' : 'drums'
       const original = lanes.find((l) => l.from === part)!
       const replacement = other.find((l) => l.from === part)!
       if (region) {
@@ -492,11 +560,13 @@ export async function refineReference(
     const mix = Math.round(mean([components.mix, components.dynamics]))
     const coverage = Math.round(mean(windows.map((w) => w.coverage)))
     const confidence = Math.round(mean(windows.map((w) => w.confidence)))
-    const score = Number((((0.7 * arrangement + 0.3 * mix) * coverage) / 100).toFixed(2))
+    const raw = Number((0.7 * arrangement + 0.3 * mix).toFixed(2))
+    const score = Number(((raw * coverage) / 100).toFixed(2))
     const { independence, compared, shared } = screen(take, guards)
     const { musicality } = writing(take, target)
     const quality = {
       style: Number(mean(windows.map((w) => w.score)).toFixed(2)),
+      rawStyle: Number(mean(windows.map((w) => w.raw)).toFixed(2)),
       independence,
       musicality,
       coverage,
@@ -509,6 +579,7 @@ export async function refineReference(
       windows,
       report: {
         score,
+        raw,
         quality,
         components,
         peak,
@@ -523,6 +594,7 @@ export async function refineReference(
   let best = original,
     trial = await evaluate(first, original)
   const before = trial.report
+  const baseline = trial.windows.map((w) => w.measured)
   const attempts: { kind: Correction; score: number; peak: number; kept: boolean; local?: number }[] = []
   async function audition(next: Sketch, kind: Correction, local?: number) {
     const report = trial.report
@@ -535,7 +607,18 @@ export async function refineReference(
     const protectedMatch = Object.entries(report.components).every(
       ([k, v]) => v < 85 || tested.report.components[k as keyof typeof report.components] >= v - 4,
     )
+    const paired = tested.windows.map((w, i) => {
+      const original = trial.windows[i].measured
+      const shared = [baseline[i], original, w.measured]
+      return compareStyles(w.target, w.measured, shared).raw - compareStyles(w.target, original, shared).raw
+    })
     const kept =
+      tested.report.scorecard.meterMatches &&
+      tested.report.raw >= report.raw &&
+      quality.rawStyle >= report.quality.rawStyle &&
+      paired.every((delta) => delta >= -3) &&
+      mean(paired) >= 0 &&
+      (mean(paired) > 0 || tested.report.raw > report.raw || report.peak > 0.95) &&
       protectedMatch &&
       peak <= 0.96 &&
       score >= report.score &&

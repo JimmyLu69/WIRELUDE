@@ -47,7 +47,7 @@ export function screen(take: Take, guards: MotifIndex[]) {
     shared = 0
   if (guards.length)
     for (const lane of timeline(take).lanes) {
-      if (lane.musicalRole !== 'melody' && lane.name !== 'Response') continue
+      if (lane.musicalRole !== 'melody' && lane.name !== 'Response' && lane.name !== 'Pulse') continue
       for (const line of lines(eventsOf(take, lane))) {
         if (line.length < 5) continue
         const pitches = line.map((n) => n.pitch)
@@ -63,15 +63,24 @@ export function screen(take: Take, guards: MotifIndex[]) {
             if (guards.some((g) => g.hooks.has(k))) shared++
             if (guards.some((g) => g.repeated.has(k) || (index.repeated.has(k) && g.hooks.has(k)))) hit = true
           }
-          if (i + 6 <= line.length) {
+          if (!hit) {
             const sample = line.slice(i, i + 8)
+            // A rest can mark a new short statement. An internal hole
+            // warrants a seven-onset check even inside a longer phrase.
+            const boundary = i === 0 || line[i].at - line[i - 1].at >= 6
+            const gaps = sample.slice(1).map((n, j) => n.at - sample[j].at)
+            const hole =
+              sample.length === 8 &&
+              gaps.some((v, j) => j > 0 && j < 5 && v >= 1.7 * Math.max(gaps[j - 1], gaps[j + 1]))
             const local = pitches.slice(i, i + 8)
             const part = exact ? motifIndex([local]) : undefined
             if (
               guards.some(
                 (g) =>
                   (part && collides(g, part)) ||
-                  (local.length === 8 && g.grid && overlapping(g.grid, sample)) ||
+                  (g.grid &&
+                    (((local.length === 8 || boundary) && overlapping(g.grid, sample)) ||
+                      (hole && overlapping(g.grid, sample.slice(0, 7))))) ||
                   nearLine(g, local) ||
                   (local.length === 8 && nearLine(g, local.slice(0, 7))) ||
                   (i + 9 <= line.length && nearLine(g, pitches.slice(i, i + 9))),
@@ -203,39 +212,82 @@ export function shortlist(
   used = new Set<string>(),
 ) {
   const ranked: { take: Take; loss: number; signature: string }[] = []
-  for (let i = 0; i < 18; i++) {
-    const seed = (initial + Math.imul(0x9e3779b9, i)) >>> 0
-    let take = referenceSketch(style, seed, direction, bars)
-    let check = screen(take, guards)
-    if (check.hits.size) {
-      if (!style.detail || check.hits.size > bars / 4) continue
-      const mask = Array.from(check.hits).reduce((v, b) => v | (1 << b), 0) >>> 0
-      take = referenceSketch(style, seed, direction, bars, mask)
-      check = screen(take, guards)
-      if (check.hits.size) continue
-    }
-    const line = leadOf(take)
-    const signature = line.map((n) => n.pitch - line[0].pitch).join(',')
-    if (line.length >= 6 && used.has(signature)) continue
+  const cost = (take: Take) => {
     const w = writing(take, style)
-    const loss =
+    return (
       w.phrase * 0.32 +
       w.form * 0.32 +
       w.groove * 0.12 +
       w.layers * 0.08 +
-      (100 - (w.musicality ?? 50)) * 0.0016 +
-      (100 - (check.independence ?? 100)) * 0.004
+      (100 - (w.musicality ?? 50)) * 0.0016
+    )
+  }
+  // Rank inexpensive score candidates before checking the spectrogram.
+  // Limit the render shortlist to three even for dense arrangements.
+  const batch = (start: number, count: number) =>
+    Array.from({ length: count }, (_, i) => {
+      const seed = (initial + Math.imul(0x9e3779b9, start + i)) >>> 0
+      const take = referenceSketch(style, seed, direction, bars)
+      return { take, loss: cost(take) }
+    }).sort((a, b) => a.loss - b.loss)
+  function* pool() {
+    yield* batch(0, 8)
+    // A long arrangement has more ways to collide. Once it has a
+    // safe winner avoid another batch. Reserve one bounded retry for
+    // exhausted audio searches, checking every replacement as usual.
+    if (bars === 32 && ranked.length) return
+    yield* batch(8, 10)
+    if (!ranked.length && bars >= 16 && guards.some((g) => g.grid)) yield* batch(18, 14)
+  }
+  for (const original of pool()) {
+    let take = original.take
+    let check = screen(take, guards)
+    for (let pass = 0; check.hits.size && style.detail && pass < 3; pass++) {
+      // If a phrase still overlaps the seam of a rewritten bar, vary
+      // its other half before discarding an otherwise usable score.
+      const mask =
+        Array.from(check.hits).reduce((v, b) => {
+          const bit = 1 << b
+          if (!(take.repairs & bit)) return v | bit
+          const after = b < bars - 1 ? 1 << (b + 1) : 0
+          const before = b ? 1 << (b - 1) : 0
+          return v | (after && !(take.repairs & after) ? after : before)
+        }, take.repairs) >>> 0
+      if (
+        mask === take.repairs ||
+        check.hits.size > bars / 4 ||
+        (bars > 8 && mask.toString(2).split('1').length - 1 > bars / 2)
+      )
+        break
+      take = referenceSketch(style, take.seed, direction, bars, mask)
+      check = screen(take, guards)
+    }
+    if (check.hits.size) continue
+    const line = leadOf(take)
+    const signature = line.map((n) => n.pitch - line[0].pitch).join(',')
+    if (line.length >= 6 && used.has(signature)) continue
+    const loss =
+      (take === original.take ? original.loss : cost(take)) + (100 - (check.independence ?? 100)) * 0.004
     ranked.push({ take, signature, loss })
-    if (ranked.length >= 3) break
+    if (ranked.length >= 3 || (bars === 32 && guards.length > 1 && ranked.length >= 2)) break
   }
   return ranked.sort((a, b) => a.loss - b.loss)
 }
-export function selectTakes(style: Style, bars: SketchLength, initial: number, guards: MotifIndex[]) {
+export function selectTakes(
+  style: Style,
+  bars: SketchLength,
+  initial: number,
+  guards: MotifIndex[],
+  partial = false,
+) {
   const used = new Set<string>(),
     takes: Take[] = []
   for (const direction of directions) {
     const winner = shortlist(style, bars, initial, guards, direction, used)[0]
-    if (!winner) return []
+    if (!winner) {
+      if (partial) continue
+      return []
+    }
     used.add(winner.signature)
     takes.push(winner.take)
   }

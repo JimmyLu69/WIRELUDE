@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { chordRoot as root, harmony as recognize } from './score-map.ts'
 import { expressionSchema, phrasingSchema, colorSchema, backingSchema } from './reference-phrasing.ts'
 import { ratio, mean } from './reference-rhythm.ts'
 import type { Fingerprint } from './mix-analysis.ts'
@@ -35,6 +36,9 @@ const harmony = z
     seconds: ratio.optional(),
     thirds: ratio.optional(),
     resolution: ratio.optional(),
+    inversion: ratio.optional(),
+    borrowing: ratio.optional(),
+    applied: ratio.optional(),
     smooth: ratio.optional(),
     seventh: ratio,
     extension: ratio,
@@ -97,8 +101,62 @@ type Data = ReturnType<typeof evidence>
 const clamp = (x: number) => Math.min(1, Math.max(0, x))
 const share = <T>(arr: T[], test: (x: T) => boolean) =>
   arr.length ? arr.filter(test).length / arr.length : 0
+// Pool simultaneous pitch support within a beat. A passing melody note
+// or ringing cymbal should not turn one chord into many root changes.
+function harmonicFrames(data: Data, duration: number, bpm: number | null) {
+  if (!bpm || data.frames.length < 16) return data.frames
+  const groups = new Map<string, Data['frames']>()
+  for (const frame of data.frames) {
+    const cut = duration > 32 ? Math.floor(frame.seconds / 4) : 0
+    const id = cut + '/' + Math.floor(((frame.seconds - cut * 4) * bpm) / 60)
+    const cell = groups.get(id) ?? []
+    cell.push(frame)
+    groups.set(id, cell)
+  }
+  return Array.from(groups.values()).map((group) => {
+    if (group.length < 2) return group[0]
+    const bins = Array.from({ length: 12 }, () => [] as number[])
+    for (const f of group) {
+      const used = new Set<number>()
+      for (const note of f.pitches) {
+        if (!used.has(note % 12)) bins[note % 12].push(note)
+        used.add(note % 12)
+      }
+    }
+    const pcs = bins
+      .map((p, pc) => ({ p, pc }))
+      .filter((c) => c.p.length >= group.length * 0.4)
+      .sort((a, b) => b.p.length - a.p.length)
+      .slice(0, 6)
+    if (pcs.length < 3) return group[Math.floor(group.length / 2)]
+    const hist = bins.map((a, k) => (pcs.some((c) => c.pc === k) ? a.length ** 1.5 : 0))
+    const pitches = pcs.map(({ p }) => p.sort((a, b) => a - b)[Math.floor(p.length / 2)])
+    const estimated = recognize(hist, true)
+    let chord = estimated && estimated.coverage >= 0.76 ? estimated.name : null
+    // A sustained ninth can defeat the triad detector. Confirm both the
+    // third and fifth and select the best-supported seventh underneath.
+    for (const { pc } of pcs) {
+      const has = (n: number) => hist[(pc + n) % 12] > 0
+      if (!has(2) || !has(7) || !(has(3) || has(4)) || !(has(10) || has(11))) continue
+      const reduced = hist.slice()
+      reduced[(pc + 2) % 12] = 0
+      const color = recognize(reduced, true)
+      if (color && root(color.name) === pc && color.name.endsWith('7')) {
+        chord = color.name
+        break
+      }
+    }
+    return {
+      ...group[0],
+      pitches,
+      chord,
+      confidence: chord ? Math.min(1, mean(pcs.map(({ p }) => p.length / group.length))) : 0,
+    }
+  })
+}
 function harmonyStats(data: Data, duration: number, bpm: number | null) {
-  const voiced = data.frames.filter((f) => f.pitches.length >= 3)
+  const frames = harmonicFrames(data, duration, bpm)
+  const voiced = frames.filter((f) => f.pitches.length >= 3)
   const chords = voiced.filter((f) => f.chord)
   // Infer chord qualities before reducing frames to order-free statistics.
   // Prefer a complete quality over a subset and break inversions with the bass.
@@ -138,11 +196,9 @@ function harmonyStats(data: Data, duration: number, bpm: number | null) {
     .filter(
       (f, i) =>
         chords[i].chord !== f.chord &&
-        f.seconds - chords[i].seconds < 0.8 &&
+        f.seconds - chords[i].seconds < Math.max(0.8, 72 / (bpm ?? 100)) &&
         (duration <= 32 || Math.floor(f.seconds / 4) === Math.floor(chords[i].seconds / 4)),
     )
-  const roots = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'B♭', 'B']
-  const root = (s: string) => roots.indexOf(s.replace(/(maj7|m7|7|m|dim|sus4)$/, ''))
   const changes = chords
     .slice(1)
     .flatMap((f, i) => (edges.includes(f) ? [(root(f.chord!) - root(chords[i].chord!) + 12) % 12] : []))
@@ -154,11 +210,44 @@ function harmonyStats(data: Data, duration: number, bpm: number | null) {
       b = root(f.chord!)
     if (!edges.includes(f) || a < 0 || b < 0 || a === b) return []
     const motion = mean(f.pitches.map((p) => Math.min(...prior.pitches.map((q) => Math.abs(q - p)))))
-    return [{ interval: (b - a + 12) % 12, dominant: /^[A-G][♯♭]?7$/.test(prior.chord!), motion }]
+    return [{ interval: (b - a + 12) % 12, dominant: /^[A-G][#b♯♭]?7$/.test(prior.chord!), motion }]
   })
   const dominant = valid.filter((e) => e.dominant)
+  // Analyze bass inversions and tonal color without retaining a root map.
+  const key = data.audioKey
+  const center = key && key.coverage >= 0.64 ? root(key.name) : -1
+  const minor = key?.name.endsWith('minor')
+  const degrees = minor ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11]
+  const clean = chords.filter((f) => f.confidence >= 0.38)
+  const colorRates =
+    clean.length >= 6
+      ? {
+          inversion: share(clean, (f) =>
+            [3, 4, 5, 7, 10, 11].includes((Math.min(...f.pitches) - root(f.chord!) + 120) % 12),
+          ),
+          ...(center < 0
+            ? {}
+            : {
+                borrowing: share(clean, (f) => {
+                  const pc = (root(f.chord!) - center + 12) % 12
+                  return !degrees.includes(pc) || (pc === 5 && /m7?$/.test(f.chord!) !== minor)
+                }),
+                applied: share(clean, (f) => {
+                  const j = chords.indexOf(f)
+                  const next = chords[j + 1]
+                  return (
+                    !!next &&
+                    edges.includes(next) &&
+                    /^[A-G][#b♯♭]?7$/.test(f.chord!) &&
+                    (root(next.chord!) - root(f.chord!) + 12) % 12 === 5 &&
+                    root(next.chord!) !== center
+                  )
+                }),
+              }),
+        }
+      : {}
   // Sustained local pitch distributions, never retain the roots or their sequence.
-  const global = new Set(data.frames.flatMap((f) => f.pitches.map((p) => p % 12)))
+  const global = new Set(frames.flatMap((f) => f.pitches.map((p) => p % 12)))
   const centers = Array.from({ length: 4 }, (_, i) => {
     const hist = Array(12).fill(0)
     for (const f of voiced) if (Math.floor((f.bar - 1) / 2) === i) for (const p of f.pitches) hist[p % 12]++
@@ -170,6 +259,7 @@ function harmonyStats(data: Data, duration: number, bpm: number | null) {
     return norm ? 1 - a.reduce((v, p, j) => v + p * b[j], 0) / norm : 0
   })
   return {
+    ...colorRates,
     ...(valid.length >= 2
       ? {
           fifths: share(valid, (e) => [5, 7].includes(e.interval)),
@@ -186,7 +276,7 @@ function harmonyStats(data: Data, duration: number, bpm: number | null) {
     sus4: amount('sus4'),
     ninth: share(colors, (c) => c.ninth),
     hold: clamp((Math.min(32, duration) * (bpm ?? 100)) / (60 * 16 * (1 + edges.length))),
-    confidence: clamp(chords.length / Math.max(3, data.frames.length)),
+    confidence: clamp(chords.length / Math.max(3, frames.length)),
     seventh,
     extension: share(voiced, (f) => new Set(f.pitches.map((p) => p % 12)).size >= 5),
     minor: chords.length ? share(chords, (f) => /m7?$/.test(f.chord!)) : 0.5,

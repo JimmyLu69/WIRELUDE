@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## [2.9.1] - 2027-01-01
+
+**Reference Studio · A new theme for each take** · [Try it](https://wirelude.vercel.app/#reference) · [Results and limitations](docs/2.9.1.md) · [中文指南](docs/reference-studio.md)
+
+- Follow a recording’s chord movement, inversions, swing, dynamics and instrumental gestures. Build a new theme from an independent seed and develop it through responses and returns.
+- Fix failed 16- and 32-bar blends. Screen the lead, answering voice and moving inner parts in a worker. Recheck repaired bars and their seams. Keep other eligible takes if a direction runs out of candidates.
+- Recognize genuine attacks in a sustained chord, compare half-time and double-time interpretations, and detect more transposed, shortened and edited phrases.
+- Preserve bass anchors during chord coloring. Fix A-flat cadences, abrupt seventh density, pinned drum and bass timing, and manual meter checks.
+- Audition identical beat-length passages and require improvement on comparable evidence. See raw style match, evidence coverage, confidence, melodic independence and musicality separately.
+- Run `npm run bench:reference:acceptance` after building to check full-song style, generation stability and independent pitch controls. Audio comparisons cover sampled passages only. Save the project to preserve edits across versions.
+
+**中文** · 参考创作升级了复杂和声、主题变奏和乐器演奏。修复多曲长编排生成失败、变速和删音漏检、和声修正与贝斯冲突及测听评分偏差。参考录音和比对索引保留在本机。
+
 ## [2.9.0] - 2027-01-01
 
 **Reference Studio · Write new melodies from the way a band plays** · [Try it](https://wirelude.vercel.app/#reference) · [Release guide](docs/2.9.0.md) · [中文操作指南](docs/reference-studio.md)
@@ -440,6 +453,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.9.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.1
 [2.9.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.0
 [2.8.2]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.8.2
 [2.8.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.8.1

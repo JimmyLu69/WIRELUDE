@@ -21,11 +21,11 @@ export const colorSchema = z
   .strict()
 export const backingSchema = z
   .object({
-    layers: ratio,
-    sustain: ratio,
-    bassMotion: ratio,
-    offbeat: ratio,
-    pulse: ratio,
+    layers: ratio.optional(),
+    sustain: ratio.optional(),
+    bassMotion: ratio.optional(),
+    offbeat: ratio.optional(),
+    pulse: ratio.optional(),
     kit: ratio.optional(),
     lock: ratio.optional(),
     texture: ratio.optional(),
@@ -142,6 +142,7 @@ type Observation = BandFrame & {
   odd: number
   upper: number
   partials: number[]
+  strengths: number[]
 }
 type Change = { i: number; pitch: number; delta: number; gap: number }
 // Ignore unstable bins, octave flicker and silent gaps. Never compare across
@@ -428,6 +429,7 @@ export function phraseStats(view: AudioBuffer, spliced: boolean, tempo: number |
       chunk,
       top: 69 + 12 * Math.log2(Math.max(1, fine * hz) / 440),
       voices: peaks.length,
+      strengths: partials.slice(0, 6).map((j) => bins[j]),
       partials: partials
         .slice(0, 6)
         .map((j) =>
@@ -459,7 +461,11 @@ export function phraseStats(view: AudioBuffer, spliced: boolean, tempo: number |
   const steady = double ? paired : tempo === null ? (paired ?? pulse(frames, dt)) : undefined
   const guard = motifIndex([...prominent.lines, ...upper.lines, ...innerLines(frames, level)])
   guard.grid = peakGrid(
-    frames.map((f) => ({ chunk: f.chunk, peaks: f.a > level * 0.034 ? f.partials : [] })),
+    frames.map((f) => ({
+      chunk: f.chunk,
+      peaks: f.a > level * 0.034 ? f.partials : [],
+      strengths: f.strengths,
+    })),
     dt,
     steady?.bpm ?? tempo,
   )
@@ -519,6 +525,24 @@ export function phraseStats(view: AudioBuffer, spliced: boolean, tempo: number |
     backing,
     guard,
     steady: color.lowPulse > 0.16 || (paired && color.lowPulse > 0.055) ? steady : undefined,
+  }
+}
+// This theme is generated without a source contour. Rotate its answer on
+// a return and invert the interval direction in the contrasting phrase.
+export function themeShape(seed: (bar: number, stream: number) => () => number, drive: number) {
+  const random = seed(0, 82 + drive)
+  let sign = random() < 0.5 ? -1 : 1
+  const calls = Array.from({ length: 4 }, (_, i) => {
+    if (i && random() < 0.61) sign *= -1
+    return sign * (random() < 0.28 ? 4 : 2)
+  })
+  return (bar: number, beat: number) => {
+    const phrase = bar % 8
+    const index = bar % 2 ? 3 - beat : beat
+    const answer = bar % 2 ? -1 : 1
+    const reverse = phrase === 4 || phrase === 5
+    const change = phrase >= 2 && beat > 1
+    return calls[(index + (change ? 1 : 0)) % 4] * answer * (reverse ? -1 : 1)
   }
 }
 // Sketch a two-bar question and answer from unordered performance habits.

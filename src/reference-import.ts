@@ -1,3 +1,4 @@
+import { selectTakes } from './reference-selection.ts'
 import AnalysisWorker from './reference-worker.ts?worker&inline'
 import { ReferenceCache, type AnalysisRequest, type Result } from './reference-cache.ts'
 import { fileLimit, regionBounds, type ReferenceRegion } from './reference-style.ts'
@@ -36,6 +37,29 @@ export class ReferenceImporter {
       this.fallback = true
       this.cancel = undefined
       return null
+    }
+  }
+  async select(...input: Parameters<typeof selectTakes>) {
+    if (this.fallback) return selectTakes(...input)
+    try {
+      const worker = (this.worker ??= new AnalysisWorker())
+      return await new Promise<ReturnType<typeof selectTakes>>((resolve, reject) => {
+        this.cancel = () => reject(Error('disposed'))
+        worker.onmessage = ({ data }) => {
+          this.cancel = undefined
+          if (data.takes) resolve(data.takes)
+          else reject(Error(data.error))
+        }
+        worker.onerror = (e) => {
+          e.preventDefault()
+          reject(Error('worker'))
+        }
+        worker.postMessage({ select: input })
+      })
+    } catch (e) {
+      if (e instanceof Error && e.message === 'disposed') throw e
+      this.cancel = undefined
+      return selectTakes(...input)
     }
   }
   async analyze(file: File, region: ReferenceRegion = 'whole') {

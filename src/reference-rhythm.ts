@@ -9,13 +9,14 @@ export const rhythmSchema = z
       .object({
         offsets: z.array(z.number().min(-0.1).max(0.1)).length(4),
         weights: z.array(ratio).length(4),
-        bassDelay: z.number().min(-0.1).max(0.1),
+        bassDelay: z.number().min(-0.1).max(0.1).optional(),
       })
       .strict()
       .optional(),
     swing: z.number().min(0.5).max(0.75),
     triplet: ratio,
     meter: z.enum(meters),
+    manualMeter: z.boolean().optional(),
     certainty: ratio,
     accents: z.array(ratio).length(4),
     speed: z.array(z.number().min(0.5).max(2)).length(8),
@@ -217,6 +218,54 @@ function feelMap(groups: Hit[][], division: number, audio: AudioBuffer) {
     bassDelay: lag.length >= 4 ? trim(lag.sort((a, b) => a - b)[Math.floor(lag.length / 2)]) : 0,
   }
 }
+// Search near the coarse tempo using the high-frequency onset envelope.
+// The second and third harmonics can support a pulse even when syncopation
+// cancels its fundamental. Only continuous passages reach this stage.
+export function refinePulse(audio: AudioBuffer, bpm: number) {
+  const x = audio.getChannelData(0),
+    y = audio.getChannelData(1)
+  const hop = Math.round(audio.sampleRate * 0.005)
+  const flux: number[] = []
+  let last = 0
+  for (let i = 1; i < x.length; i += hop) {
+    let d = 0
+    for (let j = i; j < Math.min(i + hop, x.length); j++) d += (x[j] - x[j - 1]) ** 2 + (y[j] - y[j - 1]) ** 2
+    flux.push(Math.max(0, Math.sqrt(d) - last))
+    last = Math.sqrt(d)
+  }
+  const min = Math.max(...flux) * 0.052
+  const events = flux.flatMap((e, i) =>
+    e > min && e > (flux[i - 1] ?? 0) && e >= (flux[i + 1] ?? 0)
+      ? [{ t: (i * hop) / audio.sampleRate, e }]
+      : [],
+  )
+  if (events.length < 10) return bpm
+  const score = (rate: number) => {
+    const power = [1, 2, 3].map((mult) => {
+      let x = 0,
+        y = 0,
+        w = 0
+      for (const hit of events) {
+        const phase = (hit.t * rate * mult * Math.PI) / 30
+        x += Math.cos(phase) * hit.e
+        y += Math.sin(phase) * hit.e
+        w += hit.e
+      }
+      return Math.hypot(x, y) / w
+    })
+    return power[0] * 0.55 + Math.max(power[1], power[2]) * 0.45
+  }
+  let best = bpm,
+    confidence = score(bpm) + 0.05
+  for (let b = Math.max(60, Math.ceil(bpm * 0.945)); b <= Math.min(200, bpm * 1.055); b++) {
+    const p = score(b)
+    if (p > Math.max(0.37, confidence)) {
+      best = b
+      confidence = p
+    }
+  }
+  return best
+}
 // Recover a quiet repeating subdivision when broadband note attacks obscure
 // the grid. Keep time and phase independent of the generated score. Require
 // reproducible peaks in multiple separate beats before reporting evidence.
@@ -273,8 +322,12 @@ export function recoverFeel(audio: AudioBuffer, bpm: number, r: Rhythm): Rhythm 
   const delay = candidates
     .filter((v) => v >= 0.45 && v <= 0.72)
     .sort((a, b) => strength(phase + b) - strength(phase + a))[0]
-  const swing = stable(bin(delay)) && !thirds && !fourths ? Math.max(0.5, delay) : r.swing
-  const division = thirds ? 3 : fourths ? 4 : stable(bin(delay)) ? 2 : 1
+  const weak = bin(delay)
+  // A single late peak in the reverb tail needs stronger evidence
+  // than two mutually supporting subdivisions.
+  const halves = stable(weak) && mean(weak) > power * 0.11
+  const swing = thirds || fourths ? 0.5 : halves ? Math.max(0.5, delay) : r.swing
+  const division = thirds ? 3 : fourths ? 4 : halves ? 2 : 1
   const weights = Array.from({ length: 4 }, (_, i) =>
     i >= division ? 0 : mean(bin(division === 2 && i ? swing : i / division)),
   )
@@ -296,7 +349,7 @@ export function recoverFeel(audio: AudioBuffer, bpm: number, r: Rhythm): Rhythm 
   return {
     ...r,
     division,
-    accents: normalize(accents(4)),
+    accents: normalize(meter === '3/4' ? [...accents(3), accents(3)[0]] : accents(4)),
     swing,
     triplet: +thirds,
     meter,
@@ -395,7 +448,9 @@ export function beatMap(audio: AudioBuffer, onsets: number[], spliced: boolean, 
     triplet,
     meter,
     certainty,
-    accents,
+    accents: waltz
+      ? Array.from({ length: 4 }, (_, i) => limit(mean(main.filter((_, j) => j % 3 === i % 3)) / peak))
+      : accents,
     speed,
     alternative,
   }

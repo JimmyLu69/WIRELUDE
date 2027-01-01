@@ -51,8 +51,8 @@ test('Section estimates follow register, speed, sustained chords and independent
     backing = d.backing!
   assert(lines[6].center > lines[1].center + 0.09)
   assert(lines[6].motion > lines[1].motion)
-  assert(backing[6].layers > backing[1].layers + 0.18)
-  const sync = (s: typeof a) => s.profile.detail!.backing!.reduce((v, x) => v + x.offbeat / 8, 0)
+  assert(backing[6].layers! > backing[1].layers! + 0.18)
+  const sync = (s: typeof a) => s.profile.detail!.backing!.reduce((v, x) => v + x.offbeat! / 8, 0)
   assert(sync(b) > sync(a) + 0.3)
   const refs = [a, b].map((m, i) => ({ ...m, id: String(i), name: 'x', weight: 1 }))
   const p = blendReferences(refs, { groove: '0', mood: '0', tone: '0', bass: '1' })
@@ -70,7 +70,17 @@ test('Selecting a new seed excludes every supplied motif and replays each direct
   const takes = selectTakes(style, 16, seed, guards)
   assert.equal(takes.length, 3)
   assert.notEqual(takes[0].seed, seed)
-  const json = styleFile(style, 16, takes[0].seed, { sparse: takes[1].seed, driving: takes[2].seed })
+  const json = styleFile(
+    style,
+    16,
+    takes[0].seed,
+    { sparse: takes[1].seed, driving: takes[2].seed },
+    {
+      balanced: takes[0].repairs,
+      sparse: takes[1].repairs,
+      driving: takes[2].repairs,
+    },
+  )
   assert(!/guard|exact|contour|waveform|samples|fileName|pitches|notes|midi/.test(json))
   const file = openStyle(json)
   for (const take of takes) {
@@ -93,6 +103,8 @@ test('An exhausted search cannot silently fall back to a rejected take', () => {
     leadIndex(referenceSketch(style, (99 + Math.imul(0x9e3779b9, i)) >>> 0, 'balanced')),
   )
   assert.deepEqual(selectTakes(style, 8, 99, guards), [])
+  const partial = selectTakes(style, 8, 99, guards, true)
+  assert(partial.length > 0 && partial.every((t) => t.direction !== 'balanced' && !conflicts(t, guards)))
 })
 test('Dynamic seventh types still affect comping when a reference has a moving lead', () => {
   const style = structuredClone(a.profile)
