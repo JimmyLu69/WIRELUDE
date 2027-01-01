@@ -141,7 +141,7 @@ export function sampleParts(target, read) {
   for (const [id, zones] of catalog) {
     const bank = read('dist/instruments/' + id + '.ogg')
     const hash = createHash('sha256')
-      .update('v2')
+      .update('v7')
       .update(bank)
       .update(JSON.stringify(zones))
       .digest('hex')
@@ -187,11 +187,18 @@ export function sampleParts(target, read) {
     // independently addressable body includes a packet of decoder guard.
     const contours =
       standard.some((b) => b.id === id) && id !== 'pizzicato'
-        ? [0.78, 0.96, 1.1, 1.27, 1.48, 1.65, 1.82, 2.02, 2.24, 2.55].map((t) => Math.round(t * 44100))
+        ? [0.32, 0.64, 0.72, 0.84, 1.08, 1.26, 1.42, 1.54, 1.71, 1.83, 2.01, 2.14, 2.55].map((t) =>
+            Math.round(t * 44100),
+          )
         : []
     const cuts = contours.filter((n) => zones.some((z) => n + 3072 < z[1]))
+    // Byte budgets must reflect actual compressed packets, including
+    // per-zone Vorbis padding. Share setup only on the first bank read.
+    const sizes = full.map(() => [])
+    let setup
     if (cuts.length) {
       const header = full[0].subarray(0, full[0].indexOf('OggS', full[0].indexOf('OggS', 4) + 4))
+      setup = header.length
       writeFileSync(join(dir, id + '-v4.bin'), header)
       const previous = []
       for (const n of cuts) {
@@ -202,6 +209,7 @@ export function sampleParts(target, read) {
             if (zones[slot][1] <= n + 3072) return
             if (!data.subarray(0, header.length).equals(header)) throw Error('Unexpected codec setup')
             const file = join(dir, id + '-' + slot + '-')
+            sizes[slot].push(data.length - header.length)
             writeFileSync(file + 'p4-' + n + '.bin', data.subarray(header.length))
             if (previous[slot]) writeFileSync(file + 'd4-' + n + '.bin', remainder(data, previous[slot]))
             previous[slot] = data
@@ -215,7 +223,7 @@ export function sampleParts(target, read) {
       )
     }
     manifest[id] = {
-      ...(cuts.length ? { cuts } : {}),
+      ...(cuts.length ? { cuts, setup, sizes: sizes.map((s, i) => [...s, full[i].length]) } : {}),
       ...(bodies?.some((x) => x >= 0) ? { mid, bodies } : {}),
       hash,
       zones: zonesFull,

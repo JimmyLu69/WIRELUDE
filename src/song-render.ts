@@ -242,6 +242,7 @@ export class ExportStrips {
 export type RenderOptions = {
   exportStrips?: ExportStrips
   samples?: import('./sample-stream.ts').SampleSession
+  previewPool?: ProcessorPool
   seekStates?: SeekStates
   tailSeconds?: number
   progress?: (done: number, total: number) => void
@@ -504,7 +505,7 @@ async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
           clockStage(fx, clock, p.bpm),
           fx.key ? keys.get(fx.key) : undefined,
           opts.signal,
-          opts.exportStrips?.pool,
+          opts.exportStrips?.pool ?? opts.previewPool,
         )
       if (pad) for (let ch = 0; ch < 2; ch++) b.getChannelData(ch).set(work.getChannelData(ch).subarray(pad))
       if (fx.space && fx.amount) await convolve(b, roomIR(decode, fx.space), fx)
@@ -522,6 +523,7 @@ async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
               clockStage(target, clock, p.bpm),
               fx.key ? keys.get(fx.key) : undefined,
               opts.signal,
+              opts.previewPool,
             )
             if (pad) for (let ch = 0; ch < 2; ch++) alt.getChannelData(ch).copyWithin(0, pad)
             if (target.space) await convolve(alt, roomIR(decode, target.space), target)
@@ -582,7 +584,12 @@ async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
       (l) => !l.parent && !l.send && !l.vca && l.source !== 'group' && !l.chain.some((f) => f.key),
     )
   ) {
-    const batch = Math.min(5, Math.max(1, Math.floor((144 * 1024 * 1024) / (frames * 8))))
+    // During a short streamed window a single pending bank must not hold up
+    // the unused render threads for the other strips. Keep the same PCM cap.
+    const batch = Math.min(
+      opts.samples?.attacks && frames < rate * 8 ? 10 : 5,
+      Math.max(1, Math.floor((144 * 1024 * 1024) / (frames * 8))),
+    )
     const patternCache = opts.patternCache ?? new PatternCache()
     let done = 0
     opts.progress?.(0, renderLanes.length)
@@ -641,8 +648,20 @@ async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
         (c.offset + (c.length + ((c.reverse ? c.trimHead : c.trimTail) ?? 0)) / c.stretch) * dt * rate,
       )
       if (length > rate * 1200) throw Error('Clip source is too long')
+      // A local instrument needs no packets. Render a short phrase once
+      // while the recordings arrive, then reuse the exact dry PCM at seams.
+      const localPhrase =
+        opts.samples?.attacks &&
+        length <= rate * 24 &&
+        !lane.bank &&
+        !lane.pack &&
+        !lane.releaseSample &&
+        ['membrane', 'drums', 'drumRoom', 'lead', 'bass', 'pad', 'modalKeys', 'electricBass'].includes(
+          lane.source,
+        )
       if (
         opts.window &&
+        !localPhrase &&
         (length > rate * 10 || (opts.samples?.attacks && !c.reverse && c.stretch === 1 && !clock))
       ) {
         // Bound long clips too. Keep held notes, release tails and stretch grains.

@@ -19,7 +19,7 @@ export type SampleSession = {
   progress: SampleProgress
   onsets?: Map<string, number>
   attacks?: boolean
-  queue?: Map<string, { seconds: number; job?: Promise<AudioBuffer> }>
+  queue?: Map<string, { seconds: number; ready?: number; job?: Promise<AudioBuffer>; uses: Onset[] }>
 }
 export function sampleSession(signal?: AbortSignal, notify?: SampleSession['notify']): SampleSession {
   return {
@@ -66,6 +66,8 @@ type Manifest = Record<
     zones: [number, number, number][]
     head?: number
     attacks?: number[]
+    sizes?: number[][]
+    setup?: number
     mid?: number
     cuts?: number[]
     bodies?: number[]
@@ -175,22 +177,35 @@ const take = sharedDecode((key: string, session) => {
 export function loadTake(id: string, slot: number, session: SampleSession, onset = 0, seconds = Infinity) {
   const times = (session.onsets ??= new Map())
   const key = id + '/' + slot
-  times.set(key, Math.min(times.get(key) ?? Infinity, onset))
   const planned = session.queue?.get(key)
-  if (planned && seconds <= planned.seconds + 0.00001) {
+  // A reused chord may first be heard at zero but need its release much
+  // later. Rank the extent being requested, not the slot's first note.
+  const use = planned?.uses.find((e) => seconds <= e.seconds + 1e-5)
+  times.set(key, use ? packetPriority(use) : planned ? onset : Math.min(times.get(key) ?? Infinity, onset))
+  // Already decoded attacks remain playable during a longer extension.
+  const ready = planned?.ready != null && seconds <= planned.ready
+  if (!ready && planned && seconds <= planned.seconds) {
     if (planned.job) return planned.job
     seconds = planned.seconds
   }
   const bank = manifest![id]
   if (session.attacks && bank.cuts) {
     const end = bank.cuts.find((n) => n >= Math.ceil(seconds * 44100) && n + 3072 < bank.zones[slot][1]) ?? 0
-    const task = take(key + '/p' + end, session)
-    if (planned && seconds === planned.seconds) {
+    // Longer requests can arrive while a shorter packet is decoding.
+    // Chain extensions so the previous bytes are available for the delta.
+    const read = () => take(key + '/p' + end, session)
+    if (ready) return read()
+    const task = planned?.job ? planned.job.then(read, read) : read()
+    if (planned) {
+      planned.seconds = seconds
       planned.job = task
       const clear = () => {
         if (planned.job === task) planned.job = undefined
       }
-      void task.then(clear, clear)
+      void task.then(() => {
+        planned.ready = seconds
+        clear()
+      }, clear)
     }
     return task
   }
@@ -200,39 +215,102 @@ export function loadTake(id: string, slot: number, session: SampleSession, onset
 }
 // Download independently of the OfflineAudioContext render queue. A render
 // may join the same job. Failed speculation never replaces a foreground error.
-export type Onset = { id: string; slot: number; at: number; seconds: number }
-export function scheduleTakes(session: SampleSession, events: Onset[]) {
-  const queue = new Map<string, Onset & { job?: Promise<AudioBuffer> }>()
+export type Onset = {
+  id: string
+  slot: number
+  at: number
+  seconds: number
+  bytes?: number
+  deadline?: number
+}
+function packetPriority(e: Onset) {
+  // Large packets on the same deadline need the most time to drain.
+  return (e.deadline ?? e.at) - Math.min(0.001, (e.bytes ?? 0) / 1e8)
+}
+export function scheduleTakes(
+  session: SampleSession,
+  events: Onset[],
+  windows: { start: number; end: number }[] = [],
+) {
   if (!hasTakes()) return
-  for (const e of events.sort((a, b) => a.at - b.at)) {
+  const queue: NonNullable<SampleSession['queue']> = new Map()
+  session.queue = queue
+  const due: Onset[] = []
+  const last = new Map<string, { size: number; cut: number; item: Onset }>()
+  const seen = new Set<string>()
+  for (const e of [...events].sort((a, b) => a.at - b.at)) {
     const bank = manifest![e.id]
     if (!bank?.cuts) continue
     const key = e.id + '/' + e.slot
-    const existing = queue.get(key)
-    if (!existing) queue.set(key, { ...e })
-    else if (e.at - existing.at < 20) existing.seconds = Math.max(e.seconds, existing.seconds)
+    const stage = bank.cuts.findIndex(
+      (n) => n >= Math.ceil(e.seconds * 44100) && n + 3072 < bank.zones[e.slot][1],
+    )
+    const cut = stage < 0 ? Infinity : bank.cuts[stage]
+    const previous = last.get(key)
+    if (previous && previous.cut >= cut) continue
+    const lengths = bank.sizes?.[e.slot]
+    const size =
+      (stage < 0 ? lengths?.at(-1) : lengths?.[stage]) ??
+      Math.ceil(Math.max(0.78, Math.min(4.5, e.seconds) + 0.1) * 15800)
+    const deadline = windows.find((w) => w.end > e.at)?.start ?? e.at
+    const bytes =
+      Math.max(0, size - (previous?.size ?? 0)) + (seen.has(e.id) || stage < 0 ? 0 : (bank.setup ?? 0))
+    if (stage >= 0) seen.add(e.id)
+    const item: Onset = { ...e, bytes, deadline }
+    if (previous && previous.item.deadline === deadline) {
+      previous.item.seconds = e.seconds
+      previous.item.bytes = (previous.item.bytes ?? 0) + bytes
+      previous.cut = cut
+      previous.size = size
+    } else {
+      last.set(key, { item, size, cut })
+      due.push(item)
+    }
   }
-  session.queue = queue
-  const due = [...queue.values()]
-  const launch = (e: (typeof due)[number]) => {
-    session.signal?.throwIfAborted()
-    const task = loadTake(e.id, e.slot, session, e.at, e.seconds)
-    return task
+  // Register first-use extents before a foreground render can ask for
+  // a shorter slice of the same onset. All consumers join the same job.
+  for (const e of due) {
+    const key = e.id + '/' + e.slot
+    if (!queue.has(key)) queue.set(key, { seconds: e.seconds, uses: [] })
+    queue.get(key)!.uses.push(e)
   }
-  const later = due.filter((e) => e.at > 2.12 && e.at < 20)
   let index = 0
   const run = async () => {
-    while (index < later.length && !session.signal?.aborted) {
+    while (index < due.length && !session.signal?.aborted) {
+      const e = due[index++]
+      // The opening trace covers 30 seconds. Dropping the last ten
+      // seconds here forced a cold chord fetch after the short windows.
+      if ((e.deadline ?? e.at) >= 30) return
       try {
-        await launch(later[index++])
+        // Do not request a longer tail while the attack it extends is
+        // still in flight. Keep cut-aligned packets for delta assembly.
+        await loadTake(e.id, e.slot, session, e.deadline, e.seconds)
       } catch {
-        return
+        if (session.signal?.aborted) return
       }
     }
   }
   return {
     due,
-    start: () => {
+    prime: async (through: number, budget: number) => {
+      const targets: Promise<unknown>[] = []
+      const reserved = new Set<string>()
+      for (const e of due) {
+        if ((e.deadline ?? e.at) < through) continue
+        if ((e.deadline ?? e.at) > through + 0.01) break
+        if ((e.bytes ?? Infinity) > budget || reserved.has(e.id + '/' + e.slot)) continue
+        reserved.add(e.id + '/' + e.slot)
+        budget -= e.bytes!
+        targets.push(loadTake(e.id, e.slot, session, e.deadline, e.seconds))
+      }
+      await Promise.allSettled(targets)
+      session.signal?.throwIfAborted()
+    },
+    start: (through: number) => {
+      due.sort((a, b) => packetPriority(a) - packetPriority(b))
+      while (index < due.length && (due[index].deadline ?? 0) < through) index++
+      // Leave two request slots for the current render and keep the
+      // link busy even while one packet waits for an earlier extension.
       for (let i = 0; i < 4; i++) void run()
     },
   }
@@ -376,16 +454,39 @@ export async function loadZones<T>(
   }
 }
 const clocks = new WeakMap<SampleProgress, { active: number; start: number }>()
+// Cache Storage can queue behind writes for several seconds. A cold
+// lookup must not monopolize every network slot while the audio clock runs.
+const shelves = new WeakMap<SampleProgress, Promise<Cache>>()
+async function cachedPacket(url: string, progress: SampleProgress) {
+  let cache = shelves.get(progress)
+  if (!cache) {
+    cache = caches.open(shelf)
+    shelves.set(progress, cache)
+  }
+  const pending = cache
+    .then((c) => c.match(url))
+    .then((r) => r?.arrayBuffer())
+    .catch(() => undefined)
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return pending
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<undefined>((done) => {
+        timeout = setTimeout(() => done(undefined), 80)
+      }),
+    ])
+  } finally {
+    clearTimeout(timeout)
+  }
+}
 async function get(url: string, signal: AbortSignal, onset: number, progressInfo: SampleProgress) {
   await acquire(signal, onset)
   let timer: { active: number; start: number } | undefined
   try {
     if (url.startsWith('/takes/') && typeof caches !== 'undefined') {
-      const cached = await caches
-        .open(shelf)
-        .then((cache) => cache.match(url))
-        .catch(() => undefined)
-      if (cached) return await cached.arrayBuffer()
+      const cached = await cachedPacket(url, progressInfo)
+      if (cached) return cached
     }
     signal.throwIfAborted()
     timer = clocks.get(progressInfo) ?? { active: 0, start: 0 }

@@ -3,6 +3,7 @@ import { analyzeDetails, type Details } from './reference-features.ts'
 import { phraseStats } from './reference-phrasing.ts'
 import {
   beatMap,
+  bandPulse,
   harmonicPulse,
   recoverFeel,
   refinePulse,
@@ -390,6 +391,50 @@ export function describeReference(
     }
   }
   let reliability = recovered?.confidence ?? bound(disputed ? Math.min(0.6, confidence) : confidence)
+  // A coherent meter alone is not evidence for the correct counting
+  // speed. Arbitrate only on continuous, fixed-tempo passages.
+  if (
+    fixed &&
+    region === 'whole' &&
+    !feel.manualMeter &&
+    (!time.bpm || feel.certainty <= 0.24 || (bpm != null && bpm <= 82 && confidence < 0.92))
+  ) {
+    const vote = bandPulse(x, y, sampleRate)
+    if (vote && vote.score > 0.26 && vote.support.filter((x) => x > 0.25).length >= 2) {
+      const prior = bpm
+      const low = bassGrid ?? (prior && prior <= 82 ? harmonicPulse(x, y, sampleRate) : undefined)
+      const compound = !!(
+        low &&
+        prior &&
+        Math.abs(low.bpm * 1.5 - prior) <= 2 &&
+        low.confidence > 0.4 &&
+        [vote.bpm, vote.alternate].some((v) => v != null && Math.abs(v - low.bpm) <= 2) &&
+        feel.certainty <= 0.24
+      )
+      const candidate = compound ? low!.bpm : vote.bpm
+      const corroborated = low && Math.abs(low.bpm - candidate) <= 2
+      const changed = !prior || Math.abs(candidate - prior) > 2
+      const half = prior && Math.abs(prior - candidate * 2) <= 2
+      if (
+        compound ||
+        (changed && !half && (corroborated || (!time.bpm && vote.peak > 0.42))) ||
+        (!changed && feel.certainty <= 0.24 && vote.score > 0.38)
+      ) {
+        const fresh = recoverFeel(view, candidate, { ...feel, certainty: 0, accents: [0, 0, 0, 0] })
+        const triple = fresh.division === 3 && fresh.meter === '6/8' && fresh.certainty > 0.28
+        const meter = compound || triple ? '6/8' : fresh.certainty > 0.32 ? fresh.meter : '4/4'
+        bpm = candidate
+        reliability = Math.min(0.89, vote.score + 0.17)
+        feel = {
+          ...fresh,
+          meter,
+          certainty: Math.max(fresh.certainty, Math.min(0.66, vote.score)),
+          ...(compound ? { division: 3, triplet: 1 } : {}),
+          alternative: changed && prior ? prior : (vote.alternate ?? null),
+        }
+      }
+    }
+  }
   // Where a triplet overlay competes with straight sixteenths, a short
   // excerpt alone cannot distinguish alternating accents from compound time.
   const contested = feel.meter === '6/8' && subdivision.mixed
@@ -587,7 +632,17 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
     const { pin, weight } = inputs(refs, sources, which)
     const weighted = refs.map((r) => ({ ...r, weight: weight(r) }))
     for (const [i, r] of weighted.entries()) keys.set(r, keys.get(refs[i])!)
-    const list = pin ? [pin] : weighted.filter((r) => r.weight > 0).sort(compare)
+    // Equivalent inputs must cast the same vote as a single source with
+    // their combined role weight. Keep every guard, even for identical profiles.
+    const buckets = new Map<string, Reference>()
+    for (const r of pin ? [pin] : weighted.filter((r) => r.weight > 0).sort(compare)) {
+      used.add(r.id)
+      const key = keys.get(r)!
+      const prior = buckets.get(key)
+      if (prior) prior.weight += r.weight
+      else buckets.set(key, r)
+    }
+    const list = [...buckets.values()].sort(compare)
     if (!list.length) throw Error('weights: ' + which)
     const mean = (f: (p: Style) => number, subset = list) => {
       const weight = (r: Reference) => (pin || list.length === 1 ? 1 : r.weight)
@@ -744,18 +799,36 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
       ),
     )
     const groups = []
-    for (const anchor of remaining) {
-      remaining.delete(anchor)
-      const pulse = anchor.profile.bpm!
-      const members = [anchor]
-      for (const other of remaining) {
-        const ratio = Math.log2(other.profile.bpm! / pulse)
-        if (Math.abs(Math.abs(ratio) - 1) >= 0.06) continue
-        clocks.set(other.profile, other.profile.bpm! * (ratio > 0 ? 0.5 : 2))
-        remaining.delete(other)
-        members.push(other)
+    for (const seed of remaining) {
+      const pulse = seed.profile.bpm!
+      const members = [...remaining].filter((r) => {
+        const distance = Math.abs(Math.log2(r.profile.bpm! / pulse))
+        return distance < 0.025 || Math.abs(distance - 1) < 0.06
+      })
+      for (const r of members) remaining.delete(r)
+      const byStrength = (a: Reference, b: Reference) =>
+        b.weight * (1 + evidence(b.profile) * 0.2) - a.weight * (1 + evidence(a.profile) * 0.2) ||
+        compare(a, b)
+      const near = members.filter((r) => Math.abs(Math.log2(r.profile.bpm! / pulse)) < 0.5).sort(byStrength)
+      const far = members.filter((r) => !near.includes(r)).sort(byStrength)
+      const sum = (items: Reference[]) => items.reduce((s, r) => s + r.weight, 0)
+      // Moving off zero must not flip a dominant pulse. Crossfade the
+      // octave interpretation only as the competing vote becomes material.
+      const ratio = sum(near) / Math.max(1, sum(far))
+      const amount = bound((ratio - 0.1) / 0.7)
+      const anchor = far.length && amount < 0.5 ? far[0] : near[0]
+      if (far.length) {
+        const factor = far[0].profile.bpm! > pulse ? 2 : 0.5
+        for (const r of near)
+          if (amount < 1) clocks.set(r.profile, r.profile.bpm! * (amount + (1 - amount) * factor))
+        for (const r of far)
+          if (amount > 0) clocks.set(r.profile, r.profile.bpm! * (1 - amount + amount / factor))
       }
-      groups.push({ anchor, members, weight: members.reduce((sum, m) => sum + m.weight, 0) })
+      groups.push({
+        anchor,
+        members: [anchor, ...members.filter((r) => r !== anchor).sort(byStrength)],
+        weight: sum(members),
+      })
     }
     groups.sort(
       (a, b) => b.weight - a.weight || b.members.length - a.members.length || compare(a.anchor, b.anchor),
@@ -841,6 +914,7 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
             family,
             layered: !!ensembleLayers(p.detail),
             id,
+            shares: p.detail.identity?.players,
             voices: chooseVoices(p, p.detail, 'balanced', p.rhythm),
             weight,
             presence: weight * p.detail.form.reduce((v, f) => v + f.melody, 0),
@@ -871,9 +945,16 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
       // Store anonymous, normalized role shares. Repeated instruments
       // share one lane even when several references contribute the color.
       const byVoice = new Map<typeof main.voices.lead, number>()
-      for (const m of members) byVoice.set(m.voices.lead, (byVoice.get(m.voices.lead) ?? 0) + m.weight)
-      const total = [...byVoice.values()].reduce((a, b) => a + b, 0)
-      const players = [...byVoice].map(([voice, weight]) => ({ voice, share: weight / total }))
+      for (const m of members) {
+        for (const { voice, share } of m.shares ?? [{ voice: m.voices.lead, share: 1 }])
+          byVoice.set(voice, (byVoice.get(voice) ?? 0) + m.weight * share)
+      }
+      const voices = [...byVoice].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+      const active = voices.slice(0, maxSources)
+      if (!active.some(([v]) => v === main.voices.lead))
+        active[active.length - 1] = voices.find(([v]) => v === main.voices.lead)!
+      const total = active.reduce((a, [, b]) => a + b, 0)
+      const players = active.map(([voice, weight]) => ({ voice, share: weight / total }))
       return {
         family: main.family,
         players,
@@ -908,8 +989,9 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
         ...(low ? { bass: low.bass } : {}),
         ...(kit ? { drums: kit.drums, percussion: kit.percussion } : {}),
       }
+      const prior = tone.list.length === 1 ? tone.leader.detail?.identity : undefined
       detail.identity = {
-        family: auto?.family ?? (band ? voiceFamily(tone.leader.detail!) : undefined),
+        family: auto?.family ?? (band ? voiceFamily(tone.leader.detail!) : prior?.family),
         support: auto?.support,
         ...(auto && !sources.tone
           ? {
@@ -917,8 +999,10 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
               players: auto.players as NonNullable<Details['identity']>['players'],
               duet: auto.duet as NonNullable<Details['identity']>['duet'],
             }
-          : {}),
-        parts: parts as NonNullable<Details['identity']>['parts'],
+          : prior?.players
+            ? { players: prior.players, inferred: true, duet: prior.duet, support: prior.support }
+            : {}),
+        parts: { ...prior?.parts, ...parts } as NonNullable<Details['identity']>['parts'],
       }
     } else if (tone.list.length === 1) detail.identity = tone.leader.detail?.identity
   }

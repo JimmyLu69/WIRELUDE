@@ -5,6 +5,7 @@ import { sampleSession, scheduleTakes, type SampleProgress, type Onset } from '.
 import type { Lane } from './production.ts'
 import type { Project } from './types.ts'
 import { conductor } from './conductor.ts'
+import { ProcessorPool } from './async-dsp.ts'
 
 // Listening proxies use the instrument models already in the browser.
 // Swap only recorded voices, keeping the score, mix, clock and expression.
@@ -94,8 +95,8 @@ export function startupDebt(due: Onset[], progress: SampleProgress) {
   let bytes = 0,
     debt = 0
   for (const e of due) {
-    bytes += Math.max(0.78, Math.min(4.5, e.seconds) + 0.1) * 15800
-    debt = Math.max(debt, (bytes * networkMs) / networkBytes / 1000 - e.at)
+    bytes += e.bytes ?? Math.max(0.78, Math.min(4.5, e.seconds) + 0.1) * 15800
+    debt = Math.max(debt, (bytes * networkMs) / networkBytes / 1000 - (e.deadline ?? e.at))
   }
   return Math.max(0, debt - networkMs / 1000)
 }
@@ -110,6 +111,11 @@ export async function streamPreview(
     rate = mode === 'quick' ? 24000 : 48000
   if (mode === 'quick') project = previewScore(project)
   const samples = sampleSession(signal, notify)
+  // New workers for every overlapping preview strip compete with the
+  // audio clock. Reuse compiled DSP, never filter state, for one listen.
+  const previewPool = mode === 'full' ? new ProcessorPool() : undefined
+  const closePool = () => previewPool?.close()
+  if (previewPool) signal.addEventListener('abort', closePool, { once: true })
   // Stage the first second from packet-aligned original attacks. Subsequent
   // windows retain the same score, render rate, preroll and release tails.
   const windows = previewWindows(project, rate, mode === 'quick' ? 1 : 2)
@@ -134,7 +140,7 @@ export async function streamPreview(
     }
     samples.attacks = true
   }
-  const plan = mode === 'full' ? scheduleTakes(samples, openingTakes(project)) : undefined
+  let plan: ReturnType<typeof scheduleTakes>
   let cursor = 0
   async function next() {
     signal.throwIfAborted()
@@ -147,7 +153,11 @@ export async function streamPreview(
       rate,
       window: { start: start - warm, frames: frames + warm, mix: true },
       samples,
+      previewPool,
       signal,
+    }).catch((e) => {
+      closePool()
+      throw e
     })
     signal.throwIfAborted()
     let out = window
@@ -174,15 +184,17 @@ export async function streamPreview(
     }
   }
   if (mode === 'full') {
-    // Estimate the next deadline from actual transfer time and the
-    // volume of newly requested zones. Do not reduce reserve on a retry.
-    // Give late arrivals their own deadline on every play, including replay. Limit
-    // this to the first 30 seconds and keep the same preroll and overlap.
+    const { networkMs = 0, networkBytes = 0 } = samples.progress
+    const slow = networkMs > 900
+    // Keep adjacent attacks together but end before a dense downbeat.
+    // Two beats leaves the next chord's samples nearly a half bar longer.
+    const halfBar = Math.min(1.8, Math.max(0.94, 120 / project.bpm))
     for (let i = 2; i < windows.length; i++) {
       const w = windows[i]
-      const narrow = w.start < rate * 11 && (samples.progress.networkMs ?? 0) > 900
-      if (w.start >= rate * 30 || w.frames < rate * (narrow ? 2 : 4.7)) continue
-      const enter = w.start + Math.round(rate * (narrow ? 1.54 : 3.1))
+      const narrow = slow && w.start < rate * 12
+      const hop = narrow ? halfBar : 3.1
+      if (w.start >= rate * 30 || w.frames < rate * (hop + (narrow ? 0.68 : 1.6))) continue
+      const enter = w.start + Math.round(rate * hop)
       windows.splice(
         i,
         1,
@@ -190,42 +202,75 @@ export async function streamPreview(
         { start: enter, warm: Math.min(enter, Math.round(rate * 2.5)), frames: w.start + w.frames - enter },
       )
     }
-    const debt = startupDebt(plan?.due ?? [], samples.progress)
-    const retry = !!samples.progress.retries
-    const delay = retry
-      ? 6.5
-      : debt > 0
-        ? Math.min(debt + 2, Math.max(0, 9.1 - (performance.now() - samples.progress.started) / 1000))
-        : 0
-    if (!retry && (delay > 0 || (samples.progress.networkMs ?? 0) > 1000)) plan?.start()
-    let ahead = opening.duration
-    const until = performance.now() + delay * 1000
-    while (ahead < (retry ? 6.5 : 0)) {
-      const chunk = await next()
-      if (!chunk) break
-      primed.push(chunk)
-      ahead += chunk.duration - seam
-    }
-    if (!retry && (delay > 0 || (samples.progress.networkMs ?? 0) > 1000)) {
-      fill()
-      depth = 2
-      while (samples.progress.done < samples.progress.total && performance.now() < until) {
-        signal.throwIfAborted()
-        await new Promise((r) => setTimeout(r, 40))
+    if (slow || samples.progress.retries || networkMs > 420) {
+      plan = scheduleTakes(
+        samples,
+        openingTakes(project),
+        windows.map((w) => ({ start: w.start / rate, end: (w.start + w.frames) / rate })),
+      )
+      const debt = startupDebt(plan?.due ?? [], samples.progress)
+      const render = Math.max(0, performance.now() - samples.progress.started - networkMs) / 1000
+      const retry = !!samples.progress.retries
+      // An elapsed time limit cannot guarantee a playable reserve. Wait for
+      // complete PCM windows, allowing for work after the final packet.
+      const reserve = retry ? 6.5 : debt + Math.min(2.5, 0.38 + render * 1.6)
+      if (slow || retry || debt > 0) {
+        depth = 1
+        let through = opening.duration - seam
+        while (cursor < windows.length) {
+          const nextStart = windows[cursor].start / rate
+          const forecast =
+            plan?.due.reduce((s, e) => s + ((e.deadline ?? e.at) <= nextStart ? (e.bytes ?? 0) : 0), 0) ?? 0
+          const inBudget = forecast > 0 && forecast <= 282000 && through < 4.5 && networkBytes > 0
+          const waiting = retry ? through < reserve : through < reserve && nextStart < 6.5
+          if (!inBudget && !waiting) break
+          const chunk = await next()
+          if (!chunk) break
+          primed.push(chunk)
+          through += chunk.duration - seam
+        }
+        if (slow && !retry && networkBytes && performance.now() - samples.progress.started < 8400)
+          await plan?.prime(
+            (windows[cursor]?.start ?? Infinity) / rate,
+            // Leave room for the on-demand DSP worker on a cold page.
+            280000 - (samples.progress.networkBytes ?? 0),
+          )
+        // A cache read or worker can stall after the throughput sample.
+        // If that happened, extend the reserve before starting the clock.
+        const elapsed = performance.now() - samples.progress.started
+        if (slow && elapsed > 9000 && elapsed - (samples.progress.networkMs ?? 0) > 1800) {
+          while (cursor < windows.length && through < 6.5) {
+            const chunk = await next()
+            if (!chunk) break
+            primed.push(chunk)
+            through += chunk.duration - seam
+          }
+        }
       }
     }
   }
   samples.notify = undefined
-  // Keep speculative PCM bounded. A second job on a congested link lets
-  // the audio thread prepare a window while another waits for a new bank.
+  // Keep speculative PCM bounded. At the transition back to long windows
+  // a single blocked chord must not also block the following render.
   const advance = async () => {
     signal.throwIfAborted()
     if (mode !== 'full') return next()
-    if ((windows[cursor]?.start ?? Infinity) > rate * 18) depth = 1
+    if (plan) {
+      plan.start((windows[cursor]?.start ?? Infinity) / rate)
+      plan = undefined
+    }
+    const ahead = (windows[cursor]?.start ?? Infinity) / rate
+    if ((samples.progress.networkMs ?? 0) > 900 && ahead > 4 && ahead < 30)
+      depth = ahead > 8 && ahead < 18 ? 3 : 2
+    else depth = 1
     fill()
     const chunk = primed.shift() ?? (await queued.shift())
     signal.throwIfAborted()
     if (chunk) fill()
+    if (!queued.length && !primed.length) {
+      closePool()
+      signal.removeEventListener('abort', closePool)
+    }
     return chunk
   }
   return {

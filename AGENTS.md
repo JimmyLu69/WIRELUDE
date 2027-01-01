@@ -1,5 +1,9 @@
 # WIRELUDE
 
+Maintenance freeze from 2.10.2. Unless the owner explicitly reopens feature work,
+limit product changes to bug fixes, regression checks and related documentation.
+Keep reference evaluation labels and playback budgets fixed when verifying fixes.
+
 For music edits, use the local `wirelude` MCP tools or the CLI from this project root.
 The browser, CLI and MCP server share one session at `http://127.0.0.1:4317`.
 Start it with `npm run dev` if offline. Install dependencies with `npm ci` on first use.

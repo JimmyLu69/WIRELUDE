@@ -545,8 +545,18 @@ export function phraseRepetition(events: CellNote[]) {
     if (!spans.length || e.at - spans.at(-1)!.at(-1)!.at > 8) spans.push([])
     spans.at(-1)!.push(e)
   }
-  const runs = spans.length >= 3 && spans.every((x) => x.length <= 13 && x.length >= 4)
-  for (const e of runs ? spans.flatMap((xs, i) => xs.map((x) => ({ ...x, bar: i * 2 }))) : events) {
+  // A pickup or a final cadence is not evidence against all earlier phrases.
+  const runs = spans.filter((x) => x.length >= 4 && x.length <= 13).length >= 3
+  let group = 0
+  const separated = runs
+    ? spans.flatMap((xs) => {
+        const base = group
+        const whole = xs.length >= 4 && xs.length <= 13
+        group += 2 + (whole ? 0 : xs.at(-1)!.bar - xs[0].bar)
+        return xs.map((x) => ({ ...x, bar: base + (whole ? 0 : x.bar - xs[0].bar) }))
+      })
+    : events
+  for (const e of separated) {
     if (!byBar.has(e.bar)) byBar.set(e.bar, [])
     byBar.get(e.bar)!.push(e)
   }
@@ -647,12 +657,17 @@ export function phraseRepetition(events: CellNote[]) {
     prior.push(line)
     counts.set(key, prior)
     if (seen) repeats += (seen === 1 ? 0.25 : 1) * closest
-    if (line.slice(2).every((n, j) => n.pitch === line[j].pitch)) loops++
+    if (line.slice(2).every((n, j) => n.pitch === line[j].pitch)) {
+      const left = line.slice(0, 3),
+        right = line.slice(2)
+      const period = left[2].at - left[0].at
+      if (period <= 8 && right[2].at - right[0].at <= 8) loops += pulseSimilarity(left, right) ** 3
+    }
   }
   return Math.max(
     recurringRuns(events),
     bound(
-      Math.max((repeats + loops) / Math.max(1, events.length - 4), long / Math.max(1, byBar.size)) +
+      Math.max((repeats + loops) / Math.max(8, events.length - 4), long / Math.max(1, byBar.size)) +
         short / Math.max(1, byBar.size),
     ),
   )

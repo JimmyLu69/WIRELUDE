@@ -116,7 +116,13 @@ export function useUpdates(portable: boolean, paused: boolean) {
       if (document.visibilityState === 'visible' && !blocked.current && Date.now() - last.current >= interval)
         void run()
     }
-    const first = setTimeout(check, 2200)
+    // Installing the offline shell downloads the page and DSP worker.
+    // If a reference was already imported during startup, defer that work
+    // to the next idle check instead of competing with the first attacks.
+    const first = setTimeout(() => {
+      if (mode === 'web' && document.querySelector('.ref-file')) return
+      check()
+    }, 2200)
     const repeat = setInterval(check, 60000)
     document.addEventListener('visibilitychange', check)
     return () => {

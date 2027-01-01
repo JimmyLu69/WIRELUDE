@@ -60,7 +60,7 @@ const bundle = await build({
           lead:song.lanes.filter(l=>l.musicalRole==='melody').map(l=>l.source),
           same:sketch.bpm===project.bpm}
     })
-    return {test,bpm:p.bpm, meter:p.rhythm.certainty>0.24?p.rhythm.meter:null,confidence:p.confidence, family:voiceFamily(p.detail)??null,
+    return {test,seconds:audio.duration,bpm:p.bpm, meter:p.rhythm.certainty>0.24?p.rhythm.meter:null,confidence:p.confidence, family:voiceFamily(p.detail)??null,
        lead:leadOptions(p,v.lead), backing:backingOptions(p,v.pad),answer:[v.answer],bass:v.bass,drums:v.drums,
        handoffs:Array.from({length:4},(_,k)=>sectionalVoice(p.detail,2*k)??null),
        clocks,tempoConsistent:clocks.every(c=>c.same)}
@@ -106,8 +106,24 @@ try {
           (!r.meter || c.meter === r.meter) &&
           (!seconds || Math.abs(c.duration - seconds) / seconds <= Math.max(0.02, 2 / r.bpm)),
       )
-      const family = !r.family || m.family === r.family
+      const family = r.family ? m.family === r.family : null
       const role = (key) => (r[key]?.length ? r[key].includes(m[key][0]) : null)
+      const directions = Object.fromEntries(
+        m.clocks.map((clock) => [
+          clock.direction,
+          Object.fromEntries(
+            [
+              ['lead', 'lead'],
+              ['backing', 'Harmony'],
+              ['answer', 'Response'],
+              ['texture', 'Pulse'],
+            ].map(([key, name]) => [
+              key,
+              r[key]?.length ? clock.played.some((l) => l.role === name && r[key].includes(l.source)) : null,
+            ]),
+          ),
+        ]),
+      )
       return {
         ...m,
         pulse,
@@ -116,21 +132,10 @@ try {
         lead1: role('lead'),
         backing1: role('backing'),
         answer1: role('answer'),
-        performed: Object.fromEntries(
-          [
-            ['lead', 'lead'],
-            ['backing', 'Harmony'],
-            ['answer', 'Response'],
-            ['texture', 'Pulse'],
-          ].map(([key, name]) => [
-            key,
-            r[key]?.length
-              ? m.clocks[0].played.some((l) => l.role === name && r[key].includes(l.source))
-              : null,
-          ]),
-        ),
+        performed: directions.balanced,
+        directions,
         arranged,
-        pass: pulse && meter && family && m.tempoConsistent && arranged,
+        pass: pulse && meter && family !== false && m.tempoConsistent && arranged,
       }
     })
     const top = (role, n) =>
@@ -138,6 +143,9 @@ try {
     results.push({
       id: r.id,
       genre: r.genre,
+      work: r.work,
+      lineage: r.lineage ?? null,
+      hash: key,
       checks,
       lead1: top('lead', 1),
       lead2: top('lead', 2),
@@ -189,6 +197,55 @@ summary.scoredPerformance = count(
       : m.performed.lead && m.performed.backing && m.pulse && m.meterOK && m.arranged,
   ),
 )
+// Report optional roles only where they were labelled. Omitting a reply
+// in the sparse arrangement may be deliberate, so show each direction.
+const whole = results.map((r) => r.checks[0])
+summary.shortRecordings = results.filter((r) => r.checks[0].seconds < 12).map((r) => r.id)
+summary.unlabelled = Object.fromEntries(
+  ['bpm', 'meter', 'family', 'lead', 'backing', 'answer', 'texture'].map((key) => [
+    key,
+    records.filter((r) => r[key] == null || r[key].length === 0).length,
+  ]),
+)
+// Repeated exports of the same arrangement are not independent songs.
+const lineages = [...new Set(results.map((r) => r.lineage).filter(Boolean))]
+summary.lineages = lineages.map((lineage) => {
+  const family = results.filter((r) => r.lineage === lineage).map((r) => r.checks[0])
+  return {
+    lineage,
+    combined: count(
+      family.map((m) =>
+        m.lead1 == null || m.backing1 == null
+          ? null
+          : m.lead1 && m.backing1 && m.pulse && m.meterOK && m.arranged,
+      ),
+    ),
+  }
+})
+summary.clockAndVoices = { both: 0, clockOnly: 0, voicesOnly: 0, neither: 0 }
+for (const m of whole) {
+  if (m.lead1 == null || m.backing1 == null) continue
+  const clock = m.pulse && m.meterOK && m.arranged
+  const voices = m.performed.lead && m.performed.backing
+  summary.clockAndVoices[clock ? (voices ? 'both' : 'clockOnly') : voices ? 'voicesOnly' : 'neither']++
+}
+summary.directions = Object.fromEntries(
+  ['balanced', 'sparse', 'driving'].map((d) => [
+    d,
+    Object.fromEntries(
+      ['lead', 'backing', 'texture', 'answer'].map((k) => [k, count(whole.map((m) => m.directions[d]?.[k]))]),
+    ),
+  ]),
+)
+summary.unknown = {
+  pulse: whole.filter((m) => m.bpm == null).length,
+  meter: whole.filter((m) => !m.meter).length,
+}
+summary.labelledTiming = count(
+  whole.map((m, i) =>
+    records[i].bpm == null || records[i].meter == null ? null : m.pulse && m.meterOK && m.arranged,
+  ),
+)
 console.log(summary)
 await mkdir('artifacts', { recursive: true })
 await writeFile(
@@ -202,6 +259,24 @@ if (single) {
     'Provide lead and accompaniment labels for each recording',
   )
   console.log('Exploratory full recordings', summary.combined.total)
+  if (process.env.WIRELUDE_FULL_GATE === '1') {
+    assert(
+      records.every((r) => r.bpm && r.meter && r.work),
+      'Missing recording metadata',
+    )
+    for (const [key, threshold] of [
+      ['variants_pulse', 0.75],
+      ['played_lead', 0.75],
+      ['played_backing', 0.75],
+      ['combined', 0.5],
+      ['scoredPerformance', 0.5],
+    ]) {
+      assert(
+        summary[key].total === records.length && summary[key].hits >= threshold * records.length,
+        key + ' below target',
+      )
+    }
+  }
 }
 if (process.env.WIRELUDE_VOICE_GATE === '1') {
   assert.equal(

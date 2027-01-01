@@ -214,11 +214,29 @@ function planTake(lane: Lane, h: ReturnType<typeof phrased>[number], turns: Map<
 function takeDuration(lane: Lane, h: ReturnType<typeof phrased>[number], cents: number, available: number) {
   const bend = h.expression?.reduce((a, b) => Math.max(a, Math.abs(b.bend)), 0) ?? 0
   const index = recordingIndex(lane.source, h.style)
-  const bowed = index != null && supportsBow(index) && h.style === 'bow'
-  const gate = bowed
-    ? h.length * 0.8 + 0.15
-    : h.length + (lane.source === 'piano' ? (h.damper ?? 0) : 0) + 0.25 + 0.55 * lane.pedal
+  const bowed = index != null && supportsBow(index)
+  const short = bowed && (h.style === 'spiccato' || h.style === 'staccato')
+  const gate = short
+    ? Math.min(0.14, h.length) + 0.085
+    : bowed && h.style === 'bow'
+      ? h.length * 0.8 + 0.15
+      : h.length + (lane.source === 'piano' ? (h.damper ?? 0) : 0) + 0.25 + 0.55 * lane.pedal
   const linked = h.connected || h.style === 'legato'
+  // A single, unbent attack has no pitch ramp. Reserve the resampler
+  // guard and the real note-off, not an extra 65 cents of pitch travel.
+  // Joined notes, section detune and expressive gestures retain headroom.
+  if (
+    !linked &&
+    !bend &&
+    !lane.bendCents &&
+    (lane.ensemble ?? 1) === 1 &&
+    h.style !== 'vibrato' &&
+    h.style !== 'breath'
+  ) {
+    // Bowed players add up to 0.11 semitones of touch vibrato.
+    const vibrato = bowed ? 11 * (lane.touch ?? 0) : 0
+    return (short ? 0.018 : 0.008) + Math.min(gate, available) * 2 ** ((cents + vibrato) / 1200)
+  }
   const guard = linked ? 0.1 : 0.024
   return guard + Math.min(gate, available) * 2 ** ((cents + 100 * bend + (linked ? 110 : 65)) / 1200)
 }

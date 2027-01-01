@@ -63,7 +63,7 @@ export function ensembleLayers(d: Details) {
   const pitched = (attack > held || (c.brilliance > 0.55 && brass > 0.46)) && layers > 0.57
   const lead: Voice = pitched ? (p.synth > 0.55 ? 'lead' : 'feltkeys') : held > 0.45 ? 'strings' : 'piano'
   const pad: Voice =
-    attack > 0.43 || (pitched && brass > 0.5) ? 'guzheng' : lead === 'piano' ? 'strings' : 'feltkeys'
+    pitched && (attack > 0.43 || brass > 0.5) ? 'guzheng' : lead === 'piano' ? 'strings' : 'feltkeys'
   const answer: Voice = brass > 0.49 ? 'trumpet' : response > 0.38 ? 'harp' : 'winds'
   return {
     lead,
@@ -75,12 +75,92 @@ export function ensembleLayers(d: Details) {
     percussion: 'drums',
   } as const
 }
+// Separate pitched articulation from rhythm-section evidence. Require
+// agreement across sections: a kick by itself cannot select the soloist.
+function acousticParts(d: Details) {
+  const b = d.backing,
+    c = d.color,
+    p = d.palette,
+    f = d.phrasing,
+    x = d.expression
+  if (!b?.length || !c || !x || !f || !d.tone || d.identity?.parts.lead) return
+  const average = (select: (v: NonNullable<Details['backing']>[number]) => number | undefined) =>
+    b.reduce((s, v) => s + (select(v) ?? 0), 0) / b.length
+  const hammer = average((v) => v.hammer),
+    reed = average((v) => v.reed),
+    bow = average((v) => v.bow)
+  const bed = average((v) => v.sustain),
+    layers = average((v) => v.layers)
+  const held = 0.42 * p.strings + 0.28 * p.sustain + 0.3 * bed
+  const keys = 0.48 * p.keys + 0.32 * hammer + 0.2 * layers
+  const hollow = c.hollow > 0.3 && c.brilliance < 0.56
+  if (hollow && reed > 0.55 && p.winds > 0.24 && c.decay < 0.25 && f.clarity > 0.55)
+    return { family: 'reed', lead: 'clarinet', pad: 'strings' } as const
+  if (c.decay > 0.4 && d.tone.width < 0.35 && p.drums > 0.55 && p.sustain < 0.46)
+    return { family: 'chip', lead: 'lead', pad: 'modalKeys' } as const
+  // An upper-register rake over a metrical bass can be a plucked
+  // melody. A hammer response suggests a different accompanying voice.
+  if (
+    c.brilliance > 0.58 &&
+    c.hollow < 0.12 &&
+    (c.lowPulse > 0.24 || hammer > 0.6) &&
+    x.separation > 0.2 &&
+    p.synth < 0.52 &&
+    f.center > 0.52 &&
+    x.rake > 0.09 &&
+    x.slide < 0.15 &&
+    hammer > 0.39
+  )
+    return { family: 'zither', lead: 'guzheng', pad: 'feltkeys' } as const
+  if (keyEvidence(d) >= 0.77 && d.tone.body > 0.48) return
+  if (
+    held + 0.08 * x.vibrato > 0.6 &&
+    c.brilliance < 0.65 &&
+    bow > 0.2 &&
+    p.strings > 0.68 &&
+    d.tone.width > 0.65 &&
+    layers > 0.48 &&
+    (x.vibrato > 0.45 || (bed > 0.6 && f.center > 0.54))
+  ) {
+    return {
+      family: 'bowed',
+      lead: 'strings',
+      pad: hammer > 0.62 ? 'feltkeys' : hammer > 0.42 && keys > 0.58 ? 'piano' : 'strings',
+    } as const
+  }
+  // Pedalled keys under a soft, polyphonic bed lack sustained bow
+  // movement, even where the overall spectrum looks like strings.
+  if (keys > 0.64 && d.tone.body > 0.49 && bow < 0.19 && c.brilliance < 0.4 && f.short < 0.35)
+    return { family: 'keys', lead: 'piano', pad: 'feltkeys' } as const
+  if (
+    keys > 0.56 &&
+    hammer > 0.48 &&
+    x.separation > 0.18 &&
+    c.decay > 0.22 &&
+    p.synth > 0.58 &&
+    c.brilliance > 0.45 &&
+    f.motion < 0.4 &&
+    bed > 0.4
+  )
+    return { family: 'keys', lead: 'piano', pad: 'feltkeys' } as const
+  if (
+    keys > 0.62 &&
+    hammer > 0.55 &&
+    x.separation > 0.24 &&
+    f.short < 0.36 &&
+    c.brilliance < 0.48 &&
+    bow < 0.22
+  )
+    return { family: 'keys', lead: 'piano', pad: 'feltkeys' } as const
+}
 export function voiceFamily(detail: Details) {
   if (detail.identity?.family) return detail.identity.family
   const c = detail.color
   if (!c || !detail.phrasing) return
   const layered = ensembleLayers(detail)
   if (layered) return layered.lead === 'strings' ? 'bowed' : layered.lead === 'lead' ? 'chip' : 'keys'
+  const acoustic = acousticParts(detail)
+  if (acoustic) return acoustic.family
   const { hollow, brilliance, lowPulse, decay } = c
   const { separation = 0, rake = 0, vibrato = 0, slide = 0 } = detail.expression ?? {}
   if (hollow > 0.34 && brilliance < 0.55) return 'chip'
@@ -333,6 +413,16 @@ export function chooseVoices(style: Style, detail: Details, direction: Direction
     voices.pad = p.guitar > 0.4 ? 'guitar' : 'modalKeys'
     if (p.bass > 0.3) voices.bass = 'electricBass'
   }
-  Object.assign(voices, ensembleLayers(detail))
+  const layers = ensembleLayers(detail)
+  const articulated = layers ? undefined : acousticParts(detail)
+  if (articulated) {
+    voices.lead = articulated.lead
+    voices.pad = articulated.pad
+    if (sub > 0.18 && p.synth > 0.48) {
+      voices.bass = 'bass'
+      voices.drums = 'membrane'
+    }
+  }
+  Object.assign(voices, layers)
   return Object.assign(voices, detail.identity?.parts)
 }

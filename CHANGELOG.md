@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## [2.10.2] - 2027-01-02
+
+[Reference Studio](https://wirelude.vercel.app/#reference) · [Verification and limits](docs/2.10.2.md) · [中文说明](docs/reference-studio.md)
+
+This is a maintenance release. Feature development is frozen.
+
+- Correct half-time, double-time and compound meter errors when drums and sustained instruments disagree. Use attack, sustain and movement separately for lead and backing choices.
+- Keep duplicate references from changing a weighted vote. Reduce tempo jumps at the bottom of a fader. Preserve the players in a saved blend through reopening, pinning and remixing.
+- Stop one extra note from hiding repeated phrases, and give a short alternating figure less weight in the repetition score.
+- Schedule original stereo sample packets against playback deadlines, reuse short dry phrases and keep disk cache reads from holding every download slot. Cold playback may still exceed ten seconds under load.
+- Count actual notes in each arrangement and report missing labels separately. Joint matches rose from 3 to 18 on 20 fixed development projects. A separate six-render check matched 2 of 6. Neither figure measures listener preference.
+
 ## [2.10.1] - 2027-01-02
 
 [Reference Studio](https://wirelude.vercel.app/#reference) · [Release guide](docs/2.10.1.md) · [中文使用说明](docs/reference-studio.md)

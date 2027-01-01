@@ -418,6 +418,72 @@ function feelMap(groups: Hit[][], division: number, audio: AudioBuffer) {
 // Search near the coarse tempo using the high-frequency onset envelope.
 // The second and third harmonics can support a pulse even when syncopation
 // cancels its fundamental. Only continuous passages reach this stage.
+// Use independent onsets in the bass, midrange and cymbal bands to
+// arbitrate conflicting pulse hypotheses. No filename or score hints.
+export function bandPulse(x: Float32Array, y: Float32Array, rate: number) {
+  const stride = Math.max(1, Math.round(rate / 12000))
+  const n = 512,
+    hop = Math.round(rate / 200),
+    hz = rate / hop
+  const frames = Math.floor((Math.min(rate * 32, x.length) - n * stride) / hop)
+  if (frames < 10 * hz || rate < 4000) return
+  const w = Float64Array.from({ length: n }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (n - 1)))
+  const buf = new Float64Array(n),
+    last = new Float64Array(n / 2)
+  const flux = Array.from({ length: 3 }, () => new Float64Array(frames))
+  const bins = Int8Array.from({ length: n / 2 }, (_, i) => {
+    const f = (i * rate) / stride / n
+    return f < 30 ? -1 : f < 240 ? 0 : f < 2200 ? 1 : 2
+  })
+  for (let i = 0; i < frames; i++) {
+    for (let j = 0, at = i * hop; j < n; j++) {
+      let sum = 0
+      for (let k = 0; k < stride; k++, at++) sum += x[at] + y[at]
+      buf[j] = (sum * w[j]) / (2 * stride)
+    }
+    const { real, imag } = spectrum(buf)
+    for (let k = 1; k < bins.length; k++) {
+      const e = Math.log1p(Math.hypot(real[k], imag[k]) * n * 10)
+      if (i >= 4 && bins[k] >= 0 && e > last[k]) flux[bins[k]][i] += e - last[k]
+      last[k] = e
+    }
+  }
+  const bands = flux.map((f) => {
+    const cumulative = new Float64Array(frames + 1)
+    for (let i = 0; i < frames; i++) cumulative[i + 1] = cumulative[i] + f[i]
+    const env = f.map((v, i) =>
+      Math.max(
+        0,
+        0.5 * v +
+          0.25 * ((f[i - 1] ?? 0) + (f[i + 1] ?? 0)) -
+          (cumulative[Math.min(i + 21, frames)] - cumulative[Math.max(0, i - 20)]) / 41,
+      ),
+    )
+    const power = env.reduce((s, v) => s + v * v, 0)
+    const lags = new Map<number, number>()
+    return (lag: number) => {
+      const delay = Math.round(lag)
+      if (!lags.has(delay)) {
+        let value = 0
+        for (let i = delay; i < frames; i++) value += env[i] * env[i - delay]
+        lags.set(delay, value / Math.max(1e-7, power))
+      }
+      return lags.get(delay)!
+    }
+  })
+  const candidates = Array.from({ length: 141 }, (_, i) => {
+    const bpm = 60 + i,
+      period = (60 * hz) / bpm
+    const support = bands.map((corr) => mean([1, 2, 3, 4].map((k) => corr(k * period))))
+    return { bpm, score: mean(support), support }
+  }).sort((a, b) => b.score - a.score)
+  const best = candidates[0]
+  if (best.score < 0.13 || best.support.filter((s) => s > 0.09).length < 2) return
+  const fast = candidates.find((v) => Math.abs(v.bpm - 2 * best.bpm) <= 2 && v.score > 0.6 * best.score)
+  const pick = best.bpm <= 82 && fast ? fast : best
+  return { ...pick, alternate: pick === best ? fast?.bpm : best.bpm, peak: best.score }
+}
+
 export function refinePulse(audio: AudioBuffer, bpm: number) {
   const x = audio.getChannelData(0),
     y = audio.getChannelData(1)

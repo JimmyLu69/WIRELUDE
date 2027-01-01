@@ -256,7 +256,34 @@ try {
     const gap = streams[1].at - (streams[0].at + streams[0].duration)
     const seams = streams.slice(1).map((s, i) => s.at - streams[i].at - streams[i].duration)
     console.log('seams', seams)
+    if (weak && full)
+      console.log(
+        'minimum queued audio (ms)',
+        Math.round(1000 * Math.min(...streams.slice(1).map((s) => s.at - s.now))),
+      )
+    if (weak && full) {
+      // Preserve the failure trace before an assertion closes the browser.
+      mkdirSync('artifacts', { recursive: true })
+      const transfers = await page.evaluate(
+        (at) =>
+          performance
+            .getEntriesByType('resource')
+            .filter((e) => e.name.includes('/takes/'))
+            .map((e) => [
+              new URL(e.name).pathname.split('/').pop(),
+              Math.round(e.startTime - at),
+              Math.round(e.responseEnd - at),
+              e.encodedBodySize,
+            ]),
+        switchAt,
+      )
+      writeFileSync(
+        'artifacts/reference-deadlines.json',
+        JSON.stringify({ cold, bytes, switchAt, streams, seams, transfers }, null, 2),
+      )
+    }
 
+    if (seams.some((x) => x > 0.005 || x < -0.03)) await stop.click({ timeout: 2500 }).catch(() => {})
     assert(
       seams.every((x) => x <= 0.005 && x >= -0.03),
       'gap or excessive overlap',

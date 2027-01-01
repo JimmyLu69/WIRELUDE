@@ -98,7 +98,7 @@ try {
     assert.equal(await page.locator('audio').count(), 18)
     await page.locator('select').evaluateAll((list) => list.forEach((s) => (s.selectedIndex = 1)))
     await page.getByRole('button', { name: '查看结果' }).click()
-    assert.match(await page.locator('output').innerText(), /2\.9/)
+    assert((await page.locator('output').innerText()).includes(version))
     const ratings = await page.evaluate(
       async () => await (await fetch(document.querySelector('output a').href)).json(),
     )

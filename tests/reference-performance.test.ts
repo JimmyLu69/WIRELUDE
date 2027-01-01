@@ -14,7 +14,7 @@ import {
   type Reference,
 } from '../src/reference-style.ts'
 import { requestSample, MissingTake, sharedDecode, sampleSession } from '../src/sample-stream.ts'
-import { previewScore, previewWindows, seam } from '../src/reference-stream.ts'
+import { previewScore, previewWindows, seam, startupDebt } from '../src/reference-stream.ts'
 import { chooseVoices, leadOptions, sectionalVoice } from '../src/reference-voices.ts'
 import { harmonicPulse } from '../src/reference-rhythm.ts'
 import { voiceFamily, unmetered } from '../src/reference-arrange.ts'
@@ -443,6 +443,30 @@ test('A transient error retries a single slice, a missing zone permits fallback 
   await assert.rejects(requestSample(url, sampleSession(controller.signal)), { name: 'AbortError' })
   assert.equal(calls, 4)
 })
+test('A stalled disk cache cannot block a live sample transfer', { timeout: 4000 }, async (t) => {
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'caches')
+  let opens = 0
+  Object.defineProperty(globalThis, 'caches', {
+    configurable: true,
+    value: {
+      open: () => {
+        opens++
+        return new Promise(() => {})
+      },
+    },
+  })
+  try {
+    const s = sampleSession()
+    t.mock.method(globalThis, 'fetch', async () => new Response(new Uint8Array([2, 4])))
+    const packets = await Promise.all(['one', 'two'].map((key) => requestSample('/takes/test/' + key, s)))
+    assert.equal(opens, 1)
+    assert.equal(s.progress.networkBytes, 4)
+    assert(packets.every((b) => b.byteLength === 2))
+  } finally {
+    if (old) Object.defineProperty(globalThis, 'caches', old)
+    else Reflect.deleteProperty(globalThis, 'caches')
+  }
+})
 test('Hosted slices keep streaming past 12s but a stalled reader still retries once', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
@@ -572,13 +596,19 @@ test('Meter belongs to the tempo family even with a saved manual meter and a thi
     item.profile.confidence = 0.75
     Object.assign(item.profile.rhythm!, { meter, certainty: 0.9, manualMeter: item === fast })
   }
-  for (let w = 5; w <= 100; w += 5) {
+  let previous = 180
+  for (let w = 0; w <= 100; w += 5) {
     slow.weight = w
     const pair = referenceBlend([fast, slow])
-    assert.deepEqual(
-      [pair.profile.bpm, pair.profile.rhythm!.meter, pair.leads.groove, pair.meterSource],
-      [90, '3/4', slow.id, slow.id],
-    )
+    assert(pair.profile.bpm! <= previous && previous - pair.profile.bpm! <= 14)
+    previous = pair.profile.bpm!
+    if (w <= 5)
+      assert.deepEqual([previous, pair.profile.rhythm!.meter, pair.meterSource], [180, '4/4', fast.id])
+    if (w >= 40)
+      assert.deepEqual(
+        [previous, pair.profile.rhythm!.meter, pair.leads.groove, pair.meterSource],
+        [90, '3/4', slow.id, slow.id],
+      )
     slow.weight = 50
     third.weight = w
     for (const refs of [
@@ -678,4 +708,108 @@ test('Measured local trim changes only audible onsets in one role. No new pitche
   })
   assert.equal(errors.bass, 0.2)
   assert.equal(errors.lead, null)
+})
+
+test('Splitting one performance into two equal contributions leaves its clock and lead unchanged', () => {
+  const [a, b, c] = band()
+  a.weight = 65
+  b.weight = 80
+  c.weight = 5
+  Object.assign(a.profile, { bpm: 120, confidence: 0.85 })
+  Object.assign(b.profile, { bpm: 90, confidence: 0.68 })
+  Object.assign(b.profile.rhythm!, { meter: '3/4', certainty: 0.92 })
+  Object.assign(c.profile, { bpm: 180, confidence: 0.75 })
+  const half = { ...b, weight: 40 }
+  const copy = structuredClone({ ...half, id: 'separate', name: 'other' })
+  const read = (rs: Reference[], align = true) => {
+    const p = referenceBlend(rs, automatic, align).profile
+    return [p.bpm, p.rhythm!.meter, p.detail!.identity!.parts.lead]
+  }
+  for (const align of [true, false]) {
+    assert.deepEqual(read([a, b, c], align), read([a, copy, c, half], align))
+    assert.deepEqual(read([a, b], align), read([a, half, copy], align))
+  }
+})
+test('A trace of a half-speed waltz cannot retime two unrelated straight references', () => {
+  const [a, b, c] = band()
+  for (const [item, bpm, weight, meter] of [
+    [a, 180, 100, '4/4'],
+    [b, 90, 0, '3/4'],
+    [c, 120, 80, '4/4'],
+  ] as const) {
+    Object.assign(item.profile, { bpm, confidence: 0.75 })
+    item.weight = weight
+    Object.assign(item.profile.rhythm!, { meter, certainty: 0.9 })
+  }
+  const p = blendReferences([a, b, c])
+  b.weight = 5
+  const q = blendReferences([a, b, c])
+  assert(Math.abs(p.bpm! - q.bpm!) <= 5)
+  assert.equal(q.rhythm!.meter, p.rhythm!.meter)
+  assert.equal(blendReferences([a, b, c], { ...automatic, groove: b.id }).bpm, 90)
+})
+test('A saved three-player blend survives a pin and a small new contribution in the played score', () => {
+  const refs = band()
+  const saved = { ...source('saved'), profile: openStyle(styleFile(blendReferences(refs), 16, 296)).profile }
+  const guest = { ...refs[0], weight: 5 }
+  const voices = (p: typeof base) =>
+    melodyParts(referenceSketch(p, 296, 'balanced', 32))
+      .filter((x) => x.notes > 0)
+      .map((x) => x.source)
+      .sort()
+  const expected = voices(saved.profile)
+  assert.equal(new Set(expected).size, 3)
+  for (const pin of ['', saved.id]) {
+    const p = blendReferences([saved, guest], { ...automatic, tone: pin })
+    assert.deepEqual(voices(p), expected)
+    const players = p.detail!.identity!.players!
+    assert(Math.abs(players.reduce((s, x) => s + x.share, 0) - 1) < 1e-6)
+  }
+})
+test('Short alternating phrases and a single leftover note cannot dominate recurrence', () => {
+  for (const n of [4, 5, 6, 8, 10, 12])
+    for (let shift = 0; shift < 16; shift++) {
+      const line = [0, 32, 96, 128, 192, 224, 288, 320].flatMap((start, s) => {
+        const notes = Array.from({ length: n }, (_, i) => {
+          const at = start + shift + (14 * i) / n
+          return {
+            at,
+            bar: Math.floor(at / 16),
+            length: 0.5,
+            pitch: 56 + ((i * 5) % 8) + s + (i === Math.floor(n / 2) ? s : 0),
+          }
+        })
+        if (s % 2) {
+          const at = notes[1].at - 0.17
+          notes.splice(1, 0, { at, bar: Math.floor(at / 16), length: 0.1, pitch: 68 - s })
+        }
+        return notes
+      })
+      const score = phraseRepetition(line)
+      assert(
+        Math.abs(score - phraseRepetition([...line, { at: 400, bar: 25, length: 0.5, pitch: 72 }])) < 0.1,
+      )
+    }
+  const short = Array.from({ length: 5 }, (_, i) => ({
+    at: i * 2,
+    bar: 0,
+    length: 0.5,
+    pitch: 62 + 3 * (i % 2),
+  }))
+  assert(phraseRepetition(short) < 0.25)
+})
+test('A deadline estimates cumulative congestion with observed packet sizes, excluding bytes already paid for', () => {
+  const p = sampleSession().progress
+  const e = (at: number, deadline: number, bytes: number) => ({
+    at,
+    deadline,
+    bytes,
+    id: 'sample',
+    slot: 0,
+    seconds: 1,
+  })
+  assert.equal(startupDebt([e(0, 0, 100000)], p), 0)
+  Object.assign(p, { networkMs: 2000, networkBytes: 100000 })
+  assert.equal(startupDebt([e(0, 0, 100000), e(8, 2, 150000), e(14, 12, 20000)], p), 1)
+  assert.equal(startupDebt([e(0, 0, 100000), e(8, 4, 150000)], p), 0)
 })
