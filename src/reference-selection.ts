@@ -3,11 +3,11 @@ import { collides, motifIndex, nearLine, overlapping, type MotifIndex } from './
 import { bound, type Style } from './reference-style.ts'
 import { shortGap } from './reference-phrasing.ts'
 import { mean } from './reference-rhythm.ts'
-import { barEnergy } from './reference-arrange.ts'
+import { barEnergy, unmetered } from './reference-arrange.ts'
 import { conductor } from './conductor.ts'
 import type { Lane } from './production.ts'
 
-type Take = ReturnType<typeof referenceSketch>
+type Take = ReturnType<typeof referenceSketch> & { alternatives?: { seed: number; repairs: number }[] }
 const timeline = (take: Take) => take.edits.find((e) => e.op === 'production')!.value!.timeline!
 function eventsOf(take: Take, lane: Lane) {
   const song = timeline(take)
@@ -41,61 +41,148 @@ function lines(events: Events) {
 export function leadIndex(take: Take) {
   return motifIndex(lines(leadOf(take)).map((q) => q.map((n) => n.pitch)))
 }
+// Keep simultaneous attacks in separate voices. Scanning a chord as if it
+// were a fast scale creates false matches. Ignore drums and static pedals.
+function voicedLines(events: Events) {
+  const voices: Events[] = []
+  let onset = -Infinity,
+    voice = 0
+  for (const e of events.sort((a, b) => a.at - b.at || b.pitch - a.pitch)) {
+    if (e.at - onset > 0.04) {
+      onset = e.at
+      voice = 0
+    }
+    ;(voices[voice++] ??= []).push(e)
+  }
+  return voices
+    .map((v) => {
+      // Collapse a literal accompaniment ostinato to its first statement.
+      // A tune carried by the bass still has to pass the same checks.
+      const result: Events = []
+      for (let i = 0; i < v.length;) {
+        let skip = 0
+        for (const span of [2, 3, 4]) {
+          if (i < span || i + span > v.length) continue
+          if (
+            v
+              .slice(i, i + span)
+              .every(
+                (e, j) =>
+                  e.pitch === v[i + j - span].pitch &&
+                  Math.abs(e.at - v[i + j - span].at - (v[i].at - v[i - span].at)) < 0.1,
+              )
+          ) {
+            skip = span
+            break
+          }
+        }
+        if (!skip) result.push(v[i])
+        i += skip || 1
+      }
+      return result
+    })
+    .filter((v) => v.length >= 5 && new Set(v.map((n) => n.pitch)).size >= 3)
+}
 export function screen(take: Take, guards: MotifIndex[]) {
+  return checkVoices(take, guards)
+}
+function checkVoices(take: Take, guards: MotifIndex[], cache?: Map<string, boolean>) {
   const hits = new Set<number>()
   let compared = 0,
     shared = 0
   if (guards.length)
     for (const lane of timeline(take).lanes) {
-      if (lane.musicalRole !== 'melody' && lane.name !== 'Response' && lane.name !== 'Pulse') continue
-      for (const line of lines(eventsOf(take, lane))) {
-        if (line.length < 5) continue
-        const pitches = line.map((n) => n.pitch)
-        const index = motifIndex([pitches])
-        const exact = guards.some((g) => collides(g, index))
-        let located = false
-        for (let i = 0; i + 5 <= line.length; i++) {
-          const hook = pitches.slice(i, i + 5)
-          const short = motifIndex([hook])
-          let hit = false
-          for (const k of short.hooks) {
-            compared++
-            if (guards.some((g) => g.hooks.has(k))) shared++
-            if (guards.some((g) => g.repeated.has(k) || (index.repeated.has(k) && g.hooks.has(k)))) hit = true
-          }
-          if (!hit) {
-            const sample = line.slice(i, i + 8)
-            // A rest can mark a new short statement. An internal hole
-            // warrants a seven-onset check even inside a longer phrase.
-            const boundary = i === 0 || line[i].at - line[i - 1].at >= 6
-            const gaps = sample.slice(1).map((n, j) => n.at - sample[j].at)
-            const hole =
-              sample.length === 8 &&
-              gaps.some((v, j) => j > 0 && j < 5 && v >= 1.7 * Math.max(gaps[j - 1], gaps[j + 1]))
-            const local = pitches.slice(i, i + 8)
-            const part = exact ? motifIndex([local]) : undefined
-            if (
-              guards.some(
-                (g) =>
-                  (part && collides(g, part)) ||
-                  (g.grid &&
-                    (((local.length === 8 || boundary) && overlapping(g.grid, sample)) ||
-                      (hole && overlapping(g.grid, sample.slice(0, 7))))) ||
-                  nearLine(g, local) ||
-                  (local.length === 8 && nearLine(g, local.slice(0, 7))) ||
-                  (i + 9 <= line.length && nearLine(g, pitches.slice(i, i + 9))),
+      if (lane.from === 'drums') continue
+      const raw = eventsOf(take, lane)
+      const foreground = lane.musicalRole === 'melody' || lane.name === 'Response' || lane.name === 'Pulse'
+      for (const voice of foreground ? [raw] : voicedLines(raw))
+        for (const [variant, line] of lines(voice).entries()) {
+          if (line.length < 5) continue
+          const pitches = line.map((n) => n.pitch)
+          const index = motifIndex([pitches])
+          const exact = guards.some((g) => collides(g, index))
+          let located = false
+          for (let i = 0; i + 5 <= line.length; i++) {
+            const hook = pitches.slice(i, i + 5)
+            const short = motifIndex([hook])
+            let hit = false
+            for (const k of short.hooks) {
+              compared++
+              if (guards.some((g) => g.hooks.has(k))) shared++
+              if (guards.some((g) => g.repeated.has(k) || (index.repeated.has(k) && g.hooks.has(k))))
+                hit = true
+            }
+            if (!hit) {
+              const sample = line.slice(i, i + 8)
+              // A rest can mark a new short statement. An internal hole
+              // warrants a seven-onset check even inside a longer phrase.
+              const boundary = i === 0 || line[i].at - line[i - 1].at >= 6
+              const gaps = sample.slice(1).map((n, j) => n.at - sample[j].at)
+              const hole =
+                sample.length === 8 &&
+                gaps.some((v, j) => j > 0 && j < 5 && v >= 1.7 * Math.max(gaps[j - 1], gaps[j + 1]))
+              const local = pitches.slice(i, i + 8)
+              const part = exact ? motifIndex([local]) : undefined
+              const shortSample =
+                !variant &&
+                (local.length !== 5 || !boundary) &&
+                (short.hooks.size || foreground || gaps.slice(0, 4).some((x) => x < 1))
+                  ? sample.slice(0, 5)
+                  : null
+              const cut = hole ? sample.slice(0, 7) : null
+              // Keep the cache local to a single search. Independent of key,
+              // but specific to the actual timing, boundary and comparison set.
+              const key =
+                cache &&
+                [
+                  !!variant,
+                  boundary,
+                  !!shortSample,
+                  ...sample.map(
+                    (n) =>
+                      n.pitch -
+                      sample[0].pitch +
+                      '/' +
+                      (n.at - sample[0].at) +
+                      '/' +
+                      (n.seconds! - sample[0].seconds!),
+                  ),
+                ].join(',')
+              const spectral = () => {
+                const cached = key ? cache?.get(key) : undefined
+                if (cached != null) return cached
+                const match = guards.some(
+                  (g) =>
+                    g.grid &&
+                    (((local.length === 8 || boundary) &&
+                      (!variant || local.length > 6) &&
+                      overlapping(g.grid, sample, !!variant)) ||
+                      (shortSample && overlapping(g.grid, shortSample, true)) ||
+                      (cut && overlapping(g.grid, cut))),
+                )
+                if (key && cache && cache.size < 24000) cache.set(key, match)
+                return match
+              }
+              if (
+                guards.some(
+                  (g) =>
+                    (part && collides(g, part)) ||
+                    nearLine(g, local) ||
+                    (local.length === 8 && nearLine(g, local.slice(0, 7))) ||
+                    (i + 9 <= line.length && nearLine(g, pitches.slice(i, i + 9))),
+                ) ||
+                spectral()
               )
-            )
-              hit = true
+                hit = true
+            }
+            if (hit) {
+              located = true
+              hits.add(line[i + 3].bar)
+            }
           }
-          if (hit) {
-            located = true
-            hits.add(line[i + 3].bar)
-          }
+          // Run-length compression can move an exact match beyond eight onsets.
+          if (exact && !located) for (const n of line) hits.add(n.bar)
         }
-        // Run-length compression can move an exact match beyond eight onsets.
-        if (exact && !located) for (const n of line) hits.add(n.bar)
-      }
     }
   return {
     hits,
@@ -103,7 +190,7 @@ export function screen(take: Take, guards: MotifIndex[]) {
     shared,
     independence: hits.size
       ? 0
-      : !compared || !guards.some((g) => g.hooks.size)
+      : !compared || !guards.every((g) => g.hooks.size)
         ? null
         : Math.round(100 * (1 - shared / compared)),
   }
@@ -128,6 +215,7 @@ export function motion(events: Events) {
 // Inspect the performed timeline, including fractional starts and local clips.
 // Style distance and musicality never reward matching ordered source pitches.
 export function writing(take: Take, style: Style) {
+  const solo = unmetered(style)
   const melody = leadOf(take),
     observed = motion(melody),
     p = style.detail?.phrasing
@@ -136,6 +224,9 @@ export function writing(take: Take, style: Style) {
     : 0
   const bars = Array.from({ length: take.bars }, () => ({
     power: 0,
+    leadPower: 0,
+    space: 0,
+    responses: 0,
     drums: 0,
     bass: 0,
     lead: 0,
@@ -150,6 +241,11 @@ export function writing(take: Take, style: Style) {
       const bar = bars[n.bar]
       if (!bar) continue
       bar.power += n.velocity ** 2
+      if (l.musicalRole === 'melody') {
+        bar.leadPower += n.velocity ** 2 * Math.min(2, n.length)
+        bar.space += n.length
+      }
+      if (l.name === 'Response') bar.responses++
       bar[i < 4 && l.from ? l.from : 'extra']++
       if (l.from === 'drums' && n.pitch === 36) kicks.push(n.at)
       if (l.from === 'bass') bass.push(n.at)
@@ -165,17 +261,56 @@ export function writing(take: Take, style: Style) {
       const energy = Math.abs(Math.sqrt(b.power / max) - barEnergy(style, i, bars.length, s) / high)
       const layers = f
         ? mean([
-            +(f.drums > 0.12 !== b.drums > 0),
+            +((!solo && f.drums > 0.12) !== b.drums > 0),
             +(f.melody > 0.16 !== b.lead > 0),
             +(f.chords > 0.26 !== b.pad > 0),
-            +(f.bass > 0.015 !== b.bass > 0),
+            +(((!solo || style.bass >= 0.22) && f.bass > 0.015) !== b.bass > 0),
           ])
         : 0
       return 0.62 * energy + 0.38 * layers
     }),
   )
+  // Compare relationships between sections without reference pitches.
+  // Return position, relative loudness and the space left for a reply
+  // matter even when two arrangements have identical average density.
+  const stride = bars.length / 8
+  const barTicks = style.rhythm?.meter === '6/8' || style.rhythm?.meter === '3/4' ? 12 : 16
+  const ranges = Array.from({ length: 8 }, (_, i) => {
+    const group = bars.slice(i * stride, (i + 1) * stride)
+    return {
+      level: Math.sqrt(mean(group.map((b) => b.leadPower + 0.3 * b.power))),
+      attacks: mean(group.map((b) => b.lead)),
+      rest: mean(group.map((b) => bound(1 - b.space / barTicks))),
+      reply: mean(group.map((b) => +(b.responses > 0))),
+    }
+  })
+  const peak = Math.max(...ranges.map((r) => r.level), 0.001)
+  const returns =
+    style.detail?.form.flatMap((f, i) => {
+      const a = ranges[i],
+        b = ranges[f.repeat]
+      if (!b || f.repeat >= i) return []
+      return [
+        bound(
+          (0.4 * Math.abs(a.level - b.level)) / peak +
+            0.25 * Math.abs(a.rest - b.rest) +
+            (0.25 * Math.abs(a.attacks - b.attacks)) / Math.max(a.attacks, b.attacks, 1) +
+            0.1 * Math.abs(a.reply - b.reply),
+        ),
+      ]
+    }) ?? []
+  const contour = mean(
+    ranges.slice(1).map((b, i) => {
+      const expected = (style.energy[i + 1] - style.energy[i]) / high
+      const actual = (b.level - ranges[i].level) / peak
+      return Math.min(1, Math.abs(expected - actual))
+    }),
+  )
+  const reprise = returns.length ? mean(returns) * 0.6 + contour * 0.4 : contour
   const together = mean(bass.map((t) => +kicks.some((k) => Math.abs(k - t) < 0.42)))
-  const groove = kicks.length && bass.length ? Math.abs(together - (0.68 - 0.38 * style.syncopation)) : 0
+  const locks = style.detail?.backing?.flatMap((b) => (b.lock == null ? [] : [b.lock])) ?? []
+  const coupling = take.bars > 8 && locks.length ? mean(locks) : 0.68 - 0.38 * style.syncopation
+  const groove = kicks.length && bass.length ? Math.abs(together - coupling) : 0
   const layers = Math.abs(mean(bars.map((b) => +(b.extra > 0))) - (style.detail?.palette.sustain ?? 0.5))
   const awkward = mean(
     melody
@@ -201,7 +336,7 @@ export function writing(take: Take, style: Style) {
     melody.length >= 2
       ? Math.round(100 * (1 - bound(0.52 * awkward + 0.3 * dissonance + 0.18 * parallel)))
       : null
-  return { phrase, form, groove, layers, musicality, short: observed.short }
+  return { phrase, form, groove, layers, musicality, short: observed.short, reprise }
 }
 export function shortlist(
   style: Style,
@@ -212,11 +347,16 @@ export function shortlist(
   used = new Set<string>(),
 ) {
   const ranked: { take: Take; loss: number; signature: string }[] = []
+  const cache = new Map<string, boolean>()
+  const relation = unmetered(style)
+    ? 0.33
+    : 0.12 * mean(style.detail?.form.map((s) => +(s.repeat >= 0)) ?? [])
   const cost = (take: Take) => {
     const w = writing(take, style)
     return (
       w.phrase * 0.32 +
       w.form * 0.32 +
+      w.reprise * relation +
       w.groove * 0.12 +
       w.layers * 0.08 +
       (100 - (w.musicality ?? 50)) * 0.0016
@@ -241,7 +381,7 @@ export function shortlist(
   }
   for (const original of pool()) {
     let take = original.take
-    let check = screen(take, guards)
+    let check = checkVoices(take, guards, cache)
     for (let pass = 0; check.hits.size && style.detail && pass < 3; pass++) {
       // If a phrase still overlaps the seam of a rewritten bar, vary
       // its other half before discarding an otherwise usable score.
@@ -260,7 +400,7 @@ export function shortlist(
       )
         break
       take = referenceSketch(style, take.seed, direction, bars, mask)
-      check = screen(take, guards)
+      check = checkVoices(take, guards, cache)
     }
     if (check.hits.size) continue
     const line = leadOf(take)
@@ -269,7 +409,7 @@ export function shortlist(
     const loss =
       (take === original.take ? original.loss : cost(take)) + (100 - (check.independence ?? 100)) * 0.004
     ranked.push({ take, signature, loss })
-    if (ranked.length >= 3 || (bars === 32 && guards.length > 1 && ranked.length >= 2)) break
+    if (ranked.length >= 3) break
   }
   return ranked.sort((a, b) => a.loss - b.loss)
 }
@@ -283,13 +423,16 @@ export function selectTakes(
   const used = new Set<string>(),
     takes: Take[] = []
   for (const direction of directions) {
-    const winner = shortlist(style, bars, initial, guards, direction, used)[0]
+    const [winner, ...alternatives] = shortlist(style, bars, initial, guards, direction, used)
     if (!winner) {
       if (partial) continue
       return []
     }
     used.add(winner.signature)
-    takes.push(winner.take)
+    takes.push({
+      ...winner.take,
+      alternatives: alternatives.map(({ take }) => ({ seed: take.seed, repairs: take.repairs })),
+    })
   }
   return takes
 }

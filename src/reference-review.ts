@@ -1,5 +1,5 @@
 import { sampleSession, type SampleProgress } from './sample-stream.ts'
-import { barEnergy } from './reference-arrange.ts'
+import { barEnergy, unmetered } from './reference-arrange.ts'
 import { conflicts, shortlist, screen, writing } from './reference-selection.ts'
 import type { MotifIndex } from './reference-distance.ts'
 import { sourceNotes } from './production.ts'
@@ -11,7 +11,7 @@ import { openStyle, referenceSketch, restoreTake, type Direction } from './refer
 import { mean } from './reference-rhythm.ts'
 import type { Project } from './types.ts'
 
-type Sketch = ReturnType<typeof referenceSketch>
+type Sketch = ReturnType<typeof referenceSketch> & { alternatives?: { seed: number; repairs: number }[] }
 const similarity = (errors: number[]) => Math.round(100 * (1 - bound(mean(errors.map(Math.abs)))))
 type Axis = 'rhythm' | 'harmony' | 'tone' | 'structure' | 'dynamics' | 'mix'
 const gap = (a: number[], b: number[]) => mean(a.map((v, i) => Math.abs(v - b[i])))
@@ -109,6 +109,7 @@ export function compareStyles(target: Style, measured: Style, common: Style[] = 
     if (part.length) errors[axis].push(mean(part))
   }
   scalar('harmony', (s) => s.minor)
+  scalar('harmony', (s) => s.detail?.harmony.minor)
   for (const k of [
     'seventh',
     'extension',
@@ -158,6 +159,20 @@ export function compareStyles(target: Style, measured: Style, common: Style[] = 
     scalar('tone', (s) => s.detail?.color?.[k])
   for (const k of ['separation', 'slide', 'vibrato', 'rake', 'accent'] as const)
     scalar('tone', (s) => s.detail?.expression?.[k])
+  // Equal-length bins and detected passages are complementary. Compare
+  // role occupancy at normalized positions, not by passage array index.
+  type Bin = NonNullable<Style['detail']>['form'][number]
+  const occupancy = (a: Bin, b: Bin) =>
+    mean(
+      (['density', 'drums', 'bass', 'melody', 'chords', 'register'] as const).map((k) =>
+        Math.abs(a[k] - b[k]),
+      ),
+    )
+  metric(
+    'structure',
+    (s) => s.detail?.form,
+    (a, b) => mean(a.map((x, i) => occupancy(x, b[i]))),
+  )
   metric('structure', (s) => s.energy, gap)
   metric(
     'structure',
@@ -187,7 +202,10 @@ export function compareStyles(target: Style, measured: Style, common: Style[] = 
           const u = a.findLast((p) => p.start <= i / 32)!,
             v = b.findLast((p) => p.start <= i / 32)!
           return (
-            0.35 * +(u.role !== v.role) + 0.35 * +(u.color !== v.color) + 0.3 * Math.abs(u.energy - v.energy)
+            0.28 * +(u.role !== v.role) +
+            0.25 * +(u.color !== v.color) +
+            0.22 * Math.abs(u.energy - v.energy) +
+            0.25 * occupancy(u, v)
           )
         }),
       ),
@@ -277,7 +295,10 @@ export function passages(project: Project, style: Style) {
 export function inspectScore(p: Project, target: Style) {
   const timeline = p.production!.timeline!,
     clock = conductor(timeline, p.bpm)
+  const free = unmetered(target)
   const bars = Array.from({ length: timeline.bars }, () => ({
+    chordAttacks: new Set<number>(),
+    sounding: [] as [number, number][],
     drums: 0,
     melody: 0,
     bass: 0,
@@ -292,6 +313,13 @@ export function inspectScore(p: Project, target: Style) {
         if (!b) continue
         const part = i > 3 ? 'extra' : l.from === 'lead' ? 'melody' : (l.from ?? 'extra')
         b[part]++
+        if (part === 'pad') b.chordAttacks.add(c.at + n.step)
+        if (part === 'melody') {
+          const start = c.at + n.step,
+            end = start + n.length
+          for (let j = clock.barAt(start); j < bars.length && clock.markers[j].start < end; j++)
+            bars[j].sounding.push([start, end])
+        }
         b.power += n.velocity * n.velocity
       }
   const peak = Math.max(1e-7, ...bars.map((b) => b.power))
@@ -302,19 +330,49 @@ export function inspectScore(p: Project, target: Style) {
     const f = span ?? target.detail?.form[j]
     const energy = barEnergy(target, i, bars.length, span)
     const silence = energy < 0.023
-    const roles = f ? [f.drums > 0.12, f.bass > 0.015, f.melody > 0.16, f.chords > 0.26] : []
+    const roles = f
+      ? [
+          !free && f.drums > 0.12,
+          (!free || target.bass >= 0.22) && f.bass > 0.015,
+          f.melody > 0.16,
+          f.chords > 0.26,
+        ]
+      : []
     const active = [b.drums, b.bass, b.melody, b.pad]
     const layers = mean(roles.map((r, k) => +((r && !silence) !== active[k] > 0)))
+    const marker = clock.markers[i]
+    const beats = marker.unit === 8 ? marker.beats / 3 : marker.beats
+    const perBeat = [
+      b.drums / (4 * beats),
+      b.bass / beats,
+      b.melody / (2 * beats),
+      b.chordAttacks.size / beats,
+    ]
+    const habits = target.detail?.lines?.[j] ?? target.detail?.phrasing
+    const expected = [
+      f?.density ?? target.activity,
+      target.detail?.backing?.[j]?.bassMotion ?? 0.6,
+      habits ? 0.18 + 0.46 * habits.motion + 0.22 * habits.short : target.activity,
+      1 / beats + (target.detail?.harmony.rate ?? 0) * 0.25,
+    ]
+    const density = perBeat.map((v, k) =>
+      Math.abs(bound(v) - (silence || (roles.length && !roles[k]) ? 0 : expected[k])),
+    )
+    if (habits && roles[2] && !silence) {
+      // Overlapping grace notes occupy the same instant. Clip sustained
+      // notes to each bar before measuring the space between gestures.
+      let through = marker.start,
+        occupied = 0
+      for (const [start, end] of b.sounding.sort((a, b) => a[0] - b[0])) {
+        occupied += Math.max(0, Math.min(marker.end, end) - Math.max(through, start))
+        through = Math.max(through, end)
+      }
+      density.push(Math.abs(occupied / (marker.end - marker.start) - (0.9 - 0.45 * habits.short)))
+    }
     return {
       form: Math.abs(energy - Math.sqrt(b.power / peak)),
       layers,
-      density: Math.abs(
-        (silence ? 0 : target.activity) -
-          bound(
-            b.drums /
-              (5 * (clock.markers[i].unit === 8 ? clock.markers[i].beats / 3 : clock.markers[i].beats)),
-          ),
-      ),
+      density: mean(density),
       notes: active.reduce((v, n) => v + n, 0) + b.extra,
     }
   })
@@ -431,6 +489,7 @@ export function adjust(
     return result
   }
   if (['melody', 'activity', 'orchestration'].includes(kind) && target.detail && target.rhythm) {
+    if (kind === 'activity' && unmetered(target)) return result
     const profile = structuredClone(target)
     if (kind === 'activity' || kind === 'melody') {
       profile.activity = bound(profile.activity + size)
@@ -634,23 +693,24 @@ export async function refineReference(
       best = next
     }
   }
-  // A second short render only runs on explicit listening, with the audio
-  // guards available. A portable recipe must keep its approved melody.
+  // Rebuild the actual runners-up, not a different shortlist from a
+  // shifted seed. Only explicit listening with the local sources may do this.
   if (passes > 0 && guards.length && before.peak <= 0.95) {
     signal?.throwIfAborted()
-    const candidate = shortlist(
-      target,
-      original.bars,
-      (original.seed + 0x9e3779b9) >>> 0,
-      guards,
-      original.direction,
-    )[0]
-    if (candidate) await audition(candidate.take, 'candidate')
+    const runners =
+      original.alternatives?.map((s) =>
+        referenceSketch(target, s.seed, original.direction, original.bars, s.repairs),
+      ) ?? shortlist(target, original.bars, original.seed, guards, original.direction).map((q) => q.take)
+    for (const candidate of runners.filter((s) => s.seed !== original.seed).slice(0, 2)) {
+      signal?.throwIfAborted()
+      await audition(candidate, 'candidate')
+    }
   }
   for (let i = 0; i < Math.min(3, Math.max(0, Math.floor(passes))); i++) {
     const { windows, report } = trial
     const candidates = changes
       .filter((k) => k !== 'headroom')
+      .filter((k) => k !== 'activity' || !unmetered(target))
       .filter((k) => !(!guards.length && (k === 'melody' || k === 'orchestration')))
       .filter((k) => !attempts.some((a) => a.kind === k))
       .map((k) => correction(k, windows))

@@ -1,6 +1,6 @@
 {
   "name": "wirelude",
-  "version": "2.9.1",
+  "version": "2.9.2",
   "private": true,
   "type": "module",
   "engines": {
@@ -38,6 +38,7 @@
     "bench:distinct": "node tests/soak.mjs 5 --stream --distinct --tracks=32 && node tests/soak.mjs 5 --stream --distinct --tracks=64 && node tests/soak.mjs 5 --stream --distinct --tracks=128",
     "bench:wide": "node tests/soak.mjs 4 --stream --tracks=64 && node tests/soak.mjs 5 --stream --tracks=128",
     "bench:reference:acceptance": "node tests/reference-acceptance.mjs",
+    "bench:reference:windows": "node tests/reference-windows.mjs",
     "bench:reference:listen": "node tests/reference-quality.mjs --listen",
     "bench:reference": "node --import tsx tests/reference-matrix.mjs && node tests/reference-quality.mjs",
     "test:reference-loading": "node tests/takes.mjs && node tests/reference-loading.mjs",

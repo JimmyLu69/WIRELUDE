@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## [2.9.2] - 2027-01-01
+
+**Reference Studio · Phrasing and instrument character** · [Try it](https://wirelude.vercel.app/#reference) · [Measurements and limitations](docs/2.9.2.md) · [中文指南](docs/reference-studio.md)
+
+- Restore guzheng and brass character. Estimate the instrument family from tone, attacks and sustain. Shape rolls, slides, harmonics, tonguing, breath and dynamics. Keep sparse instrumental passages free of an unwanted rhythm section.
+- Develop a new theme across returning sections. Space the accompaniment around the lead and shape answering lines around its motion. Compare up to three shortlisted takes with the same rendered passages in Listen & refine.
+- Check for phrases after tempo changes or timing edits, including 6/8, embedded five-note statements, moving bass and inner voices. Distinguish insufficient evidence from a completed comparison.
+- Measure the entrances, note density and occupied time of individual parts. Compare section roles, returns and dynamics. Run the optional frozen analyzer and separate holdout checks.
+- Recheck ambiguous long-recording tempos against continuous passages. Use synthesizers for layered electronic references with strong bass pulses and sustained modulation.
+- The Director now rejects ambiguous time boundaries, protects named string parts and distinguishes a room setting from a reverb insert. Melody rewrites consider chords and sustained notes in other parts, including offbeat entries.
+- In local eight-bar renders, the 2.9.1 analyzer measured guzheng at 83.99, up from 78.58, and brass at 86.55, up from 75.45. These are estimates on two recordings. Short phrases can still escape detection.
+
+Store the project to keep exact notes and refinements across updates. Portable style files contain no source audio or melody indexes.
+
 ## [2.9.1] - 2027-01-01
 
 **Reference Studio · A new theme for each take** · [Try it](https://wirelude.vercel.app/#reference) · [Results and limitations](docs/2.9.1.md) · [中文指南](docs/reference-studio.md)
@@ -453,6 +467,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.9.2]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.2
 [2.9.1]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.1
 [2.9.0]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.0
 [2.8.2]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.8.2

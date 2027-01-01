@@ -212,7 +212,11 @@ export function readBrief(text: string, bars: number, form?: Form): Passage {
       !/variations?|versions?|arrang|编曲|版本|变奏|變奏/.test(body) &&
       !direction)
   )
-    throw Error('Specify a part, section or bar range')
+    throw Error(
+      /[\u4e00-\u9fff]/.test(body)
+        ? '请指定声部、段落或小节范围，例如「第1到4小节让鼓更密」。'
+        : 'Specify a part, section or bar range',
+    )
   if (!parts.size && exclude.size && !direction && !/其他|其余|rest|others/.test(body))
     throw Error('Specify a part to edit')
   return {
@@ -467,7 +471,13 @@ export function directorPlan(p: Project, text: string, score = scoreMap(p)) {
         [...phrase.matchAll(new RegExp('(?<![a-z])(?:' + expr + ')(?![a-z])', 'gi'))].map((m) => m[0]),
       )
       if (!targets.length) throw Error('Specify protected bars or parts')
-      for (const name of targets) holds.push('保留' + name)
+      for (const name of targets) {
+        // A strings lane can also be the melody. Its inferred role must
+        // never override an explicit request to leave the instrument alone.
+        if (/^(?:strings|弦乐|弦樂)$/i.test(name))
+          for (const l of p.production?.timeline?.lanes ?? []) if (l.source === 'strings') heldLanes.add(l.id)
+        holds.push('保留' + name)
+      }
     }
   }
   if (!steps.length) throw Error('Only protection was requested. No changes made.')

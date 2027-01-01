@@ -300,7 +300,11 @@ export function checkInstruction(s: string, o: Passage, p: Project) {
       s,
     )
   )
-    throw Error('Specify a supported musical action. No fallback note variation.')
+    throw Error(
+      /[\u4e00-\u9fff]/.test(s)
+        ? '未听懂动作，请写明声部和操作，例如「第1到4小节让鼓更密」或「贝斯降低2dB」。'
+        : 'Specify a supported musical action, for example “rewrite the melody in bars 1-4”. No fallback note variation.',
+    )
   if (o.mixer && (o.direction || o.parts?.length !== 1)) throw Error('Choose one part and one mix operation')
   if (o.mixer && o.parts?.some((t) => o.exclude?.includes(t))) throw Error('Protected part')
 }

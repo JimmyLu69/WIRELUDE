@@ -8,7 +8,7 @@ import {
   sourceWindow,
   voices,
 } from './production.ts'
-import { fullTheme, type scoreMap } from './score-map.ts'
+import { chordRoot, soundingAtBar, fullTheme, type scoreMap } from './score-map.ts'
 import type { Scope, scoped } from './committee.ts'
 import { resolvePart } from './melodic-role.ts'
 import { includesVoice } from './passage.ts'
@@ -275,20 +275,45 @@ export function develop(
           const chord =
             score.music.changes.find((c) => c.start <= pos && pos < c.end)?.chord ??
             score.sections[m.bar].chord?.name
-          const bass = toneNames.indexOf(chord?.match(/^[A-G][♯♭]?/)?.[0] ?? '')
+          const bass = chordRoot(chord ?? '')
+          const suffix = chord?.replace(/^[A-G][♯♭#b]?/, '') ?? ''
+          const intervals =
+            suffix === 'dim'
+              ? [0, 3, 6]
+              : suffix === 'sus4'
+                ? [0, 5, 7]
+                : [0, /^m(?!aj)/.test(suffix) ? 3 : 4, 7]
+          if (suffix.endsWith('7')) intervals.push(suffix === 'maj7' ? 11 : 10)
           const pitches =
-            bass >= 0 && phase % 1 === 0
-              ? [0, /^[A-G][♯♭]?m(?!aj)/.test(chord!) ? 3 : 4, 7].map((d) => (bass + d) % 12)
-              : scale.map((d) => (Math.max(0, root) + d) % 12)
+            bass >= 0 ? intervals.map((d) => (bass + d) % 12) : scale.map((d) => (Math.max(0, root) + d) % 12)
+          const end = pos + stretch * n.length
+          const others = new Set<number>()
+          for (let j = m.bar; j < clock.markers.length && clock.markers[j].start < end; j++)
+            for (const e of soundingAtBar(score.sections, j))
+              if (e.id !== id && e.at < end && e.at + e.length > pos) others.add(e.pitch)
           const motif = [
             [2, 4, 5, 2, -2, 2, -3, -2],
             [-3, -2, 2, 4, 2, -3, -4, 2],
             [5, 2, -2, -5, -3, 2, 4, -2],
           ][seed % 3]
+          const previous = out.at(-1)
+          const delta = n.pitch - (phrase[i - 1]?.pitch ?? n.pitch)
           const aim = n.pitch + motif[i % motif.length]
-          const pitch = Array.from({ length: 17 }, (_, j) => n.pitch + j - 8)
-            .filter((q) => q >= 24 && q <= 108 && pitches.includes(q % 12) && !used.has(n.step + '/' + q))
-            .sort((a, b) => Math.abs(a - aim) - Math.abs(b - aim))[0]
+          const cost = (q: number) =>
+            Math.abs(q - aim) +
+            (previous ? 0.42 * Math.abs(q - previous.pitch - delta) : 0) +
+            (others.has(q) ? 1 : 0)
+          const pitch = Array.from({ length: 25 }, (_, j) => n.pitch + j - 12)
+            .filter(
+              (q) =>
+                q >= 24 &&
+                q <= 108 &&
+                pitches.includes(q % 12) &&
+                !used.has(n.step + '/' + q) &&
+                !others.has(q - 1) &&
+                !others.has(q + 1),
+            )
+            .sort((a, b) => cost(a) - cost(b))[0]
           if (pitch != null) {
             note = { ...n, pitch }
             used.add(n.step + '/' + pitch)

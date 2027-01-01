@@ -47,6 +47,29 @@ export function plainRequest(raw: string, bars: number) {
     return { text: '鼓降低2dB', strict, inferred: true }
   if (/^(?:后面|后边|结尾|尾段)(?:太吵|太响|有点吵)了?[。!！]?$/.test(text))
     return { text: '最后' + Math.min(4, bars) + '小节整体降低2dB', strict, inferred: true }
+  // A missing range normally means the entire piece. Reject unresolved
+  // boundaries before clause splitting, including in protection clauses.
+  const scope = text
+    .replace(/@\[([^\]]+)\]/g, '')
+    .replace(/(?:开头|開頭|末尾|最后|最後)\s*[\d一二三四五六七八九十两兩]*\s*(?:小[节節]|拍)/g, '')
+  if (
+    /开头|開頭|开始部分|一开始|开场|前面|前段|中间|中間|中段|后面|后边|后段|後段|后半|前半|结尾|結尾|末尾|尾段|尾声|尾聲|最后|最後|[\d一二三四五六七八九十两]+\s*(?:分[钟鐘]|秒)|\d+:\d{2}|\b(?:beginning|opening|ending|middle|at (?:the )?(?:start|end)|first half|second half|\d+\s*(?:seconds?|minutes?))\b/i.test(
+      scope,
+    )
+  )
+    throw Error(
+      /[\u4e00-\u9fff]/.test(text)
+        ? '时间范围不明确，请写具体小节，例如「最后两小节加一点留白，别动弦乐」。没有改动。'
+        : 'Specify an exact bar range, for example “more space in the last two bars”. No edits made.',
+    )
+  if (
+    /^(?:先)?(?:把|将)?鼓(?:组|点)?(?:先)?(?:去掉|拿掉|关掉|静音)(?:听听|试听|试试|一下)?[。!！]?$/.test(text)
+  )
+    return { text: '鼓静音', strict, inferred: true }
+  if (/^(?:这个|这组)?鼓(?:组)?(?:的)?音色(?:格格不入|不搭|不合适|不对劲)/.test(text))
+    throw Error('请指定鼓组音色，或试试「鼓降低2dB」「把鼓静音听听」。没有改动。')
+  if (/^(?:这首歌的?)?低音(?:有点|太|过于)?(?:重|轰|闷)/.test(text))
+    throw Error('请区分贝斯音量和整体低频。要调整贝斯可以说「贝斯降低2dB」。')
   return { text, strict, inferred: false }
 }
 
@@ -76,7 +99,8 @@ export function laneRequest(
       throw Error('请指定一条乐器轨，音色或房间混响会作用于整轨')
     return
   }
-  const target = (swap ?? less)![1].trim()
+  const subject = (swap ?? less)![1].trim()
+  const target = less ? subject.replace(/(?:的)?(?:自带|自帶|插入|效果链|效果鏈)$/, '') : subject
   const lanes = p.production?.timeline?.lanes ?? []
   const source = voice(target)
   const role = /^(?:主?旋律|lead|(?:main )?melody)$/i.test(target)
@@ -121,13 +145,22 @@ export function laneRequest(
   } else {
     const reduction = less![2] ? Number(less![2]) : 25
     if (!(reduction > 0 && reduction <= 100)) throw Error('混响减少比例需大于 0 且不超过 100%')
-    const slots = l.chain.flatMap((f, i) => (f.kind === 'reverb' && !f.bypass && f.amount > 0 ? [i] : []))
+    const builtIn = /自[带帶]混/.test(line),
+      insert = /(?:插入|效果[链鏈])混/.test(line)
+    const active = (f: (typeof l.chain)[number]) =>
+      ['reverb', 'earlyRoom', 'hall', 'chamber', 'plate', 'spring', 'shimmer', 'irMorph', 'fdn'].includes(
+        f.kind,
+      ) &&
+      !f.bypass &&
+      f.amount > 0
+    const slots = builtIn ? [] : l.chain.flatMap((f, i) => (active(f) ? [i] : []))
     if (slots.length > 1) throw Error('有多个混响，请明确设置一个插槽的湿声比例，例如插槽 2 湿声 30%')
-    const room = voices.some((v) => v === l.source) && l.room > 0
+    const room = !insert && voices.some((v) => v === l.source) && l.room > 0
     const send = lanes.find((row) => row.id === l.send)
-    if (send?.chain.some((f) => f.kind === 'reverb' && !f.bypass && f.amount > 0))
+    if (!builtIn && !insert && send?.chain.some(active))
       throw Error('轨道有共用混响，请在发送旋钮或房间混响中明确选择')
-    if (room && slots.length) throw Error('轨道同时有房间混响和插入混响，请在轨道上选择房间或指定插槽')
+    if (room && slots.length)
+      throw Error('有两处混响，请指定「自带混响少一点」或「插入混响少一点」并写明轨道。')
     if (!room && slots.length !== 1) throw Error('请指定一条带房间混响或单个混响效果器的轨道')
     const amount = room ? l.room : l.chain[slots[0]].amount
     scope.setting = {
@@ -167,7 +200,14 @@ export function actionLabel(o: Passage, zh: boolean) {
   const set = o.setting
   if (set && 'source' in set)
     return '→ ' + (zh ? (Object.keys(names).find((n) => names[n] === set.source) ?? set.source) : set.source)
-  if (set) return (zh ? '混响' : 'Reverb') + ' → ' + +(set.room * 100).toFixed(2) + '%'
+  if (set)
+    return (
+      (set.slot != null ? (zh ? '插槽 ' : 'Slot ') + (set.slot + 1) + ' · ' : '') +
+      (zh ? '混响' : 'Reverb') +
+      ' → ' +
+      +(set.room * 100).toFixed(2) +
+      '%'
+    )
   const label = zh
     ? (
         { rewrite: '重写音高', denser: '增加密度', sparser: '减少密度', trim: '调整音量' } as Record<
@@ -185,7 +225,7 @@ export function actionLabel(o: Passage, zh: boolean) {
     .join(' · ')
 }
 export function briefHelp(message: string, zh: boolean) {
-  if (!zh) return message
+  if (!zh || message.includes('「')) return message
   const reason = /No editable passage/.test(message)
     ? '范围内没有可调整的音符，请检查休止、锁定状态或密度'
     : /[\u4e00-\u9fff]/.test(message)

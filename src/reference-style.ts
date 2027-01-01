@@ -1,10 +1,12 @@
 import { analyzeDetails, type Details } from './reference-features.ts'
 import { phraseStats } from './reference-phrasing.ts'
-import { beatMap, recoverFeel, refinePulse, type Rhythm } from './reference-rhythm.ts'
+import { beatMap, recoverFeel, refinePulse, verifyLongPulse, type Rhythm } from './reference-rhythm.ts'
 import { fingerprint } from './mix-analysis.ts'
 import { soundProfile } from './hearing.ts'
 import { evidence } from './music-critic.ts'
 
+export const comparisonBpm = (bpm: number | null, meter: Rhythm['meter']) =>
+  bpm && meter === '6/8' ? bpm * 1.5 : bpm
 export type Style = {
   bpm: number | null
   confidence: number
@@ -182,6 +184,19 @@ export function describeReference(audio: AudioBuffer, region: ReferenceRegion = 
   const fixed = duration <= 32 && rhythm.speed.every((v) => v === 1)
   if (fixed && bpm && duration >= 5 && confidence < 0.92) bpm = refinePulse(view, bpm)
   let feel = bpm && fixed ? recoverFeel(view, bpm, rhythm) : rhythm
+  if (
+    duration > 32 &&
+    bpm &&
+    feel.division === 1 &&
+    feel.certainty < 0.24 &&
+    feel.speed.every((s) => s === 1)
+  ) {
+    const verified = verifyLongPulse(x, y, sampleRate, bpm)
+    if (verified !== bpm) {
+      feel = { ...feel, alternative: bpm, accents: [0, 0, 0, 0], certainty: 0, feel: undefined }
+      bpm = verified
+    }
+  }
   if (bpm && fixed && feel.division !== 3 && duration >= 4 && confidence < 0.92) {
     const cross = recoverFeel(view, bpm, { ...rhythm, accents: [0, 0, 0, 0], certainty: 0 })
     if (
@@ -212,7 +227,9 @@ export function describeReference(audio: AudioBuffer, region: ReferenceRegion = 
       bpm *= 2
     }
   }
-  if (habits?.guard.grid) habits.guard.grid.bpm = bpm
+  // Match the conductor's quarter-note clock. The displayed pulse in 6/8
+  // is a dotted quarter, and the spectral index stores seconds.
+  if (habits?.guard.grid) habits.guard.grid.bpm = comparisonBpm(bpm, feel.meter)
   const profile: Style = {
     bpm,
     confidence: bound(confidence),

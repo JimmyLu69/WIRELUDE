@@ -7,7 +7,8 @@ export function peakGrid(frames: Peak[], dt: number, bpm: number | null) {
   // Pool adjacent frames independently inside each continuous excerpt.
   const registers = [50, 56].map((base) => {
     const masks = new Uint32Array(frames.length),
-      attacks = new Uint32Array(frames.length)
+      attacks = new Uint32Array(frames.length),
+      prominent = new Uint32Array(frames.length)
     for (let i = 0; i < frames.length; i++) {
       const f = frames[i]
       for (let j = i - 1; j <= i + 1; j++) {
@@ -21,6 +22,7 @@ export function peakGrid(frames: Peak[], dt: number, bpm: number | null) {
           const current = frames[j],
             prior = frames[j - 3]
           const pos = current.peaks.indexOf(p)
+          if (pos === 0) prominent[i] |= bit
           const old = prior?.chunk === f.chunk ? prior.peaks.indexOf(p) : -1
           const rise = old < 0 || (current.strengths?.[pos] ?? 0) > 3 * (prior.strengths?.[old] ?? Infinity)
           const stable = [j - 1, j + 1].some(
@@ -43,10 +45,47 @@ export function peakGrid(frames: Peak[], dt: number, bpm: number | null) {
     // Pack onset positions separately. A window with fewer than four
     // possible attacks cannot meet any of the pitch checks below.
     const live = new Uint32Array(Math.ceil(attacks.length / 32) + 1)
-    for (let i = 0; i < attacks.length; i++) if (attacks[i]) live[i >>> 5] |= 1 << (i & 31)
-    return { masks, attacks, base, live }
+    // A metronomic partial in a kit can briefly win every frame over
+    // a held chord. Count fresh events, not the three-frame tolerance.
+    const frequency = Array<number>(32).fill(0)
+    for (let i = 0; i < attacks.length; i++) {
+      let onset = attacks[i] & ~attacks[i - 1]
+      while (onset) {
+        const bit = onset & -onset
+        frequency[31 - Math.clz32(bit)]++
+        onset ^= bit
+      }
+    }
+    const total = frequency.reduce((a, b) => a + b, 0)
+    const pedal = frequency.reduce((mask, n, p) => (n >= 8 && n > total * 0.22 ? mask | (1 << p) : mask), 0)
+    const intervals: number[] = []
+    let last = -1
+    for (let i = 0; i < attacks.length; i++)
+      if (attacks[i] & ~pedal) {
+        live[i >>> 5] |= 1 << (i & 31)
+        if (attacks[i] & ~pedal & ~attacks[i - 1]) {
+          if (last >= 0 && frames[i].chunk === frames[last].chunk && (i - last) * dt >= 0.09)
+            intervals.push(i - last)
+          last = i
+        }
+      }
+    const middle = intervals.sort((a, b) => a - b)[intervals.length >> 1]
+    const period =
+      intervals.length >= 4 &&
+      intervals.filter((d) => Math.abs(d - middle) <= 1).length >= intervals.length * 0.7
+        ? middle
+        : undefined
+    return { masks, attacks, base, live, prominent, pedal, period, events: intervals.length }
   })
-  return { dt, bpm, registers, chunks: Uint8Array.from(frames, (f) => f.chunk) }
+  const active = new Set<number>()
+  for (const f of frames) for (const p of f.peaks.slice(0, 2)) active.add(p)
+  return {
+    dt,
+    bpm,
+    registers,
+    chunks: Uint8Array.from(frames, (f) => f.chunk),
+    usable: active.size >= 3 && registers.some((r) => r.events >= 3),
+  }
 }
 const key = (a: number[]) => a.slice(1).reduce((v, n) => v * 256 + n - a[0] + 128, 0)
 const distinct = (a: number[]) => {
@@ -75,7 +114,13 @@ export function motifIndex(lines: number[][]) {
       const a = line.slice(i, i + 8)
       const d = a.slice(1).map((p, j) => p - a[j])
       contour.add(
-        d.reduce((v, n) => v * 8 + Math.sign(n) * (Math.abs(n) < 3 ? 1 : Math.abs(n) <= 5 ? 2 : 3), 0),
+        d.reduce(
+          (v, n) =>
+            v * 12 +
+            Math.sign(n) *
+              (Math.abs(n) < 3 ? 1 : Math.abs(n) <= 5 ? 2 : Math.abs(n) <= 8 ? 3 : Math.abs(n) <= 12 ? 4 : 5),
+          0,
+        ),
       )
       if (!distinct(a)) continue
       for (let j = 0; j <= 5; j++) {
@@ -96,6 +141,8 @@ export function motifIndex(lines: number[][]) {
   }
 }
 export type MotifIndex = ReturnType<typeof motifIndex>
+export const hasEvidence = (index: MotifIndex) =>
+  !!(index.exact.size || index.hooks.size || index.grid?.usable)
 // Banded dynamic alignment. Equal pitches after transposition cost nothing,
 // semitone changes cost less than replacing a note. Allow one inserted attack.
 function aligned(a: number[], b: number[]) {
@@ -191,13 +238,38 @@ function possibleStarts(live: Uint32Array, word: number, offsets: number[]) {
   }
   return four
 }
-export function overlapping(grid: NonNullable<MotifIndex['grid']>, notes: TimedPitch[]) {
+// A region stretch changes both ticks and seconds. Infer a new scale from
+// repeated subdivisions, independently of the session's nominal tempo.
+const stretches = new WeakMap<TimedPitch[], { ticks: number[]; ratios: number[] }>()
+function intervalScales(ticks: number[], notes: TimedPitch[]) {
+  const cached = stretches.get(notes)
+  if (cached && cached.ticks.length === ticks.length && ticks.every((v, i) => cached.ticks[i] === v))
+    return cached.ratios
+  const votes = new Map<number, number>()
+  for (let j = 1; j < ticks.length; j++)
+    for (let k = 0; k < j; k++) {
+      const gap = ticks[j] - ticks[k]
+      if (gap < 1.45 || gap > 32) continue
+      for (let beats = Math.ceil((gap * 0.72) / 2); beats <= (gap * 1.32) / 2; beats++) {
+        const r = Math.round(((beats * 2) / gap) * 1000)
+        votes.set(r, (votes.get(r) ?? 0) + 1)
+      }
+    }
+  const best = [...votes].sort((a, b) => b[1] - a[1] || Math.abs(a[0] - 1000) - Math.abs(b[0] - 1000))
+  const ratios = best
+    .filter(([r, n]) => n >= 2 && n >= best[0][1] * 0.6 && Math.abs(r - 1000) > 12)
+    .slice(0, 2)
+    .map(([r]) => r / 1000)
+  stretches.set(notes, { ticks, ratios })
+  return ratios
+}
+export function overlapping(grid: NonNullable<MotifIndex['grid']>, notes: TimedPitch[], embedded = false) {
   const n = notes.length
   if (n < 5 || n > 10) return false
   const pitches = notes.map((n) => n.pitch),
     low = Math.min(...pitches)
   if (new Set(pitches).size < 3 || Math.max(...pitches) - low >= 32) return false
-  if (n <= 6 && !distinct(pitches)) return false
+  const repeated = n <= 6 && pitches.some((p, i) => i && pitches[i - 1] === p)
   const shifts = pitches.map((p) => p - low)
   const times = notes.map((n) => n.at - notes[0].at)
   const measured = notes[0].seconds !== undefined
@@ -215,15 +287,27 @@ export function overlapping(grid: NonNullable<MotifIndex['grid']>, notes: TimedP
       (a, b) => Math.abs(Math.log2(a)) - Math.abs(Math.log2(b)),
     )[0]
     ratios.push(closest)
+  } else if (measured && n >= 7) {
+    // An uncertain beat can still contain a stable local sequence of attacks.
+    const interval = grid.registers.find((r) => r.period)?.period
+    const median = seconds
+      .slice(1)
+      .map((v, i) => v - seconds[i])
+      .sort((a, b) => a - b)[(n - 1) >> 1]
+    if (interval && median > 0) {
+      const ratio = (interval * grid.dt) / median
+      if (ratio >= 0.7 && ratio <= 1.35) ratios.push(ratio)
+    }
   }
   if (!measured) ratios.push(0.5, 2)
+  if (measured && n >= 7) ratios.push(...intervalScales(times, notes))
   const seen = new Set<number>()
   for (const ratio of ratios) {
     const offsets = seconds.map((t) => Math.round((t * ratio) / grid.dt))
     const end = offsets[n - 1]
-    if (end < 10 || seen.has(end)) continue
+    if (end < 6 || seen.has(end)) continue
     seen.add(end)
-    for (const { masks, attacks, base, live } of grid.registers) {
+    for (const { masks, attacks, base, live, prominent, pedal } of grid.registers) {
       // Only six notes of the upper register extend beyond the first.
       const highest = Math.max(...shifts)
       const legal = base === 50 ? -1 : -1 << Math.max(0, 26 - highest)
@@ -251,7 +335,7 @@ export function overlapping(grid: NonNullable<MotifIndex['grid']>, notes: TimedP
           for (let j = 0; j < n; j++) {
             const x = i + offsets[j],
               bit = masks[x] >>> shifts[j],
-              hit = attacks[x] >>> shifts[j]
+              hit = (attacks[x] & ~pedal) >>> shifts[j]
             close &= bit | (bit << 1) | (bit >>> 1)
             one = (one & bit) | all
             all &= bit
@@ -264,16 +348,53 @@ export function overlapping(grid: NonNullable<MotifIndex['grid']>, notes: TimedP
             first |= hit
             if (j === n - 1) {
               if (n <= 6) {
-                if (all & (n === 5 ? fifth : sixth)) return true
+                let keys = all & (n === 5 ? fourth : fifth)
+                while (keys) {
+                  const k = keys & -keys
+                  keys ^= k
+                  let strong = 0
+                  for (let q = 0; q < n; q++) {
+                    const t = i + offsets[q]
+                    const trail = Math.min(t + 2, i + (offsets[q + 1] ?? offsets[q] + 3) - 1)
+                    if (
+                      ((prominent[t] | (grid.chunks[trail] === grid.chunks[i] ? prominent[trail] : 0)) >>>
+                        shifts[q]) &
+                      k
+                    )
+                      strong++
+                  }
+                  const separate =
+                    !repeated ||
+                    offsets.every(
+                      (off, j) => !j || pitches[j - 1] !== pitches[j] || off - offsets[j - 1] >= 4,
+                    )
+                  const smooth = pitches.every((p, j) => !j || Math.abs(p - pitches[j - 1]) <= 10)
+                  // A distinctive short run needs four fresh attacks and
+                  // three dominant pitches. Repeated/rapid accompaniment
+                  // must have another onset or a fully dominant contour.
+                  if (strong >= 2 && fifth & k) return true
+                  if (
+                    strong >= 3 &&
+                    (!embedded ||
+                      (separate && (strong === n || (smooth && (!repeated || new Set(pitches).size >= 4)))))
+                  )
+                    return true
+                }
                 break
               }
-              if (n === 7) {
-                if (all & fourth || one & sixth || one & close & fifth) return true
-                break
+              const plausible = (all & fifth) | (one & sixth) | (n > 7 ? one & fourth & close : 0)
+              if (plausible) {
+                let once = 0,
+                  twice = 0
+                for (let q = 0; q < n; q++) {
+                  const bit = prominent[i + offsets[q]] >>> shifts[q]
+                  twice |= once & bit
+                  once |= bit
+                }
+                if (((all & fifth) | (one & sixth)) & twice) return true
+                if (n > 7 && warp(grid, attacks, i, offsets, shifts, twice & one & fourth & close))
+                  return true
               }
-              if (all & fifth || one & sixth || one & close & fifth) return true
-              if (one & fourth & close && warp(grid, attacks, i, offsets, shifts, one & fourth & close))
-                return true
             }
           }
         }

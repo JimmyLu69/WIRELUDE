@@ -287,6 +287,8 @@ export function scoreMap(p: Project) {
       densityChange: round(change),
     }
   })
+  // Keep performed notes private. Only rewrite requests need a bar index.
+  activeBySection.set(sections, { events, markers: clock.markers })
   return {
     music: { ...map, form, themeTransfers: themes.transfers, leadByBar: themes.owners },
     melodySelection: choice,
@@ -301,6 +303,23 @@ export function scoreMap(p: Project) {
   }
 }
 
+const activeBySection = new WeakMap<
+  object,
+  { events: ScoredEvent[]; markers: { start: number }[]; playing?: ScoredEvent[][] }
+>()
+export function soundingAtBar(sections: object, bar: number) {
+  const data = activeBySection.get(sections)
+  if (!data) return []
+  if (!data.playing) {
+    const playing: ScoredEvent[][] = data.markers.map(() => [])
+    for (const e of data.events)
+      if (e.role !== 'rhythm')
+        for (let i = e.bar; i < playing.length && data.markers[i].start < e.at + e.length; i++)
+          playing[i].push(e)
+    data.playing = playing
+  }
+  return data.playing[bar] ?? []
+}
 type ThemeNote = Pick<ScoredEvent, 'at' | 'length' | 'pitch' | 'v'>
 // Keep the API summary compact without restricting local analysis to the first 128 attacks.
 const completeLines = new WeakMap<ThemeNote[], ThemeNote[]>()

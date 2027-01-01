@@ -166,6 +166,66 @@ function continuousCycles(audio: AudioBuffer) {
     .filter((g) => g != null)
     .filter((g) => g.main.length >= 8)
 }
+// Sparse attacks in separate four-second excerpts can agree on an alias.
+// Cross-check the pulse on longer, continuous regions. A replacement needs
+// independent support from energy and high-frequency changes.
+export function verifyLongPulse(x: Float32Array, y: Float32Array, rate: number, current: number) {
+  const hop = Math.round(rate * 0.01)
+  const span = Math.min(2200, Math.floor(x.length / hop / 4))
+  if (span < 800) return current
+  const bands = [new Float64Array(4 * span), new Float64Array(4 * span)]
+  for (let k = 0; k < 4; k++) {
+    const start = Math.floor(((k + 0.5) * x.length) / 4 - (span * hop) / 2)
+    let last = 0
+    for (let i = 0; i < span; i++) {
+      let power = 0,
+        edge = 0
+      const at = start + i * hop
+      for (let j = at; j < at + hop; j += 3) {
+        const value = x[j] + y[j]
+        power += value * value
+        edge += (value - last) ** 2
+        last = value
+      }
+      bands[0][k * span + i] = Math.sqrt(power)
+      bands[1][k * span + i] = Math.sqrt(edge)
+    }
+  }
+  const best = bands.map((level) => {
+    let total = 0
+    for (let i = level.length - 1; i >= 0; i--) {
+      level[i] = i % span < 2 ? 0 : Math.max(0, level[i] - level[i - 2])
+      total += level[i] ** 2
+    }
+    const cache = new Map<number, number>()
+    function support(bpm: number) {
+      let score = 0
+      for (let beat = 1; beat <= 4; beat++) {
+        const lag = Math.round((60 * rate * beat) / (hop * bpm))
+        if (!cache.has(lag)) {
+          let sum = 0
+          for (let k = 0; k < 4; k++)
+            for (let i = k * span + lag; i < (k + 1) * span; i++) sum += level[i] * level[i - lag]
+          cache.set(lag, sum / Math.max(total, 1e-9))
+        }
+        score += cache.get(lag)!
+      }
+      return score / 4
+    }
+    const old = support(current)
+    let value = current,
+      score = old
+    for (let bpm = 55; bpm <= 180; bpm++) {
+      const next = support(bpm)
+      if (next > score) {
+        value = bpm
+        score = next
+      }
+    }
+    return score > 0.24 && score > old * 1.3 ? value : current
+  })
+  return best[0] === best[1] ? best[0] : current
+}
 // Align each subdivision to its two adjacent beats. This removes tempo drift
 // from timing residuals and keeps the stored profile independent of note order.
 function feelMap(groups: Hit[][], division: number, audio: AudioBuffer) {

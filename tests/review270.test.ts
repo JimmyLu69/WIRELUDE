@@ -82,6 +82,61 @@ for (const [brief, from, to, index, action] of cases)
       }
     }
   })
+test('Director rejects unresolved time boundaries and never broadens a local request', () => {
+  const p = fixture()
+  const strings = p.production!.timeline!.lanes[3]
+  for (const cmd of [
+    '结尾加一点留白，别动弦乐',
+    '开头的鼓更密',
+    '中段贝斯降低2dB',
+    '16 17秒开始的旋律不好听',
+    '在后半段让鼓留白',
+    'more space at the end',
+  ]) {
+    assert.throws(() => branchSet([], p, 0, 'Verify', 'Test', cmd), /时间范围|bar range/)
+  }
+  const [plan] = previewPlan(p, '最后四小节加一点留白，别动弦乐')
+  assert.deepEqual([plan.firstBar, plan.lastBar], [31, 34])
+  assert(plan.heldLanes?.includes(strings.id))
+  assert.equal(previewPlan(p, '把鼓去掉听听')[0].mixer?.kind, 'mute')
+})
+test('Director distinguishes room sends, native ambience and active room inserts', () => {
+  const p = fixture(),
+    l = p.production!.timeline!.lanes[3]
+  l.chain = [
+    { kind: 'equalizer', amount: 0.3 },
+    { kind: 'earlyRoom', amount: 0.45 },
+  ]
+  assert.throws(() => previewPlan(p, '弦乐的混响少一点'), /两处/)
+  assert.deepEqual(previewPlan(p, '弦乐的插入混响少一点')[0].setting, { room: 0.3375, slot: 1 })
+  assert.deepEqual(previewPlan(p, '弦乐的自带混响少一点')[0].setting, { room: 0.15 })
+  l.chain[1].bypass = true
+  assert.deepEqual(previewPlan(p, '弦乐的混响少一点')[0].setting, { room: 0.15 })
+})
+test('Rewrite checks the accompaniment under offbeat notes, including held tones', () => {
+  const p = fixture(),
+    lanes = p.production!.timeline!.lanes
+  const lead = lanes[2].clips[0],
+    pad = lanes[3].clips[0]
+  lead.localNotes = pad.localNotes = true
+  lead.notes = [64, 67, 72, 67, 64, 67, 72, 67].map((pitch, i) => ({
+    pitch,
+    step: 1 + 2 * i,
+    velocity: 0.7,
+    length: 1,
+  }))
+  pad.notes = [60, 64, 67].map((pitch) => ({ pitch, step: 0, velocity: 0.6, length: 16 }))
+  const result = branchSet([], validateProject(p), 0, 'Verify', 'Test', '重写第1小节的主旋律')
+  assert.equal(result.tree.length, 4)
+  for (const item of result.tree.slice(1)) {
+    const notes = item.project.production!.timeline!.lanes[2].clips[0].notes
+    assert.deepEqual(
+      notes.map((n) => n.step),
+      lead.notes.map((n) => n.step),
+    )
+    assert(notes.every((n) => pad.notes.every((p) => Math.abs(n.pitch - p.pitch) !== 1)))
+  }
+})
 test('Exact instrument, relative room, ambiguous matches, multiple slots and locks', () => {
   const p = fixture()
   const lanes = p.production!.timeline!.lanes

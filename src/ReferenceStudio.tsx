@@ -13,6 +13,7 @@ import {
 import { sampleSession, type SampleProgress } from './sample-stream.ts'
 import { refineReference, type Correction } from './reference-review.ts'
 import { leadIndex } from './reference-selection.ts'
+import { hasEvidence } from './reference-distance.ts'
 import { ReferenceImporter } from './reference-import.ts'
 import { meters, type Rhythm } from './reference-rhythm.ts'
 import { conductor } from './conductor.ts'
@@ -139,7 +140,16 @@ function Score({
           </span>
         ))}
       </div>
-      <small>{attempts.map((a) => controls[a.kind] + (a.kept ? ' ✓' : ' ×')).join(' · ')}</small>
+      <small>
+        {attempts
+          .map(
+            (a, i) =>
+              controls[a.kind] +
+              (a.kind === 'candidate' ? ' ' + (i + 2) + ' · ' + a.score : '') +
+              (a.kept ? ' ✓' : ' ×'),
+          )
+          .join(' · ')}
+      </small>
     </div>
   )
 }
@@ -475,14 +485,15 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
     [refs, pins, align],
   )
   const originals = sketches.map((s, i) => audits[i]?.original ?? s)
-  const comparable = useMemo(() => sketches.every((s) => leadIndex(s).exact.size > 0), [sketches])
+  const comparable = useMemo(
+    () => sketches.length > 0 && sketches.every((s) => leadIndex(s).exact.size > 0),
+    [sketches],
+  )
   const audioRefs = refs.filter(
     (r) => r.region !== 'saved' && (r.weight > 0 || Object.values(pins).includes(r.id)),
   )
   const guards = audioRefs.flatMap((r) =>
-    r.region !== 'saved' && r.guard && (r.guard.grid || r.guard.exact.size || r.guard.hooks.size)
-      ? [r.guard]
-      : [],
+    r.region !== 'saved' && r.guard && hasEvidence(r.guard) ? [r.guard] : [],
   )
   const style = raw?.rhythm
     ? {
@@ -1140,7 +1151,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                 {w('References checked for repeated phrases', '已比对相似乐句的参考曲')} · {guards.length}/
                 {audioRefs.length}
                 {' · '}
-                {guards.length && comparable
+                {guards.length === audioRefs.length && comparable
                   ? w('No match in the analyzed passages', '分析片段中未发现匹配')
                   : w('Too few clear notes to compare', '清晰音符不足，无法充分比对')}
               </small>
@@ -1228,6 +1239,10 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                                   guards,
                                 )
                                 if (!alive.current || !active.current || controller.signal.aborted) return
+                                if (guards.length < audioRefs.length) {
+                                  result.report.before.quality.independence = null
+                                  result.report.after.quality.independence = null
+                                }
                                 saveAudits((a) => ({ ...a, [i]: { original: s, ...result } }))
                                 show((list) => list.map((t, j) => (i === j ? result.best : t)))
                               } catch (e) {
