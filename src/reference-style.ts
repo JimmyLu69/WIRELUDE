@@ -208,7 +208,8 @@ export function describeReference(
   const fixed = duration <= 32 && rhythm.speed.every((v) => v === 1)
   if (fixed && bpm && duration >= 5 && confidence < 0.92) bpm = refinePulse(view, bpm)
   let disputed = false
-  let feel = bpm && fixed ? recoverFeel(view, bpm, rhythm) : rhythm
+  const subdivision = { mixed: false }
+  let feel = bpm && fixed ? recoverFeel(view, bpm, rhythm, subdivision) : rhythm
   if (duration > 32 && bpm && (feel.division === 1 || feel.certainty < 0.3)) {
     const verified = verifyLongPulse(
       x,
@@ -243,7 +244,7 @@ export function describeReference(
   // A loud downbeat can hide every other compound pulse. Require two stable
   // intermediate attacks per faster beat before accepting the doubled rate.
   if (bpm && bpm <= 80 && fixed && feel.certainty <= 0.31) {
-    const fast = recoverFeel(view, bpm * 2, { ...rhythm, accents: [0, 0, 0, 0], certainty: 0 })
+    const fast = recoverFeel(view, bpm * 2, { ...rhythm, accents: [0, 0, 0, 0], certainty: 0 }, subdivision)
     if (
       fast.feel &&
       fast.accents.some(Boolean) &&
@@ -269,6 +270,30 @@ export function describeReference(
     (!bpm || (duration <= 32 && duration * bpm >= 16 * 60 && feel.certainty < 0.24))
       ? harmonicPulse(x, y, sampleRate)
       : undefined
+  // A bass ostinato can mark every other beat. Check several phase
+  // offsets before borrowing its meter, keeping the full-band pulse.
+  if (
+    bassGrid &&
+    bpm &&
+    duration >= 15 &&
+    bassGrid.meter === '4/4' &&
+    Math.abs(bpm - 2 * bassGrid.bpm) <= 2 &&
+    bassGrid.confidence > 0.35
+  ) {
+    const pulse = bpm
+    const same = [0.25, 0.5, 0.75]
+      .map((t) => {
+        const offset = Math.round(sampleRate * t)
+        return harmonicPulse(x.subarray(offset), y.subarray(offset), sampleRate)
+      })
+      .filter((g) => g && g.meter === '4/4' && Math.abs(2 * g.bpm - pulse) <= 2 && g.confidence > 0.35)
+    if (same.length >= 2 && (feel.division !== 3 || feel.certainty < 0.24))
+      bassGrid = {
+        ...bassGrid,
+        bpm,
+        confidence: Math.max(bassGrid.confidence, ...same.map((g) => g!.confidence)),
+      }
+  }
   // Short clips can start between beats. Recheck the low-band grid at
   // independent offsets before accepting a competing 4:3 pulse.
   if (
@@ -337,7 +362,7 @@ export function describeReference(
       ...feel,
       meter: recovered.meter,
       certainty: recovered.confidence,
-      division: feel.division === 3 ? 3 : 2,
+      division: (feel.division ?? 1) > 1 ? feel.division : 2,
       alternative: null,
     }
   }
@@ -356,18 +381,24 @@ export function describeReference(
       feel = {
         ...feel,
         meter: votes[0].meter,
+        division: votes[0].division,
+        triplet: votes[0].triplet,
+        feel: votes[0].feel,
         certainty: votes.reduce((a, v) => a + v.certainty, 0) / 4,
         accents: votes[0].accents,
       }
     }
   }
   let reliability = recovered?.confidence ?? bound(disputed ? Math.min(0.6, confidence) : confidence)
+  // Where a triplet overlay competes with straight sixteenths, a short
+  // excerpt alone cannot distinguish alternating accents from compound time.
+  const contested = feel.meter === '6/8' && subdivision.mixed
   // A selection can be too short to distinguish a bar from a beat.
   // Borrow only the pulse and meter, never notes or the full-track guard.
   if (
     region !== 'whole' &&
     audio.duration >= 8 &&
-    feel.certainty < (audio.duration > 32 ? 0.24 : 0.28) &&
+    (contested || feel.certainty < (audio.duration > 32 ? 0.24 : 0.28)) &&
     !feel.manualMeter
   ) {
     const prior = whole ?? describeReference(audio).profile
@@ -385,11 +416,15 @@ export function describeReference(
         feel.division === 1 &&
         prior.rhythm.certainty > 0.3 &&
         Math.abs(shift - Math.log2(4 / 3)) < 0.065
+      const sharedGrid =
+        contested && prior.rhythm.meter === '4/4' && prior.rhythm.certainty > 0.24 && shift < 0.03
       if (
-        (!short ||
-          (prior.bpm * audio.duration >= 16 * 60 &&
-            prior.rhythm.certainty > 0.27 &&
-            prior.rhythm.certainty > feel.certainty + 0.05)) &&
+        (sharedGrid ||
+          (!contested &&
+            (!short ||
+              (prior.bpm * audio.duration >= 16 * 60 &&
+                prior.rhythm.certainty > 0.27 &&
+                prior.rhythm.certainty > feel.certainty + 0.05)))) &&
         (!bpm || alias || weakSubdivision || shift < 0.14) &&
         (feel.speed.every((v) => v === 1) || corroborated)
       ) {
@@ -399,6 +434,7 @@ export function describeReference(
         feel = {
           ...feel,
           speed: prior.rhythm.speed,
+          ...(sharedGrid ? { division: 4, triplet: 0, feel: prior.rhythm.feel } : {}),
           alternative: old && old !== bpm ? old : feel.alternative,
           ...(prior.rhythm.certainty > 0.24
             ? { meter: prior.rhythm.meter, certainty: prior.rhythm.certainty * 0.9 }
@@ -695,6 +731,23 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
   // Old files contain no meter or swing. An explicitly pinned v1 groove
   // should retain its straight grid even when another source adds v2 timbre.
   const timed = groove.list.filter((r) => r.profile.bpm != null)
+  // Hold a common pulse across small crossfader moves near a tie.
+  // Keep the weights intact for expression, feel, and tempo averaging.
+  if (align && !groove.pinned && timed.length > 1) {
+    const first = timed[0]
+    const contenders = timed.filter((r) => r.weight >= first.weight * 0.8)
+    if (
+      contenders.some((r) => Math.abs(Math.abs(Math.log2(r.profile.bpm! / first.profile.bpm!)) - 1) < 0.06)
+    ) {
+      const evidence = (p: Style) =>
+        p.confidence * 0.3 + (p.rhythm?.certainty ?? 0) * 0.25 - Math.abs(Math.log2(p.bpm! / 110))
+      const chosen = contenders.sort(
+        (a, b) => evidence(b.profile) - evidence(a.profile) || a.profile.bpm! - b.profile.bpm!,
+      )[0]
+      timed.splice(timed.indexOf(chosen), 1)
+      timed.unshift(chosen)
+    }
+  }
   const pulse: Rhythm | undefined =
     (groove.leader.rhythm?.manualMeter ? groove.leader.rhythm : undefined) ??
     timed.find((r) => (r.profile.rhythm?.certainty ?? 0) > 0.24)?.profile.rhythm ??
@@ -810,7 +863,8 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
       }
     }
     const auto = ensemble()
-    const band = sources.tone ? locked(tone) : auto?.parts
+    const singleTone = tone.pinned || (tone.list.length === 1 && refs.some((r) => r.weights?.tone != null))
+    const band = singleTone ? locked(tone) : auto?.parts
     const strongest = (role: 'drums' | 'bass', g: Group, score: (p: Style) => number) => {
       const selected = g.list.reduce((a, b) =>
         a.weight * score(a.profile) >= b.weight * score(b.profile) ? a : b,
@@ -826,7 +880,7 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
       : (auto || requested('bass')) && strongest('bass', bass, (p) => p.bass)
     const kit = drums.pinned
       ? locked(drums)
-      : (auto || requested('drums') || sources.tone) &&
+      : (auto || requested('drums') || singleTone) &&
         strongest('drums', drums, (p) => p.confidence * (p.detail?.palette.drums ?? 0))
     if (band || low || kit) {
       const parts = {

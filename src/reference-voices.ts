@@ -28,10 +28,59 @@ function keyEvidence(d: Details) {
     0.17 * bound((0.1 - decay) / 0.1) * bound((d.tone?.width ?? 0) * 1.3)
   )
 }
+// Evaluate the rhythm section separately from the pitched layers. Require
+// both sustained harmony and repeated attack evidence across the passage.
+// This prevents an isolated bright transient or a sub-heavy kick from
+// reclassifying all the parts in a recording.
+export function ensembleLayers(d: Details) {
+  const p = d.palette,
+    c = d.color,
+    b = d.backing
+  if (
+    !b?.length ||
+    !c ||
+    !d.phrasing ||
+    !d.tone ||
+    d.identity?.parts.lead ||
+    d.tone.sub < 0.1 ||
+    p.bass * c.lowPulse < 0.32 ||
+    p.synth < 0.46 ||
+    p.keys < 0.7 ||
+    p.sustain < 0.49 ||
+    d.harmony.seventh < 0.4
+  )
+    return
+  const avg = (fn: (v: NonNullable<typeof b>[number]) => number) =>
+    b.reduce((s, x) => s + fn(x), 0) / b.length
+  const bed = avg((x) => x.sustain ?? 0)
+  const layers = avg((x) => x.layers ?? 0)
+  const response = avg((x) => x.reply ?? 0)
+  if (layers < 0.48 || bed < 0.45 || response < 0.3) return
+  const articulation = avg((x) => x.hammer ?? 0)
+  const attack = 0.42 * c.brilliance + 0.32 * articulation + 0.26 * (d.expression?.separation ?? 0)
+  const held = 0.45 * bed + 0.3 * p.strings + 0.25 * (d.expression?.vibrato ?? 0)
+  const brass = c.brilliance * 0.5 + avg((x) => x.kit ?? 0) * 0.3 + avg((x) => x.reed ?? 0) * 0.2
+  const pitched = (attack > held || (c.brilliance > 0.55 && brass > 0.46)) && layers > 0.57
+  const lead: Voice = pitched ? (p.synth > 0.55 ? 'lead' : 'feltkeys') : held > 0.45 ? 'strings' : 'piano'
+  const pad: Voice =
+    attack > 0.43 || (pitched && brass > 0.5) ? 'guzheng' : lead === 'piano' ? 'strings' : 'feltkeys'
+  const answer: Voice = brass > 0.49 ? 'trumpet' : response > 0.38 ? 'harp' : 'winds'
+  return {
+    lead,
+    pad,
+    answer,
+    texture: pitched ? 'feltkeys' : 'winds',
+    bass: 'bass',
+    drums: 'membrane',
+    percussion: 'drums',
+  } as const
+}
 export function voiceFamily(detail: Details) {
   if (detail.identity?.family) return detail.identity.family
   const c = detail.color
   if (!c || !detail.phrasing) return
+  const layered = ensembleLayers(detail)
+  if (layered) return layered.lead === 'strings' ? 'bowed' : layered.lead === 'lead' ? 'chip' : 'keys'
   const { hollow, brilliance, lowPulse, decay } = c
   const { separation = 0, rake = 0, vibrato = 0, slide = 0 } = detail.expression ?? {}
   if (hollow > 0.34 && brilliance < 0.55) return 'chip'
@@ -254,5 +303,12 @@ export function chooseVoices(style: Style, detail: Details, direction: Direction
       }
     }
   }
+  // A dry pulse recording without chord or pitched-phrase evidence
+  // should not introduce a second sustained piano or pick noise.
+  if (!detail.phrasing && h.confidence < 0.16 && p.keys < 0.35 && p.drums > 0.5 && p.sustain < 0.35) {
+    voices.pad = p.guitar > 0.4 ? 'guitar' : 'modalKeys'
+    if (p.bass > 0.3) voices.bass = 'electricBass'
+  }
+  Object.assign(voices, ensembleLayers(detail))
   return Object.assign(voices, detail.identity?.parts)
 }

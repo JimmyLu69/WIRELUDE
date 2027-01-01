@@ -30,8 +30,36 @@ for (const folder of ['instruments', 'isolated']) {
   }
 }
 const manifest = sampleParts(target, read)
+// Native input and styles arrive with the document. Preserve file chooser
+// and drop events across both handoffs, even if modules are delayed.
+const assets = readdirSync(join(target, 'assets'))
+const main = assets.find((s) => /^main-.*\.js$/.test(s))
+if (!main) throw Error('Missing editor')
+const intake =
+  read('src/web-intake.html').toString() +
+  `<script>
+(()=>{
+ const card=document.querySelector('.wl-intake'),input=card.querySelector('input')
+ const q=window.wlEarly={picker:false,files:[],release(){
+   input.onclick=input.onchange=input.oncancel=card.ondrop=card.ondragover=null
+   delete window.wlEarly
+ }}
+ input.onclick=()=>{q.picker=true}
+ input.oncancel=()=>{q.picker=false}
+ input.onchange=()=>{q.picker=false;q.files.push([...input.files]);input.value=''}
+ card.ondragover=e=>e.preventDefault()
+ card.ondrop=e=>{e.preventDefault();q.files.push([...e.dataTransfer.files])}
+ performance.mark('wirelude-input-visible')
+})()
+</script>`
 const index = readFileSync(join(target, 'index.html'))
   .toString()
+  .replace('<div id="root"></div>', () => '<div id="root">' + intake + '</div>')
+  .replace(
+    /<link [^>]*href="\/?assets\/(index-[\w-]+\.css)"[^>]*>/,
+    (_, file) => '<style>' + readFileSync(join(target, 'assets', file), 'utf8') + '</style>',
+  )
+  .replace('</head>', '<link rel="modulepreload" fetchpriority="low" href="/assets/' + main + '"></head>')
   .replace(
     '<head>',
     '<head><script type="application/json" id="wl-languages">' +
@@ -81,6 +109,7 @@ const sources = [
   'scripts/web-worker.js',
   'scripts/web-bundle.mjs',
   'src/web-start.ts',
+  'src/web-intake.html',
   'src/web-start.css',
   'src/reference-early.ts',
   'src/codec-check.ts',

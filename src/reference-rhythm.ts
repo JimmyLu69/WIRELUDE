@@ -466,7 +466,12 @@ export function refinePulse(audio: AudioBuffer, bpm: number) {
 // Recover a quiet repeating subdivision when broadband note attacks obscure
 // the grid. Keep time and phase independent of the generated score. Require
 // reproducible peaks in multiple separate beats before reporting evidence.
-export function recoverFeel(audio: AudioBuffer, bpm: number, r: Rhythm): Rhythm {
+export function recoverFeel(
+  audio: AudioBuffer,
+  bpm: number,
+  r: Rhythm,
+  diagnostics?: { mixed: boolean },
+): Rhythm {
   if ((audio.duration * bpm) / 60 < 7 || r.accents.some(Boolean) || r.speed.some((v) => v !== 1)) return r
   const x = audio.getChannelData(0),
     y = audio.getChannelData(1)
@@ -524,11 +529,6 @@ export function recoverFeel(audio: AudioBuffer, bpm: number, r: Rhythm): Rhythm 
   // than two mutually supporting subdivisions.
   const halves = stable(weak) && mean(weak) > power * 0.11
   const swing = thirds || fourths ? 0.5 : halves ? Math.max(0.5, delay) : r.swing
-  const division = thirds ? 3 : fourths ? 4 : halves ? 2 : 1
-  const weights = Array.from({ length: 4 }, (_, i) =>
-    i >= division ? 0 : mean(bin(division === 2 && i ? swing : i / division)),
-  )
-  const normalize = (a: number[]) => a.map((v) => limit(v / Math.max(...a, 1e-9)))
   const accents = (n: number) => Array.from({ length: n }, (_, i) => mean(main.filter((_, j) => j % n === i)))
   const contrast = (n: number) => (cycles >= 3 * n ? (Math.max(...accents(n)) - power) / power : 0)
   const two = contrast(2),
@@ -540,7 +540,22 @@ export function recoverFeel(audio: AudioBuffer, bpm: number, r: Rhythm): Rhythm 
   const [a, b, c, d] = accents(4)
   const alternating =
     cycles >= 12 && (Math.min(a, c) > 1.08 * Math.max(b, d) || Math.min(b, d) > 1.08 * Math.max(a, c))
-  const paired = thirds && two > 0.13 && (two >= three || alternating)
+  // A straight backbeat can carry an independent triplet figure.
+  // Compare the cycle and its offbeats before declaring compound time.
+  const straight =
+    fourths &&
+    (four > two * 1.25 || (cycles >= 24 && four > 0.32 && four >= two && four >= three * 1.6)) &&
+    four > three &&
+    mean([mean(bin(0.25)), mean(bin(0.5)), mean(bin(0.75))]) >=
+      0.55 * mean([mean(bin(1 / 3)), mean(bin(2 / 3))])
+  if (diagnostics) diagnostics.mixed = thirds && fourths
+  const ternary = thirds && !straight
+  const division = ternary ? 3 : fourths ? 4 : halves ? 2 : 1
+  const weights = Array.from({ length: 4 }, (_, i) =>
+    i >= division ? 0 : mean(bin(division === 2 && i ? swing : i / division)),
+  )
+  const normalize = (a: number[]) => a.map((v) => limit(v / Math.max(...a, 1e-9)))
+  const paired = ternary && two > 0.13 && (two >= three || alternating)
   const meter = paired ? '6/8' : three > 0.18 && three > 1.24 * four ? '3/4' : '4/4'
   const evidence = paired ? (alternating ? Math.min(two * 2, four) : two) : meter === '3/4' ? three : four
   return {
@@ -548,7 +563,7 @@ export function recoverFeel(audio: AudioBuffer, bpm: number, r: Rhythm): Rhythm 
     division,
     accents: normalize(meter === '3/4' ? [...accents(3), accents(3)[0]] : accents(4)),
     swing,
-    triplet: +thirds,
+    triplet: +ternary,
     meter,
     certainty: Math.min(0.65, evidence * present(main)),
     feel: { offsets: [0, 0, 0, 0], weights: normalize(weights), bassDelay: r.feel?.bassDelay ?? 0 },
@@ -577,12 +592,23 @@ export function beatMap(audio: AudioBuffer, onsets: number[], spliced: boolean, 
     return grid(section)
   })
   const measured = local.filter((g) => g != null)
+  // One isolated octave error among stable windows is not a tempo ramp.
+  // Require support from the independent onset pulse. Two dissenting
+  // sections can be a real change and stay in the map.
+  const agreement = measured.filter((g) => fallback && Math.abs(g.bpm - fallback.bpm) <= 2)
+  const isolatedAlias =
+    spliced &&
+    fallback &&
+    agreement.length >= 1 &&
+    agreement.length === measured.length - 1 &&
+    measured.some((g) => Math.abs(Math.abs(Math.log2(g.bpm / fallback.bpm)) - 1) < 0.055)
   // Preserve sustained tempo changes. Short ambiguous bins default to the global grid.
   const variable =
+    !isolatedAlias &&
     !(grids.length === 1 && !spliced && grids[0].confidence > 0.86) &&
     measured.length >= 4 &&
     Math.max(...measured.map((g) => g.bpm)) / Math.min(...measured.map((g) => g.bpm)) > 1.06
-  const primary = variable ? measured : grids
+  const primary = isolatedAlias ? agreement : variable ? measured : grids
   const bpm = primary.length ? Math.round(mean(primary.map((g) => g.bpm))) : (fallback?.bpm ?? null)
   const confidence = primary.length ? mean(primary.map((g) => g.confidence)) : (fallback?.confidence ?? 0)
   const swing = primary.length ? mean(primary.map((g) => g.swing)) : 0.5

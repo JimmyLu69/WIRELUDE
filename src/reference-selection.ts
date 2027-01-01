@@ -465,6 +465,24 @@ function pulseSimilarity(a: CellNote[], b: CellNote[]) {
   const gates = mean(a.map((n, i) => Math.abs((n.length ?? 0) / sa - (b[i].length ?? 0) / sb)))
   return bound(1 - distance * 2.4 - 0.18 * gates - 0.16 * Math.abs(Math.log2(sa / sb)))
 }
+// A motif can retain its rhythm while moving key or changing one note.
+// Align one optional passing note, without permitting arbitrary warping.
+function motifFit(a: CellNote[], b: CellNote[]) {
+  if (a.length < b.length) [a, b] = [b, a]
+  let best = 0
+  const extra = a.length !== b.length
+  for (let skip = extra ? 0 : -1; skip < (extra ? a.length : 0); skip++) {
+    const line = extra ? a.filter((_, j) => j !== skip) : a
+    const offset = (i: number) => line[i].pitch - b[i].pitch
+    const shift = offset(0) === offset(1) ? offset(0) : offset(2)
+    let misses = 0
+    for (let j = 0; j < b.length && misses <= 1; j++) if (offset(j) !== shift) misses++
+    if (misses > 1 || (extra && misses)) continue
+    const fit = pulseSimilarity(line, b)
+    if (fit >= 0.8) best = Math.max(best, fit * (extra ? 0.83 : misses ? 0.76 : 1))
+  }
+  return best
+}
 export function phraseRepetition(events: CellNote[]) {
   if (events.length < 4) return 0
   // Track short cells across instruments and bar lines. A single return
@@ -477,7 +495,8 @@ export function phraseRepetition(events: CellNote[]) {
   const shapes = new Map<string, CellNote[][]>()
   const grids = new Map<number, CellNote[][]>()
   const cells = new Map<string, number>()
-  let short = 0
+  let short = 0,
+    long = 0
   const add = (id: string, weight: number, free: number) => {
     const prior = cells.get(id) ?? 0
     if (prior >= free) short += weight
@@ -492,6 +511,24 @@ export function phraseRepetition(events: CellNote[]) {
       if (matches.length >= Math.max(3, Math.ceil(byBar.size / 7))) short += 0.26
       similar.push(line)
       grids.set(line.length, similar)
+      // Count musical occurrences, independent of intervening rests.
+      // A first reprise is free and exact overlapping windows are shared
+      // with the longer detector below.
+      if (line.length >= 5 && line.length <= 13) {
+        let hits = 0,
+          best = 0
+        for (let length = Math.max(5, line.length - 1); length <= Math.min(13, line.length + 1); length++) {
+          for (const other of grids.get(length) ?? []) {
+            if (other === line || Math.min(other.length, line.length) > 12) continue
+            const fit = motifFit(line, other)
+            if (fit) {
+              hits++
+              best = Math.max(best, fit)
+            }
+          }
+        }
+        if (hits >= 2) long += best
+      }
       if (line.length <= 4) {
         const contour = line.map((n) => n.pitch - line[0].pitch).join(',')
         const family = shapes.get(contour) ?? []
@@ -530,14 +567,20 @@ export function phraseRepetition(events: CellNote[]) {
       .join(',')
     const prior = counts.get(key) ?? []
     let seen = 0,
+      lastBar = -1,
       closest = 0
     for (let j = prior.length - 1; j >= 0; j--) {
       const candidate = prior[j]
+      // One bar can supply several overlapping matches. Assign at most
+      // one reprise to that occurrence of the phrase.
+      if (candidate[0].bar === line[0].bar && byBar.size > 1) continue
+      if (candidate[0].bar === lastBar) continue
       const error = mean(
         line.slice(1).map((n, k) => Math.abs(n.at - line[k].at - (candidate[k + 1].at - candidate[k].at))),
       )
       const fit = pulseSimilarity(line, candidate) * bound(1 - Math.max(0, error - 0.22) * 1.45)
       if (fit >= 0.63) {
+        lastBar = candidate[0].bar
         seen++
         closest = Math.max(closest, fit)
       }
@@ -548,7 +591,10 @@ export function phraseRepetition(events: CellNote[]) {
     if (seen) repeats += (seen === 1 ? 0.25 : 1) * closest
     if (line.slice(2).every((n, j) => n.pitch === line[j].pitch)) loops++
   }
-  return bound((repeats + loops) / Math.max(1, events.length - 4) + short / Math.max(1, byBar.size))
+  return bound(
+    Math.max((repeats + loops) / Math.max(1, events.length - 4), long / Math.max(1, byBar.size)) +
+      short / Math.max(1, byBar.size),
+  )
 }
 // Score internal relationships only. Compare interval motion, never
 // reference pitches. A literal loop earns recall but no variation credit.

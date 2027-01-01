@@ -546,6 +546,11 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
   const compound = style?.rhythm?.meter === '6/8'
   const bpm = Math.min(compound ? 160 : 200, offset ?? (style ? tempo(style) : 100))
   const alternate = style?.rhythm?.alternative
+  const estimate = Array.from({ length: bars }, (_, i) => {
+    const ratio = style?.rhythm?.speed[Math.floor((i * 8) / bars)] ?? 1
+    const quarter = Math.max(40, Math.min(240, Math.round(bpm * ratio * (compound ? 1.5 : 1))))
+    return ((compound || style?.rhythm?.meter === '3/4' ? 3 : 4) * 60) / quarter
+  }).reduce((a, b) => a + b, 0)
   const titles = sketches.map(
     (s) =>
       [w('Balanced', '均衡'), w('Stripped back', '留白'), w('More drive', '推进')][
@@ -925,31 +930,27 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                 )}
                 <div className="ref-row">
                   <Wave levels={r.levels} />
-                  {refs.length > 1 && (
-                    <label>
-                      {w('Weight', '权重')}
-                      <input
-                        type="range"
-                        disabled={busy}
-                        min="0"
-                        max="100"
-                        step="5"
-                        value={r.weight}
-                        aria-label={w('Weight', '权重') + ' ' + r.name}
-                        onChange={(e) => {
-                          reset()
-                          const weight = +e.currentTarget.value
-                          setRefs(refs.map((x) => (x === r ? { ...r, weight } : x)))
-                        }}
-                      />
-                      <output>
-                        {Math.round(
-                          (100 * r.weight) / (refs.reduce((sum, item) => sum + item.weight, 0) || 1),
-                        )}
-                        %
-                      </output>
-                    </label>
-                  )}
+                  <label>
+                    {w('Weight', '权重')}
+                    <input
+                      type="range"
+                      disabled={busy}
+                      min="0"
+                      max="100"
+                      step="5"
+                      value={r.weight}
+                      aria-label={w('Weight', '权重') + ' ' + r.name}
+                      onChange={(e) => {
+                        reset()
+                        const weight = +e.currentTarget.value
+                        setRefs(refs.map((x) => (x === r ? { ...r, weight } : x)))
+                      }}
+                    />
+                    <output>
+                      {Math.round((100 * r.weight) / (refs.reduce((sum, item) => sum + item.weight, 0) || 1))}
+                      %
+                    </output>
+                  </label>
                 </div>
                 <div className="ref-tags">
                   {qualities(r.profile).map((s) => (
@@ -1127,9 +1128,8 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                           }}
                         >
                           <option value="">
-                            {w('Estimated', '估计')} ·{' '}
-                            {(raw?.rhythm?.certainty ?? 0) > 0.24 ? raw?.rhythm?.meter : '—'} ·{' '}
-                            {Math.round((raw?.rhythm?.certainty ?? 0) * 100)}%
+                            {w('Estimated', '估计')} · {(raw?.rhythm?.certainty ?? 0) <= 0.24 ? '≈ ' : ''}
+                            {raw?.rhythm?.meter} · {Math.round((raw?.rhythm?.certainty ?? 0) * 100)}%
                           </option>
                           {meters.map((m) => (
                             <option key={m}>{m}</option>
@@ -1179,6 +1179,10 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                         </option>
                       ))}
                     </select>
+                    <small data-reference-clock>
+                      {style.rhythm?.meter ?? '4/4'} · {compound ? '♩.' : '♩'} = {bpm} · ≈{' '}
+                      {estimate.toFixed(1)} s
+                    </small>
                     <small>
                       {bars === 8
                         ? w('Theme', '主题')
@@ -1187,6 +1191,14 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                           : w('Theme · variation · bridge · return', '主题 · 变奏 · 桥段 · 再现')}
                     </small>
                   </div>
+                  {style.detail?.identity?.players?.length ? (
+                    <small className="ref-phrasing">
+                      {w('Lead', '主音')} · {w('Weight', '权重')} ·{' '}
+                      {style.detail.identity.players
+                        .map((v) => w(...instruments[v.voice]) + ' ' + Math.round(v.share * 1000) / 10 + '%')
+                        .join(' · ')}
+                    </small>
+                  ) : null}
                   {style.detail?.phrasing && (
                     <small className="ref-phrasing">
                       {w('Phrases', '乐句')} · {w('Short-note tendency', '短音倾向')}{' '}
@@ -1390,7 +1402,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                       {s.instruments.length} {w('lanes', '轨')} ·{' '}
                       {s.instruments.map((id) => w(...instruments[id])).join(' · ')}
                     </small>
-                    {players.length > 1 && (
+                    {players.length > 0 && (
                       <small>
                         {w('Lead', '主音')} ·{' '}
                         {players

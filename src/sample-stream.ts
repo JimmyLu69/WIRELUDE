@@ -58,7 +58,14 @@ function acquire(signal: AbortSignal, onset: number) {
 }
 type Manifest = Record<
   string,
-  { hash: string; zones: [number, number, number][]; head?: number; attacks?: number[] }
+  {
+    hash: string
+    zones: [number, number, number][]
+    head?: number
+    attacks?: number[]
+    mid?: number
+    bodies?: number[]
+  }
 >
 let manifest: Manifest | undefined
 export function hasTakes(id?: string) {
@@ -118,7 +125,7 @@ export function sharedDecode<K, T>(load: (key: K, session: SampleSession) => Pro
 }
 const take = sharedDecode((key: string, session) => {
   const [id, slot, short] = key.split('/')
-  return decodeTake(id, Number(slot), session, !!short)
+  return decodeTake(id, Number(slot), session, short)
 })
 export function loadTake(id: string, slot: number, session: SampleSession, onset = 0, seconds = Infinity) {
   const times = (session.onsets ??= new Map())
@@ -126,20 +133,27 @@ export function loadTake(id: string, slot: number, session: SampleSession, onset
   times.set(key, Math.min(times.get(key) ?? Infinity, onset))
   const bank = manifest![id]
   const early = session.attacks && seconds * 44100 <= (bank.head ?? 0) && (bank.attacks?.[slot] ?? -1) >= 0
-  return take(early ? key + '/a' : key, session)
+  const body = session.attacks && seconds * 44100 <= (bank.mid ?? 0) && (bank.bodies?.[slot] ?? -1) >= 0
+  return take(early ? key + '/a' : body ? key + '/m' : key, session)
 }
 async function decodeTake(
   id: string,
   slot: number,
   session: SampleSession,
-  short = false,
+  stage = '',
 ): Promise<AudioBuffer> {
   session.signal?.throwIfAborted()
-  const { hash, zones, head, attacks } = manifest![id]
+  const { hash, zones, head, attacks, mid, bodies } = manifest![id]
   const path = '/takes/' + hash + '/' + id + '-' + slot
   const full = path + '.ogg'
-  if (short && pcm.has(full)) short = false
-  const url = short ? path + '-a2.ogg' : full
+  const middle = path + '-m3.ogg',
+    startUrl = path + '-a2.ogg'
+  // Midpoints are assembled locally. On a seek without an attack,
+  // use the complete original, which can also satisfy shorter requests.
+  if (pcm.has(full)) stage = ''
+  else if (stage && pcm.has(middle)) stage = 'm'
+  else if (stage === 'm' && !pcm.has(startUrl)) stage = ''
+  const url = stage === 'a' ? startUrl : stage === 'm' ? middle : full
   const hit = pcm.get(url)
   if (hit) {
     session.progress.cacheHits++
@@ -147,21 +161,23 @@ async function decodeTake(
     pcm.set(url, hit)
     return hit
   }
-  const [start, length] = short ? [attacks![slot], head!] : zones[slot]
-  const prefix = short ? undefined : pcm.get(path + '-a2.ogg')
+  const [start, length] =
+    stage === 'a' ? [attacks![slot], head!] : stage === 'm' ? [bodies![slot], mid!] : zones[slot]
+  const held = !stage && pcm.has(middle)
+  const prefix = stage === 'a' ? undefined : pcm.get(held ? middle : startUrl)
   const attack = prefix && packed.get(prefix)
   const onset = session.onsets?.get(id + '/' + slot)
   const readFull = () => requestSample(full, session, onset)
   const request = attack
-    ? requestSample(path + '-r2.bin', session, onset)
+    ? requestSample(path + (held ? '-mf3.bin' : stage === 'm' ? '-am3.bin' : '-r2.bin'), session, onset)
         .then((data) => completeTake(attack, data))
         .catch((e) => {
-          if (e instanceof MissingTake) return readFull()
+          if (e instanceof MissingTake) return stage ? null : readFull()
           throw e
         })
     : requestSample(url, session, onset)
   const bytes = await request.catch((e) => {
-    if (short && e instanceof MissingTake) return null
+    if (stage && e instanceof MissingTake) return null
     throw e
   })
   if (!bytes) return decodeTake(id, slot, session)
@@ -185,14 +201,14 @@ async function decodeTake(
     buffer.getChannelData(c).set(decoded.getChannelData(c).subarray(start, start + length))
   if (!pcm.has(url)) {
     pcm.set(url, buffer)
-    if (short) packed.set(buffer, bytes)
+    if (stage) packed.set(buffer, bytes)
     size += length * 8
     while (size > 96 * 1024 ** 2 && pcm.size) {
       const key = pcm.keys().next().value!
       size -= pcm.get(key)!.length * 8
       pcm.delete(key)
     }
-    if (typeof caches !== 'undefined') persist(url, bytes)
+    if (typeof caches !== 'undefined' && stage !== 'm') persist(url, bytes)
   }
   return buffer
 }

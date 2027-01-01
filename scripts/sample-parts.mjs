@@ -156,17 +156,34 @@ export function sampleParts(target, read) {
       writeFileSync(join(dir, id + '-' + slot + '.ogg'), data)
     })
     const head = id === 'upright' ? 66150 : 61740
+    const attacks = []
     const starts = split(
       bank,
       zones.map(([start, length]) => [start, Math.min(length, head + 2048)]),
       (slot, data) => {
         if (zones[slot][1] > head + 4096) {
+          attacks[slot] = data
           writeFileSync(join(dir, id + '-' + slot + '-a2.ogg'), data)
           writeFileSync(join(dir, id + '-' + slot + '-r2.bin'), remainder(full[slot], data))
         }
       },
     )
+    // A held chord often needs only the first part of the release.
+    // Each stage reuses all complete packets already received.
+    const mid = 119070
+    const bodies = ['upright', 'feltkeys', 'pickedbass', 'doublebass', 'archtop'].includes(id)
+      ? split(
+          bank,
+          zones.map(([start, n]) => [start, Math.min(n, mid + 2048)]),
+          (slot, data) => {
+            if (!attacks[slot] || zones[slot][1] <= mid + 4096) return
+            writeFileSync(join(dir, id + '-' + slot + '-am3.bin'), remainder(data, attacks[slot]))
+            writeFileSync(join(dir, id + '-' + slot + '-mf3.bin'), remainder(full[slot], data))
+          },
+        ).map(([offset], slot) => (attacks[slot] && zones[slot][1] > mid + 4096 ? offset : -1))
+      : undefined
     manifest[id] = {
+      ...(bodies?.some((x) => x >= 0) ? { mid, bodies } : {}),
       hash,
       zones: zonesFull,
       head,

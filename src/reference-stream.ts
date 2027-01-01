@@ -121,10 +121,39 @@ export async function streamPreview(
   // Only rendered original-instrument audio counts towards this reserve.
   const primed: AudioBuffer[] = []
   if (mode === 'full') {
-    const { loadEnd, retries } = samples.progress
-    const target = retries || loadEnd > 2400 ? 6.5 : loadEnd > 1450 ? 3.7 : loadEnd > 650 ? 2 : 0
+    // Estimate the next deadline from actual transfer time and the
+    // volume of newly requested zones. Do not reduce reserve on a retry.
+    // Give late arrivals their own deadline on every play, including replay. Limit
+    // this to the first 30 seconds and keep the same preroll and overlap.
+    for (let i = 3; i < windows.length; i++) {
+      const w = windows[i]
+      if (w.start >= rate * 30 || w.frames < rate * 5) continue
+      const enter = w.start + Math.round(rate * 3.1)
+      windows.splice(
+        i,
+        1,
+        { ...w, frames: enter - w.start + Math.round(rate * seam) },
+        { start: enter, warm: Math.min(enter, Math.round(rate * 2.5)), frames: w.start + w.frames - enter },
+      )
+    }
+    let peakLoad = 0
+    const reserve = () => {
+      const { loadEnd, retries, bytes } = samples.progress
+      const transfer = loadEnd / 1000
+      if (!retries && (transfer < 0.6 || !bytes)) return 0
+      // Measure new recording bytes per playable second, including all
+      // velocity layers. Reserve the longest observed download burst if
+      // the connection cannot keep up with that score in real time.
+      const perByte = transfer / Math.max(bytes, 1)
+      peakLoad = Math.max(peakLoad, Math.min(transfer, (transfer / Math.max(1, ahead)) * 4))
+      const dense = transfer > ahead * 1.5 && transfer > 4
+      return Math.max(
+        retries ? 6.5 : 0,
+        Math.min(18, dense ? peakLoad + 1 : Math.min(5.5, Math.max(1.65, perByte * 125000 + 0.38))),
+      )
+    }
     let ahead = opening.duration
-    while (ahead < target) {
+    while (ahead < reserve()) {
       const chunk = await next()
       if (!chunk) break
       primed.push(chunk)
@@ -132,14 +161,30 @@ export async function streamPreview(
     }
   }
   samples.notify = undefined
+  // While the audio thread drains the scheduled clips, fetch the next
+  // window in parallel. Only one extra window is retained and speculative
+  // work begins after the listener actually requests the continuation.
+  let queued: ReturnType<typeof next> | undefined
+  const advance = async () => {
+    signal.throwIfAborted()
+    if (mode !== 'full') return next()
+    let chunk = primed.shift()
+    if (!chunk) {
+      const pending = queued
+      queued = undefined
+      chunk = await (pending ?? next())
+    }
+    if (chunk && !queued && cursor < windows.length) {
+      queued = next()
+      void queued.catch(() => {})
+    }
+    return chunk
+  }
   return {
     opening,
     continuation: {
       abort: () => controller.abort(),
-      next: async () => {
-        signal.throwIfAborted()
-        return primed.shift() ?? next()
-      },
+      next: advance,
       overlap: seam,
     } satisfies Continuation,
   }

@@ -7,14 +7,7 @@ import './web-start.css'
 // Keep the drop target active during the editor download. Files selected
 // here enter the same analysis worker and the same session as later imports.
 const root = document.getElementById('root')!
-const card = document.createElement('main')
-card.className = 'wl-intake'
-card.innerHTML = `<header><img src="/mark.svg" alt="">WIRELUDE <progress></progress><span data-word="Loading"></span></header>
-<section><h1 data-word="Create from references"></h1><p data-word="Blend up to six tracks and try three editable arrangements of 8, 16 or 32 bars."></p>
-<label><input type="file" multiple accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac,.aac,.json"><svg viewBox="0 0 120 46" aria-hidden="true"></svg>
-<b data-word="Drop audio or a saved style here"></b><small data-word="1–6 files · WAV, MP3 and other browser audio · 3 s to 10 min · up to 100 MiB each"></small></label>
-<div class="wl-queue"></div><p role="alert"></p><footer data-word="Audio stays in this browser"></footer></section>`
-root.append(card)
+const card = root.querySelector<HTMLElement>('.wl-intake')!
 const localize = () =>
   card
     .querySelectorAll<HTMLElement>('[data-word]')
@@ -78,7 +71,7 @@ function measure(file: File, row: HTMLElement) {
     } else row.textContent = file.name.toLowerCase().endsWith('.json') ? '' : '—'
   })
 }
-function accept(list: FileList | null) {
+function accept(list: FileList | File[] | null) {
   if (!list?.length) return
   error.textContent = ''
   for (const f of list) {
@@ -133,6 +126,9 @@ function accept(list: FileList | null) {
   }
   if (intake.files.length && location.hash !== '#reference') location.hash = 'reference'
 }
+const early = (window as Window & { wlEarly?: { picker: boolean; files: File[][]; release: () => void } })
+  .wlEarly
+early?.release()
 input.onchange = () => {
   accept(input.files)
   input.value = ''
@@ -146,7 +142,7 @@ card.ondrop = (e) => {
 }
 // Keep an open native file chooser alive until the browser has delivered its change event.
 let chosen: Promise<void> | undefined
-input.onclick = () => {
+function awaitPicker() {
   chosen = new Promise((resolve) => {
     const onFocus = () => setTimeout(finish, 600)
     const finish = () => {
@@ -160,6 +156,15 @@ input.onclick = () => {
     input.addEventListener('cancel', finish)
   })
 }
+// Adopt selections made while the module was still in transit.
+for (const files of early?.files ?? []) accept(files)
+if (input.files?.length) {
+  accept(input.files)
+  input.value = ''
+}
+if (early?.picker) awaitPicker()
+input.onclick = awaitPicker
+performance.mark('wirelude-intake-ready')
 function failed() {
   card.querySelector('progress')?.remove()
   const retry = document.createElement('button')
@@ -167,13 +172,10 @@ function failed() {
   retry.onclick = () => location.reload()
   error.replaceChildren(retry)
 }
-requestAnimationFrame(() =>
-  requestAnimationFrame(() => {
-    void import('./main.tsx').catch(failed)
-  }),
-)
+void import('./main.tsx').catch(failed)
 intake.ready = async () => {
   if (chosen) await chosen
+  performance.mark('wirelude-editor-ready')
   for (const p of previews) stop(p)
   intake.ready = undefined
 }

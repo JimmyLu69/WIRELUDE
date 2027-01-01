@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## [2.10.0] - 2027-01-02
+
+**Reference Studio · Mixed ensembles and steadier timing** · [Try it](https://wirelude.vercel.app/#reference) · [Release guide](docs/2.10.0.md) · [中文指南](docs/reference-studio.md)
+
+- Keep a straight four-beat pulse under triplet figures and reject isolated half-speed estimates. Both June and Crossplay now produce 32-second, 16-bar scores in 4/4 at 120 BPM across all three directions.
+- Resolve melody, backing and response separately from electronic bass. A sole instrument contributor now agrees with a direct pin. Stabilize close half/double tempo blends and use one-bar handoffs when short arrangements need more players.
+- Recover a single zero-weight source, show the chosen meter and estimated duration, and flag repeated five-to-twelve-note motifs across key changes, decorations and rests.
+- Select files before the editor bundle arrives. Reuse original recording packets through attacks, sustains and releases. On a local 0.35 Mbps link, two test pulses reached full quality in 7.58 s. The dense three-recording mix took 36.14 s. Both scheduled the first 30 seconds without gaps.
+- Eight development recordings passed 88 timing and arrangement checks and 56 joint instrument and timing checks. These figures describe the labelled fixtures. Listening remains necessary.
+
 ## [2.9.9] - 2027-01-01
 
 **Reference Studio · Faster first sound and ensemble writing** · [Open the studio](https://wirelude.vercel.app/#reference) · [Measurements and limits](docs/2.9.9.md) · [中文指南](docs/reference-studio.md)

@@ -18,6 +18,7 @@ const bundle = await build({
  import { describeReference, planar, blendReferences } from './src/reference-style.ts'
  import { voiceFamily, chooseVoices, leadOptions, backingOptions, sectionalVoice } from './src/reference-voices.ts'
  import { referenceSketch } from './src/reference-sketch.ts'
+ import { conductor } from './src/conductor.ts'
  import { demoProject } from './src/demo.ts'
  import { applyEdits } from './src/core.ts'
  window.audit=async()=>{
@@ -34,12 +35,18 @@ const bundle = await build({
     const measurement=data?describeReference(planar(data,24000)):test==='whole'?whole:describeReference(audio,test,whole.profile)
     const p=blendReferences([{...measurement,id:'local',name:'local',weight:1}])
     const v=chooseVoices(p,p.detail,'balanced',p.rhythm)
-    const sketch=referenceSketch(p,296,'balanced',16)
-    const project=applyEdits(demoProject(),sketch.edits)
+    const clocks=(test==='whole'?['balanced','sparse','driving']:['balanced']).map(direction=>{
+      const sketch=referenceSketch(p,296,direction,16)
+      const project=applyEdits(demoProject(),sketch.edits)
+      const song=project.production.timeline,c=conductor(song,project.bpm),m=c.markers[0]
+      return {direction, duration:c.duration, meter:m.beats+'/'+m.unit, quarter:m.bpm,
+          lead:song.lanes.filter(l=>l.musicalRole==='melody').map(l=>l.source),
+          same:sketch.bpm===project.bpm}
+    })
     return {test,bpm:p.bpm, meter:p.rhythm.certainty>0.24?p.rhythm.meter:null,confidence:p.confidence, family:voiceFamily(p.detail)??null,
        lead:leadOptions(p,v.lead), backing:backingOptions(p,v.pad),answer:[v.answer],bass:v.bass,drums:v.drums,
        handoffs:Array.from({length:4},(_,k)=>sectionalVoice(p.detail,2*k)??null),
-       tempoConsistent:sketch.bpm===project.bpm}
+       clocks,tempoConsistent:clocks.every(c=>c.same)}
   })
  }`,
   },
@@ -71,6 +78,13 @@ try {
     const checks = measurements.map((m) => {
       const pulse = r.bpm == null || (m.bpm != null && Math.abs(m.bpm - r.bpm) <= 2)
       const meter = r.meter == null || m.meter === r.meter
+      const seconds =
+        r.bpm && r.meter ? ((r.meter === '6/8' ? 2 : r.meter === '3/4' ? 3 : 4) * 16 * 60) / r.bpm : null
+      const arranged = m.clocks.every(
+        (c) =>
+          (!r.meter || c.meter === r.meter) &&
+          (!seconds || Math.abs(c.duration - seconds) / seconds <= Math.max(0.02, 2 / r.bpm)),
+      )
       const family = !r.family || m.family === r.family
       const role = (key) => (r[key]?.length ? r[key].includes(m[key][0]) : null)
       return {
@@ -81,7 +95,8 @@ try {
         lead1: role('lead'),
         backing1: role('backing'),
         answer1: role('answer'),
-        pass: pulse && meter && family && m.tempoConsistent,
+        arranged,
+        pass: pulse && meter && family && m.tempoConsistent && arranged,
       }
     })
     const top = (role, n) =>
@@ -112,6 +127,7 @@ const count = (a) => ({ hits: a.filter(Boolean).length, total: a.filter((v) => v
 const summary = Object.fromEntries(
   ['lead1', 'lead2', 'backing1', 'backing2', 'answer1'].map((k) => [k, count(results.map((r) => r[k]))]),
 )
+summary.arranged = count(results.filter((r) => r.stable).flatMap((r) => r.checks.map((m) => m.arranged)))
 summary.fixed = count(results.filter((r) => r.stable).flatMap((r) => r.checks.map((x) => x.pass)))
 const perturbations = results
   .filter((r) => r.stable)
@@ -124,7 +140,9 @@ for (const k of ['lead1', 'backing1', 'answer1', 'pulse', 'meterOK', 'familyOK']
   summary['variants_' + k] = count(perturbations.map((m) => m[k]))
 summary.combined = count(
   perturbations.map((m) =>
-    m.lead1 == null || m.backing1 == null ? null : m.lead1 && m.backing1 && m.pulse && m.meterOK,
+    m.lead1 == null || m.backing1 == null
+      ? null
+      : m.lead1 && m.backing1 && m.pulse && m.meterOK && m.arranged,
   ),
 )
 console.log(summary)

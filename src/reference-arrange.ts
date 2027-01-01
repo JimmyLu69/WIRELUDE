@@ -171,13 +171,14 @@ export function arrange(
   const id = detail.identity
   const partner = id?.inferred && id.duet !== voices.lead ? id.duet : undefined
   const share = partner ? (id?.support ?? 0) : 0
-  const pairs = bars / 2
+  const players = id?.inferred && id.players?.some((x) => x.voice === voices.lead) ? id.players : undefined
+  const seatBars = players && players.length > bars / 2 ? 1 : 2
+  const pairs = bars / seatBars
   const priority = (v: Lane['source']) => (v === 'piano' ? '0' : v === 'lead' ? 'z' : v)
   const first = partner && priority(partner) < priority(voices.lead)
   const quota = Math.round((first ? share : 1 - share) * pairs)
   // A saved v2.9.8 duet retains its original order. New blends distribute
   // whole phrases among all distinct colors using largest remainders.
-  const players = id?.inferred && id.players?.some((x) => x.voice === voices.lead) ? id.players : undefined
   const order: Lane['source'][] = []
   if (players) {
     const seats = players
@@ -194,7 +195,7 @@ export function arrange(
     // Carry a phrase across an unbroken passage, prefer a new player at
     // a change in texture. Reprise and answer positions use different timbres.
     for (let i = 0; i < pairs; i++) {
-      const bar = i * 2,
+      const bar = i * seatBars,
         bin = Math.floor((bar * 8) / bars),
         span = spanAt(bar)
       const part = span ?? form[bin],
@@ -223,7 +224,7 @@ export function arrange(
       order.push(next.voice)
     }
   }
-  const guest = (bar: number) => order[Math.floor(bar / 2)]
+  const guest = (bar: number) => order[Math.floor(bar / seatBars)]
   const partnerCarries = (bar: number) => {
     if (order.length) return guest(bar) === partner
     let x = Math.floor(bar / 2),

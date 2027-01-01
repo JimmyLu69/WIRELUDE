@@ -5,6 +5,7 @@ import { demoProject } from '../src/demo.ts'
 import { melodyParts } from '../src/reference-review.ts'
 import { playedPattern, sourceNotes } from '../src/production.ts'
 import {
+  automatic,
   referenceBlend,
   unassigned,
   describeReference,
@@ -14,7 +15,7 @@ import {
 } from '../src/reference-style.ts'
 import { requestSample, MissingTake, sharedDecode, sampleSession } from '../src/sample-stream.ts'
 import { previewScore, previewWindows, seam } from '../src/reference-stream.ts'
-import { leadOptions, sectionalVoice } from '../src/reference-voices.ts'
+import { chooseVoices, leadOptions, sectionalVoice } from '../src/reference-voices.ts'
 import { harmonicPulse } from '../src/reference-rhythm.ts'
 import { voiceFamily, unmetered } from '../src/reference-arrange.ts'
 import { writing, phraseRepetition } from '../src/reference-selection.ts'
@@ -101,6 +102,89 @@ function band() {
   Object.assign(k.color!, { brilliance: 0.31, lowPulse: 0.29 })
   return [synth, keys, bow]
 }
+test('A bass-heavy ensemble keeps independent lead, backing and reply evidence', () => {
+  const [s] = band(),
+    p = s.profile,
+    d = p.detail!
+  for (const b of d.backing!) Object.assign(b, { reply: 0.52, hammer: 0.42, sustain: 0.6, layers: 0.58 })
+  d.color!.brilliance = 0.34
+  const v = () => chooseVoices(p, d, 'balanced', p.rhythm!)
+  assert.deepEqual([v().lead, v().pad, v().answer, v().bass], ['strings', 'feltkeys', 'harp', 'bass'])
+  Object.assign(d.expression!, { vibrato: 0, separation: 0.28 })
+  d.color!.brilliance = 0.65
+  for (const b of d.backing!) Object.assign(b, { layers: 0.76, kit: 0.73, hammer: 0.72 })
+  assert.deepEqual([v().lead, v().pad, v().answer, v().bass], ['lead', 'guzheng', 'trumpet', 'bass'])
+  for (const b of d.backing!) b.sustain = 0.25
+  assert.deepEqual([v().lead, v().pad], ['lead', 'pad'])
+})
+test('A unique tone source makes the same choices as a pin despite competing phrasing', () => {
+  for (const a of band())
+    for (const b of band()) {
+      if (a.id === b.id) continue
+      a.weight = 100
+      b.weight = 5
+      a.weights = { tone: 0 }
+      b.weights = { tone: 100 }
+      const roles = (p: typeof base) => chooseVoices(p, p.detail!, 'balanced', p.rhythm!)
+      assert.deepEqual(
+        roles(blendReferences([a, b])),
+        roles(blendReferences([a, b], { ...automatic, tone: b.id })),
+      )
+    }
+})
+test('A close octave contest holds pulse, meter and duration through five-point moves', () => {
+  const [a, b] = band()
+  a.profile.bpm = 90
+  b.profile.bpm = 180
+  Object.assign(a.profile.rhythm!, { meter: '3/4', certainty: 0.55 })
+  Object.assign(b.profile.rhythm!, { meter: '4/4', certainty: 0.52 })
+  for (const w of [45, 50, 55]) {
+    a.weight = w
+    b.weight = 100 - w
+    for (const order of [
+      [a, b],
+      [b, a],
+    ]) {
+      const p = blendReferences(order)
+      assert.equal(p.bpm, 90)
+      assert.equal(p.rhythm!.alternative, 180)
+      assert.equal(p.rhythm!.meter, '3/4')
+      const project = applyEdits(demoProject(), referenceSketch(p, 296, 'balanced', 16).edits)
+      const windows = previewWindows(project)
+      assert.equal(windows.at(-1)!.start + windows.at(-1)!.frames, 32 * 48000)
+      assert.equal(blendReferences(order, { ...automatic, groove: b.id }).bpm, 180)
+    }
+  }
+})
+test('Motifs retain recurrence after edits, ornaments and empty bars without punishing a first reprise', () => {
+  for (let n = 5; n <= 12; n++) {
+    function cell(mode: string, times = 8) {
+      return phraseRepetition(
+        Array.from({ length: times }, (_, s) => {
+          const bar = mode === 'space' ? s * 3 : s
+          const notes = Array.from({ length: n }, (_, i) => ({
+            bar,
+            at: bar * 16 + i,
+            pitch:
+              60 +
+              ((i * 5) % 8) +
+              s +
+              (mode === 'edit' && i === 2 ? s : mode === 'random' ? (i * s * 7 + s * 13) % 11 : 0),
+            length: 0.71,
+          }))
+          if (mode === 'grace' && s % 2)
+            notes.splice(2, 0, { bar, at: bar * 16 + 1.8, pitch: 76 - s, length: 0.15 })
+          return notes
+        }).flat(),
+      )
+    }
+    assert(cell('edit') > 0.55)
+    assert(cell('grace') > 0.55)
+    assert(cell('random') < 0.35)
+    assert(Math.abs(cell('space') - cell('shift')) < 0.11)
+    assert(cell('shift', 2) < 0.2)
+  }
+})
 test('Only a timed reference votes on a meter unless the user chooses one', () => {
   const [a, b] = band()
   a.weight = 40
