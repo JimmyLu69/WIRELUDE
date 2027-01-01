@@ -6,6 +6,8 @@ export type SampleProgress = {
   total: number
   bytes: number
   active: string
+  networkBytes?: number
+  networkMs?: number
   loadEnd: number
   decodeMs: number
   cacheHits: number
@@ -17,6 +19,7 @@ export type SampleSession = {
   progress: SampleProgress
   onsets?: Map<string, number>
   attacks?: boolean
+  queue?: Map<string, { seconds: number; job?: Promise<AudioBuffer> }>
 }
 export function sampleSession(signal?: AbortSignal, notify?: SampleSession['notify']): SampleSession {
   return {
@@ -64,6 +67,7 @@ type Manifest = Record<
     head?: number
     attacks?: number[]
     mid?: number
+    cuts?: number[]
     bodies?: number[]
   }
 >
@@ -74,6 +78,47 @@ export function hasTakes(id?: string) {
 }
 const pcm = new Map<string, AudioBuffer>()
 const packed = new WeakMap<AudioBuffer, ArrayBuffer>()
+const headers = new Map<string, ArrayBuffer>()
+const setup = sharedDecode(async (url: string, session) => {
+  let header = headers.get(url)
+  if (!header) {
+    header = await requestSample(url, session, -1)
+    headers.set(url, header)
+    if (typeof caches !== 'undefined') persist(url, header)
+  }
+  return header
+})
+async function packets(
+  path: string,
+  id: string,
+  cuts: number[],
+  end: number,
+  session: SampleSession,
+  onset = 0,
+) {
+  const stages = [...cuts, 0]
+  const index = stages.indexOf(end)
+  for (let i = index - 1; i >= 0; i--) {
+    const hit = pcm.get(path + '-p4-' + stages[i] + '.ogg')
+    const first = hit && packed.get(hit)
+    if (!first) continue
+    const tails = await Promise.all(
+      stages.slice(i + 1, index + 1).map((n) => requestSample(path + '-d4-' + n + '.bin', session, onset)),
+    )
+    return tails.reduce(completeTake, first)
+  }
+  if (!end) return requestSample(path + '.ogg', session, onset)
+  const headerUrl = '/takes/' + manifest![id].hash + '/' + id + '-v4.bin'
+  const [header, body] = await Promise.all([
+    setup(headerUrl, session),
+    requestSample(path + '-p4-' + end + '.bin', session, onset),
+  ])
+  const data = new Uint8Array(header.byteLength + body.byteLength)
+  data.set(new Uint8Array(header))
+  data.set(new Uint8Array(body), header.byteLength)
+  if (typeof caches !== 'undefined') persist(path + '-p4-' + end + '.bin', body)
+  return data.buffer
+}
 export function completeTake(attack: ArrayBuffer, rest: ArrayBuffer) {
   const header = new DataView(rest)
   const same = header.getUint32(0, true),
@@ -131,10 +176,66 @@ export function loadTake(id: string, slot: number, session: SampleSession, onset
   const times = (session.onsets ??= new Map())
   const key = id + '/' + slot
   times.set(key, Math.min(times.get(key) ?? Infinity, onset))
+  const planned = session.queue?.get(key)
+  if (planned && seconds <= planned.seconds + 0.00001) {
+    if (planned.job) return planned.job
+    seconds = planned.seconds
+  }
   const bank = manifest![id]
+  if (session.attacks && bank.cuts) {
+    const end = bank.cuts.find((n) => n >= Math.ceil(seconds * 44100) && n + 3072 < bank.zones[slot][1]) ?? 0
+    const task = take(key + '/p' + end, session)
+    if (planned && seconds === planned.seconds) {
+      planned.job = task
+      const clear = () => {
+        if (planned.job === task) planned.job = undefined
+      }
+      void task.then(clear, clear)
+    }
+    return task
+  }
   const early = session.attacks && seconds * 44100 <= (bank.head ?? 0) && (bank.attacks?.[slot] ?? -1) >= 0
   const body = session.attacks && seconds * 44100 <= (bank.mid ?? 0) && (bank.bodies?.[slot] ?? -1) >= 0
   return take(early ? key + '/a' : body ? key + '/m' : key, session)
+}
+// Download independently of the OfflineAudioContext render queue. A render
+// may join the same job. Failed speculation never replaces a foreground error.
+export type Onset = { id: string; slot: number; at: number; seconds: number }
+export function scheduleTakes(session: SampleSession, events: Onset[]) {
+  const queue = new Map<string, Onset & { job?: Promise<AudioBuffer> }>()
+  if (!hasTakes()) return
+  for (const e of events.sort((a, b) => a.at - b.at)) {
+    const bank = manifest![e.id]
+    if (!bank?.cuts) continue
+    const key = e.id + '/' + e.slot
+    const existing = queue.get(key)
+    if (!existing) queue.set(key, { ...e })
+    else if (e.at - existing.at < 20) existing.seconds = Math.max(e.seconds, existing.seconds)
+  }
+  session.queue = queue
+  const due = [...queue.values()]
+  const launch = (e: (typeof due)[number]) => {
+    session.signal?.throwIfAborted()
+    const task = loadTake(e.id, e.slot, session, e.at, e.seconds)
+    return task
+  }
+  const later = due.filter((e) => e.at > 2.12 && e.at < 20)
+  let index = 0
+  const run = async () => {
+    while (index < later.length && !session.signal?.aborted) {
+      try {
+        await launch(later[index++])
+      } catch {
+        return
+      }
+    }
+  }
+  return {
+    due,
+    start: () => {
+      for (let i = 0; i < 4; i++) void run()
+    },
+  }
 }
 async function decodeTake(
   id: string,
@@ -143,17 +244,37 @@ async function decodeTake(
   stage = '',
 ): Promise<AudioBuffer> {
   session.signal?.throwIfAborted()
-  const { hash, zones, head, attacks, mid, bodies } = manifest![id]
+  const { hash, zones, head, attacks, mid, bodies, cuts } = manifest![id]
   const path = '/takes/' + hash + '/' + id + '-' + slot
   const full = path + '.ogg'
   const middle = path + '-m3.ogg',
     startUrl = path + '-a2.ogg'
   // Midpoints are assembled locally. On a seek without an attack,
   // use the complete original, which can also satisfy shorter requests.
+  const sliced = stage.startsWith('p') && cuts?.filter((n) => n + 3072 < zones[slot][1])
+  const end = sliced ? Number(stage.slice(1)) : 0
+  if (sliced && end && !pcm.has(full)) {
+    for (const n of sliced) {
+      if (n < end) continue
+      const hit = pcm.get(path + '-p4-' + n + '.ogg')
+      if (hit) {
+        session.progress.cacheHits++
+        return hit
+      }
+    }
+  }
   if (pcm.has(full)) stage = ''
+  else if (sliced) stage = end ? 'p' + end : ''
   else if (stage && pcm.has(middle)) stage = 'm'
   else if (stage === 'm' && !pcm.has(startUrl)) stage = ''
-  const url = stage === 'a' ? startUrl : stage === 'm' ? middle : full
+  const url =
+    sliced && end && stage
+      ? path + '-p4-' + end + '.ogg'
+      : stage === 'a'
+        ? startUrl
+        : stage === 'm'
+          ? middle
+          : full
   const hit = pcm.get(url)
   if (hit) {
     session.progress.cacheHits++
@@ -162,22 +283,30 @@ async function decodeTake(
     return hit
   }
   const [start, length] =
-    stage === 'a' ? [attacks![slot], head!] : stage === 'm' ? [bodies![slot], mid!] : zones[slot]
+    sliced && end
+      ? [zones[slot][0], end]
+      : stage === 'a'
+        ? [attacks![slot], head!]
+        : stage === 'm'
+          ? [bodies![slot], mid!]
+          : zones[slot]
   const held = !stage && pcm.has(middle)
   const prefix = stage === 'a' ? undefined : pcm.get(held ? middle : startUrl)
   const attack = prefix && packed.get(prefix)
   const onset = session.onsets?.get(id + '/' + slot)
   const readFull = () => requestSample(full, session, onset)
-  const request = attack
-    ? requestSample(path + (held ? '-mf3.bin' : stage === 'm' ? '-am3.bin' : '-r2.bin'), session, onset)
-        .then((data) => completeTake(attack, data))
-        .catch((e) => {
-          if (e instanceof MissingTake) return stage ? null : readFull()
-          throw e
-        })
-    : requestSample(url, session, onset)
+  const request = sliced
+    ? packets(path, id, sliced, end, session, onset)
+    : attack
+      ? requestSample(path + (held ? '-mf3.bin' : stage === 'm' ? '-am3.bin' : '-r2.bin'), session, onset)
+          .then((data) => completeTake(attack, data))
+          .catch((e) => {
+            if (e instanceof MissingTake) return stage ? null : readFull()
+            throw e
+          })
+      : requestSample(url, session, onset)
   const bytes = await request.catch((e) => {
-    if (stage && e instanceof MissingTake) return null
+    if ((stage || sliced) && e instanceof MissingTake) return null
     throw e
   })
   if (!bytes) return decodeTake(id, slot, session)
@@ -208,7 +337,7 @@ async function decodeTake(
       size -= pcm.get(key)!.length * 8
       pcm.delete(key)
     }
-    if (typeof caches !== 'undefined' && stage !== 'm') persist(url, bytes)
+    if (typeof caches !== 'undefined' && stage !== 'm' && !(sliced && end)) persist(url, bytes)
   }
   return buffer
 }
@@ -246,8 +375,10 @@ export async function loadZones<T>(
     }
   }
 }
+const clocks = new WeakMap<SampleProgress, { active: number; start: number }>()
 async function get(url: string, signal: AbortSignal, onset: number, progressInfo: SampleProgress) {
   await acquire(signal, onset)
+  let timer: { active: number; start: number } | undefined
   try {
     if (url.startsWith('/takes/') && typeof caches !== 'undefined') {
       const cached = await caches
@@ -257,6 +388,9 @@ async function get(url: string, signal: AbortSignal, onset: number, progressInfo
       if (cached) return await cached.arrayBuffer()
     }
     signal.throwIfAborted()
+    timer = clocks.get(progressInfo) ?? { active: 0, start: 0 }
+    clocks.set(progressInfo, timer)
+    if (!timer.active++) timer.start = performance.now()
     const sliced = url.startsWith('/takes/')
     for (let attempt = 0; ; attempt++) {
       let retry = sliced && !attempt
@@ -277,7 +411,11 @@ async function get(url: string, signal: AbortSignal, onset: number, progressInfo
       try {
         const response = await fetch(url, { signal: timeout.signal })
         if (response.ok) {
-          if (!sliced || !response.body) return await response.arrayBuffer()
+          if (!sliced || !response.body) {
+            const bytes = await response.arrayBuffer()
+            progressInfo.networkBytes = (progressInfo.networkBytes ?? 0) + bytes.byteLength
+            return bytes
+          }
           progress()
           const body = response.body.pipeThrough(
             new TransformStream<Uint8Array, Uint8Array>({
@@ -289,6 +427,7 @@ async function get(url: string, signal: AbortSignal, onset: number, progressInfo
           )
           const bytes = await new Response(body).arrayBuffer()
           timeout.signal.throwIfAborted()
+          progressInfo.networkBytes = (progressInfo.networkBytes ?? 0) + bytes.byteLength
           return bytes
         }
         if (sliced && [404, 410].includes(response.status)) throw new MissingTake()
@@ -306,6 +445,8 @@ async function get(url: string, signal: AbortSignal, onset: number, progressInfo
       await new Promise((r) => setTimeout(r, 120))
     }
   } finally {
+    if (timer && !--timer.active)
+      progressInfo.networkMs = (progressInfo.networkMs ?? 0) + performance.now() - timer.start
     active--
     let first: (() => void) | undefined,
       earliest = Infinity

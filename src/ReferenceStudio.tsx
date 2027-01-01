@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import { intake } from './reference-early.ts'
+import { chooseVoices, voiceFamily } from './reference-voices.ts'
 import { melodyParts } from './reference-review.ts'
 import { previewScore, streamPreview, type Continuation } from './reference-stream.ts'
 import { sampleSession, type SampleProgress } from './sample-stream.ts'
@@ -88,6 +89,7 @@ function Score({
   }
   const q = after.quality
   const controls: Record<Correction, string> = {
+    balance: labels.mix,
     timbre: labels.tone,
     candidate: w('Alternate take', '备选版本'),
     pocket: w('Bass timing', '贝斯落点'),
@@ -169,6 +171,20 @@ function Score({
           .map(
             (a, i) =>
               controls[a.kind] +
+              (a.kind === 'balance' && a.local != null && a.role && a.gainDb != null
+                ? ' · ' +
+                  {
+                    lead: w('Lead', '主音'),
+                    bass: w('Bass', '低音'),
+                    harmony: labels.harmony,
+                    drums: w('Drum feel', '鼓组律动'),
+                  }[a.role] +
+                  ' ' +
+                  time(windows[a.local].start) +
+                  ' ' +
+                  a.gainDb.toFixed(1) +
+                  ' dB'
+                : '') +
               (a.instrument
                 ? ' ' +
                   (a.role === 'harmony' ? labels.harmony : w('Lead', '主音')) +
@@ -520,6 +536,19 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
     [refs, pins, align, missing],
   )
   const raw = blend?.profile
+  const toneShares = roleShares(refs, pins, 'tone')
+  const predictions = useMemo(
+    () =>
+      refs.map(({ profile: p }) =>
+        p.detail && p.rhythm
+          ? {
+              voice: chooseVoices(p, p.detail, 'balanced', p.rhythm).lead,
+              classified: !!voiceFamily(p.detail),
+            }
+          : undefined,
+      ),
+    [refs],
+  )
   const originals = sketches.map((s, i) => audits[i]?.original ?? s)
   const audioRefs = refs.filter((r) => r.region !== 'saved' && blend?.used.has(r.id))
   const guards = audioRefs.flatMap((r) =>
@@ -659,7 +688,15 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
     const removed = refs.find((r) => r.id === id)
     if (removed && removed.region !== 'saved') importer.remove(removed.file)
     const remaining = refs.filter((r) => r.id !== id)
-    setRefs(remaining.length === 1 ? [{ ...remaining[0], weight: 50, weights: undefined }] : remaining)
+    if (remaining.length === 1) {
+      const only = remaining[0]
+      remaining[0] = {
+        ...only,
+        weight: only.weight || 50,
+        weights: Object.fromEntries(Object.entries(only.weights ?? {}).filter(([, v]) => v > 0)),
+      }
+    }
+    setRefs(remaining)
     pin(
       remaining.length < 2
         ? automatic
@@ -768,10 +805,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
             <summary>
               {w('Weight', '权重')}
               {blend
-                ? ' · ' +
-                  w('Align to strongest', '跟随最高权重') +
-                  ' ' +
-                  letter(refs.findIndex((r) => r.id === blend.leads[k]))
+                ? ' · ' + w('Source', '原音') + ' ' + letter(refs.findIndex((r) => r.id === blend.leads[k]))
                 : ''}
             </summary>
             <small>
@@ -953,6 +987,13 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                   </label>
                 </div>
                 <div className="ref-tags">
+                  {predictions[i] && (
+                    <span>
+                      {w('Instruments', '配器')} {Math.round(1000 * toneShares[i]) / 10}% ·{' '}
+                      {w('Lead', '主音')} {w(...instruments[predictions[i].voice])}
+                      {predictions[i].classified ? '' : ' ?'}
+                    </span>
+                  )}
                   {qualities(r.profile).map((s) => (
                     <span key={s}>{s}</span>
                   ))}
@@ -1038,10 +1079,21 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                           setAlign(e.target.value === 'align')
                         }}
                       >
-                        <option value="align">{w('Align to strongest', '跟随最高权重')}</option>
+                        <option value="align">{w('Auto blend', '自动混合')}</option>
                         <option value="mean">{w('Weighted mean', '加权平均')}</option>
                       </select>
                     </label>
+                    {blend && (
+                      <small>
+                        {w('Groove', '律动')} {letter(refs.findIndex((r) => r.id === blend.leads.groove))} ·{' '}
+                        {w('Meter', '拍号')}{' '}
+                        {meter || !blend.meterSource
+                          ? style?.rhythm?.meter
+                          : letter(refs.findIndex((r) => r.id === blend.meterSource)) +
+                            ' ' +
+                            style?.rhythm?.meter}
+                      </small>
+                    )}
                     <small>
                       {refs
                         .map(
@@ -1409,6 +1461,16 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                           .map(
                             (v) =>
                               w(...instruments[v.source]) +
+                              (refs.length > 1
+                                ? ' [' +
+                                  predictions
+                                    .flatMap((p, j) =>
+                                      p?.voice === v.source && toneShares[j] > 0 ? [letter(j)] : [],
+                                    )
+                                    .join('+')
+                                    .replace(/^$/, '—') +
+                                  ']'
+                                : '') +
                               ' × ' +
                               v.notes +
                               ' (' +

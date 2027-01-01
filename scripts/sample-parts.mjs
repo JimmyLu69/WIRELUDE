@@ -182,7 +182,40 @@ export function sampleParts(target, read) {
           },
         ).map(([offset], slot) => (attacks[slot] && zones[slot][1] > mid + 4096 ? offset : -1))
       : undefined
+    // The first two Ogg pages (including the Vorbis codebooks) are
+    // identical for all velocities in a bank. Send them once. Each
+    // independently addressable body includes a packet of decoder guard.
+    const contours =
+      standard.some((b) => b.id === id) && id !== 'pizzicato'
+        ? [0.78, 0.96, 1.1, 1.27, 1.48, 1.65, 1.82, 2.02, 2.24, 2.55].map((t) => Math.round(t * 44100))
+        : []
+    const cuts = contours.filter((n) => zones.some((z) => n + 3072 < z[1]))
+    if (cuts.length) {
+      const header = full[0].subarray(0, full[0].indexOf('OggS', full[0].indexOf('OggS', 4) + 4))
+      writeFileSync(join(dir, id + '-v4.bin'), header)
+      const previous = []
+      for (const n of cuts) {
+        const parts = split(
+          bank,
+          zones.map(([start, len]) => [start, Math.min(n + 1536, len)]),
+          (slot, data) => {
+            if (zones[slot][1] <= n + 3072) return
+            if (!data.subarray(0, header.length).equals(header)) throw Error('Unexpected codec setup')
+            const file = join(dir, id + '-' + slot + '-')
+            writeFileSync(file + 'p4-' + n + '.bin', data.subarray(header.length))
+            if (previous[slot]) writeFileSync(file + 'd4-' + n + '.bin', remainder(data, previous[slot]))
+            previous[slot] = data
+          },
+        )
+        if (parts.some(([start], i) => start !== zonesFull[i][0])) throw Error('Inconsistent offset ' + id)
+      }
+      full.forEach(
+        (data, i) =>
+          previous[i] && writeFileSync(join(dir, id + '-' + i + '-d4-0.bin'), remainder(data, previous[i])),
+      )
+    }
     manifest[id] = {
+      ...(cuts.length ? { cuts } : {}),
       ...(bodies?.some((x) => x >= 0) ? { mid, bodies } : {}),
       hash,
       zones: zonesFull,

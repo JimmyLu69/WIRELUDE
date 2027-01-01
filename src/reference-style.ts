@@ -1,4 +1,4 @@
-import { sectionalVoice, voiceFamily, chooseVoices } from './reference-voices.ts'
+import { sectionalVoice, voiceFamily, chooseVoices, ensembleLayers } from './reference-voices.ts'
 import { analyzeDetails, type Details } from './reference-features.ts'
 import { phraseStats } from './reference-phrasing.ts'
 import {
@@ -731,25 +731,43 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
   // Old files contain no meter or swing. An explicitly pinned v1 groove
   // should retain its straight grid even when another source adds v2 timbre.
   const timed = groove.list.filter((r) => r.profile.bpm != null)
-  // Hold a common pulse across small crossfader moves near a tie.
-  // Keep the weights intact for expression, feel, and tempo averaging.
+  // Resolve each double-time family before weighting it against unrelated
+  // pulses. Moving an unrelated fader must not re-interpret the family.
+  const clocks = new Map<Style, number>()
   if (align && !groove.pinned && timed.length > 1) {
-    const first = timed[0]
-    const contenders = timed.filter((r) => r.weight >= first.weight * 0.8)
-    if (
-      contenders.some((r) => Math.abs(Math.abs(Math.log2(r.profile.bpm! / first.profile.bpm!)) - 1) < 0.06)
-    ) {
-      const evidence = (p: Style) =>
-        p.confidence * 0.3 + (p.rhythm?.certainty ?? 0) * 0.25 - Math.abs(Math.log2(p.bpm! / 110))
-      const chosen = contenders.sort(
-        (a, b) => evidence(b.profile) - evidence(a.profile) || a.profile.bpm! - b.profile.bpm!,
-      )[0]
-      timed.splice(timed.indexOf(chosen), 1)
-      timed.unshift(chosen)
+    const evidence = (p: Style) =>
+      p.confidence * 0.3 + (p.rhythm?.certainty ?? 0) * 0.25 - Math.abs(Math.log2(p.bpm! / 110))
+    const remaining = new Set(
+      [...timed].sort(
+        (a, b) =>
+          evidence(b.profile) - evidence(a.profile) || a.profile.bpm! - b.profile.bpm! || compare(a, b),
+      ),
+    )
+    const groups = []
+    for (const anchor of remaining) {
+      remaining.delete(anchor)
+      const pulse = anchor.profile.bpm!
+      const members = [anchor]
+      for (const other of remaining) {
+        const ratio = Math.log2(other.profile.bpm! / pulse)
+        if (Math.abs(Math.abs(ratio) - 1) >= 0.06) continue
+        clocks.set(other.profile, other.profile.bpm! * (ratio > 0 ? 0.5 : 2))
+        remaining.delete(other)
+        members.push(other)
+      }
+      groups.push({ anchor, members, weight: members.reduce((sum, m) => sum + m.weight, 0) })
     }
+    groups.sort(
+      (a, b) => b.weight - a.weight || b.members.length - a.members.length || compare(a.anchor, b.anchor),
+    )
+    timed.splice(0, timed.length, ...groups.flatMap((x) => x.members))
   }
+  const clock =
+    !groove.leader.bpm && groove.leader.rhythm?.manualMeter
+      ? groove.leader
+      : (timed[0]?.profile ?? groove.leader)
   const pulse: Rhythm | undefined =
-    (groove.leader.rhythm?.manualMeter ? groove.leader.rhythm : undefined) ??
+    (clock.rhythm?.manualMeter ? clock.rhythm : undefined) ??
     timed.find((r) => (r.profile.rhythm?.certainty ?? 0) > 0.24)?.profile.rhythm ??
     timed.find((r) => r.profile.rhythm)?.profile.rhythm ??
     groove.leader.rhythm ??
@@ -818,10 +836,10 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
       const members = tone.list.flatMap(({ profile: p, weight, id }) => {
         if (!p.detail || !p.rhythm) return []
         const family = voiceFamily(p.detail)
-        if (!family) return []
         return [
           {
             family,
+            layered: !!ensembleLayers(p.detail),
             id,
             voices: chooseVoices(p, p.detail, 'balanced', p.rhythm),
             weight,
@@ -829,17 +847,19 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
           },
         ]
       })
-      if (new Set(members.map((v) => v.family)).size < 2) return
+      if (members.length < 2) return
       // Elect each role independently. Secondary voices contribute continuously
       // even below the old 45% eligibility cliff. Favor an acoustic soloist
       // in close ties when the synth already carries drums and bass.
       const rank = (v: (typeof members)[number]) =>
         (v.weight * 4 + v.presence) *
-        (['electronic', 'chip'].includes(v.family) ? 0.82 : v.family === 'keys' ? 1 : 1.1)
+        (['electronic', 'chip'].includes(v.family ?? '') ? 0.82 : !v.family || v.family === 'keys' ? 1 : 1.1)
       members.sort((a, b) => rank(b) - rank(a))
       const main = members[0]
       leads.tone = main.id
-      const other = members.find((v) => v.family !== main.family)!
+      const other = members.find((v) => v.family !== main.family) ?? members[1]
+      const common = members.every((m) => m.voices.lead === main.voices.lead)
+      const bed = common ? members.find((m) => m.layered && m.weight >= main.weight * 0.4) : undefined
       const keys = members.find((v) => v.family === 'keys' && v !== main)
       const partner = keys && rank(keys) >= rank(other) * 0.65 ? keys : other
       const support = partner.weight / (main.weight + partner.weight)
@@ -859,7 +879,7 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
         players,
         support,
         duet: partner.voices.lead,
-        parts: { ...main.voices, pad: harmony, answer },
+        parts: common ? { ...(bed ?? main).voices } : { ...main.voices, pad: harmony, answer },
       }
     }
     const auto = ensemble()
@@ -904,10 +924,7 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
   }
   if (timed.length) leads.groove = timed[0].id
   const anchor = timed[0]?.profile.bpm
-  const aligned = (p: Style) => {
-    const alias = anchor && p.bpm ? Math.abs(Math.log2(p.bpm / anchor)) : 0
-    return align && anchor && alias > 0.94 && alias < 1.06 ? anchor : p.bpm!
-  }
+  const aligned = (p: Style) => clocks.get(p) ?? p.bpm!
   const bpm = anchor ? Math.round(groove.mean(aligned, timed)) : null
   // Agreement after folding is not certainty about which pulse to count.
   // Only cap overconfident results, in proportion to the competing vote.
@@ -936,7 +953,8 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
     minor: bound(harmonic.mean((p) => p.minor)),
     energy: Array.from({ length: 8 }, (_, i) => bound(structure.mean((p) => p.energy[i]))),
   }
-  return { profile, leads, used }
+  const meterSource = groove.list.find((r) => r.profile.rhythm === pulse)?.id
+  return { profile, leads, used, meterSource }
 }
 
 export function tempo(s: Style) {

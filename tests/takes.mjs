@@ -30,7 +30,7 @@ try {
     const ctx = new OfflineAudioContext(2, 1, 44100)
     const get = async (url) => ctx.decodeAudioData(await (await fetch(url)).arrayBuffer())
     const result = []
-    for (const [id, { hash, zones, bodies, mid, head, attacks }] of Object.entries(
+    for (const [id, { hash, zones, bodies, mid, head, attacks, cuts }] of Object.entries(
       JSON.parse(document.querySelector('#wl-takes').textContent),
     )) {
       const all = await get('/instruments/' + id + '.ogg')
@@ -49,6 +49,40 @@ try {
           for (let i = 0; i < len; i++) peak = Math.max(peak, Math.abs(l[start + i] - r[off + i]))
         }
         result.push({ id, slot, peak })
+        if (cuts && slot === Math.floor(zones.length / 2)) {
+          const url = '/takes/' + hash + '/' + id + '-'
+          const getBytes = async (path) => (await fetch(url + path + '.bin')).arrayBuffer()
+          const header = await getBytes('v4')
+          let prior
+          for (const frames of cuts.filter((n) => n + 3072 < len)) {
+            const payload = await getBytes(slot + '-p4-' + frames)
+            const bytes = await new Blob([header, payload]).arrayBuffer()
+            if (prior) {
+              const cascade = window.streamTest.completeTake(prior, await getBytes(slot + '-d4-' + frames))
+              const original = new Uint8Array(bytes)
+              if (
+                cascade.byteLength !== bytes.byteLength ||
+                new Uint8Array(cascade).some((x, i) => x !== original[i])
+              )
+                throw Error('delta ' + id)
+            }
+            prior = bytes
+            const decoded = await ctx.decodeAudioData(bytes.slice(0))
+            let error = 0
+            for (let c = 0; c < 2; c++) {
+              const a = chunk.getChannelData(c),
+                b = decoded.getChannelData(c)
+              for (let j = off; j < off + frames; j++) error = Math.max(error, Math.abs(a[j] - b[j]))
+            }
+            result.push({ id, slot, stage: 'packet', frames, peak: error })
+          }
+          if (prior) {
+            const restored = window.streamTest.completeTake(prior, await getBytes(slot + '-d4-0'))
+            const orig = new Uint8Array(await (await fetch(url + slot + '.ogg')).arrayBuffer())
+            if (restored.byteLength !== orig.length || new Uint8Array(restored).some((v, i) => v !== orig[i]))
+              throw Error('tail ' + id)
+          }
+        }
         if (bodies?.[slot] >= 0) {
           const url = '/takes/' + hash + '/' + id + '-' + slot
           const bytes = async (suffix) => (await fetch(url + suffix)).arrayBuffer()
@@ -79,6 +113,7 @@ try {
   })
   console.log(results.length, 'stereo takes compared', results.filter((x) => x.peak !== 0).slice(0, 6))
   assert.ok(results.some((x) => x.stage === 'body'))
+  assert.ok(results.some((x) => x.stage === 'packet'))
   assert.ok(results.length >= 42 && results.every((x) => x.peak < 1e-6))
 } finally {
   await browser.close()

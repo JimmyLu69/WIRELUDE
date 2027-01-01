@@ -468,8 +468,8 @@ const changes = [
   'contrast',
   'headroom',
 ] as const
-export type Correction = (typeof changes)[number] | 'candidate' | 'timbre'
-type Move = Exclude<Correction, 'headroom' | 'candidate' | 'timbre'>
+export type Correction = (typeof changes)[number] | 'candidate' | 'timbre' | 'balance'
+type Move = Exclude<Correction, 'headroom' | 'candidate' | 'timbre' | 'balance'>
 export function discrepancy(k: Move, target: Style, measured: Style) {
   const a = target.detail,
     b = measured.detail
@@ -502,7 +502,7 @@ export function correction(k: Move, windows: { target: Style; measured: Style }[
 }
 export function adjust(
   sketch: Sketch,
-  kind: Exclude<Correction, 'candidate' | 'timbre'>,
+  kind: Exclude<Correction, 'candidate' | 'timbre' | 'balance'>,
   delta: number,
   target: Style,
   region?: { start: number; seconds: number },
@@ -668,16 +668,83 @@ export function adjust(
 // Accumulate channel power at the existing post-lane/pre-bus tap.
 // Retain numbers only. A missing part must not drive a mix correction.
 type Stem = 'drums' | 'bass' | 'lead' | 'harmony'
+function stemRole(l: Lane): Stem {
+  return l.from === 'bass' || l.from === 'drums'
+    ? l.from
+    : l.musicalRole === 'melody' || (l.from === 'lead' && !l.musicalRole)
+      ? 'lead'
+      : 'harmony'
+}
+type Reading = { target: Style; measured: Style; stems: Record<Stem, number | null> }
+// The reference is a mix. Compare activity cues, never pretend to know its
+// isolated levels. A measured, audible output stem is required to act.
+export function roleErrors({ target, measured, stems }: Reading) {
+  function error(role: Stem) {
+    if (stems[role] == null || !target.detail || !measured.detail) return null
+    const key =
+      role === 'harmony' ? 'chords' : role === 'lead' ? 'melody' : role === 'bass' ? 'bass' : 'drums'
+    const diff =
+      role === 'bass'
+        ? target.bass - measured.bass
+        : mean(target.detail.form.map((x, i) => x[key] - measured.detail!.form[i][key]))
+    return Number(diff.toFixed(4))
+  }
+  return { lead: error('lead'), bass: error('bass'), drums: error('drums'), harmony: error('harmony') }
+}
+function regionalBalance(windows: Reading[]) {
+  if (windows.length < 2) return
+  const errors = windows.map(roleErrors)
+  const roles: Stem[] = ['lead', 'harmony', 'drums', 'bass']
+  return errors
+    .flatMap((row, local) =>
+      roles.flatMap((role) => {
+        const delta = row[role]
+        if (
+          delta == null ||
+          Math.abs(delta) < 0.105 ||
+          !errors.some((x) => x[role] != null && Math.abs(x[role]! - delta) > 0.09)
+        )
+          return []
+        return [{ role, local, delta, db: Math.max(-2.5, Math.min(2.5, delta * 8)) }]
+      }),
+    )
+    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))[0]
+}
+export function trimPassage(
+  sketch: Sketch,
+  role: Stem,
+  db: number,
+  region: { start: number; seconds: number },
+) {
+  const copy = structuredClone(sketch)
+  const song = copy.edits.find((e) => e.op === 'production')!.value!.timeline!
+  const clock = conductor(song, copy.bpm)
+  let touched = 0
+  for (const lane of song.lanes) {
+    if (!lane.from || lane.locked || lane.frozen || lane.mute || stemRole(lane) !== role) continue
+    for (const [index, c] of lane.clips.entries()) {
+      const notes = c.localNotes || c.notes.length ? c.notes : copy.phrases[index][lane.from]
+      let changed = false
+      const adjusted = notes.map((n) => {
+        const at = clock.at(c.at + n.step)
+        if (at < region.start || at >= region.start + region.seconds) return n
+        touched++
+        changed = true
+        return { ...n, trimDb: Math.max(-48, Math.min(18, ('trimDb' in n ? Number(n.trimDb ?? 0) : 0) + db)) }
+      })
+      if (changed) {
+        c.notes = adjusted
+        c.localNotes = true
+      }
+    }
+  }
+  return touched ? copy : undefined
+}
 export function stemMeters() {
   const energy: Record<Stem, number> = { drums: 0, bass: 0, lead: 0, harmony: 0 }
   return {
     onLane(l: Lane, b: AudioBuffer) {
-      const role: Stem =
-        l.from === 'bass' || l.from === 'drums'
-          ? l.from
-          : l.musicalRole === 'melody' || (l.from === 'lead' && !l.musicalRole)
-            ? 'lead'
-            : 'harmony'
+      const role = stemRole(l)
       let sum = 0
       for (let c = 0; c < b.numberOfChannels; c++) {
         const data = b.getChannelData(c)
@@ -823,6 +890,7 @@ export async function refineReference(
       theme,
       structureFit: Math.round(100 * (1 - structure)),
       stems: windows.map((w) => w.stems),
+      roleErrors: windows.map(roleErrors),
       style: Number(mean(windows.map((w) => w.score)).toFixed(2)),
       rawStyle: Number(mean(windows.map((w) => w.raw)).toFixed(2)),
       independence,
@@ -864,13 +932,22 @@ export async function refineReference(
     kept: boolean
     local?: number
     instrument?: Lane['source']
-    role?: 'lead' | 'harmony'
+    role?: Stem
+    gainDb?: number
+    reason?: string
+    paired?: number[]
   }[] = []
-  async function audition(next: Sketch, kind: Correction, local?: number, role: 'lead' | 'harmony' = 'lead') {
+  async function audition(
+    next: Sketch,
+    kind: Correction,
+    local?: number,
+    role: Stem = 'lead',
+    gainDb?: number,
+  ) {
     const instrumentLane = role === 'lead' ? leadLane : backingLane
     const report = trial.report
     if (conflicts(next, guards)) {
-      attempts.push({ kind, score: report.score, peak: report.peak, kept: false })
+      attempts.push({ kind, score: report.score, peak: report.peak, kept: false, reason: 'motif-conflict' })
       return
     }
     let tested = await evaluate(applyEdits(project, next.edits), next)
@@ -898,7 +975,20 @@ export async function refineReference(
       const shared = [baseline[i], original, w.measured]
       return compareStyles(w.target, w.measured, shared).raw - compareStyles(w.target, original, shared).raw
     })
+    const improvedRole =
+      kind !== 'balance' ||
+      (local != null &&
+        Math.abs(quality.roleErrors[local][role] ?? Infinity) <
+          Math.abs(report.quality.roleErrors[local][role] ?? 0) &&
+        paired[local] > 0)
+    const stableStems = trial.windows.every((w, i) =>
+      Object.entries(w.stems).every(
+        ([k, v]) => v == null || v < -65 || (tested.windows[i].stems[k as Stem] ?? -Infinity) > -80,
+      ),
+    )
     const kept =
+      improvedRole &&
+      stableStems &&
       tested.report.scorecard.meterMatches &&
       (Object.keys(quality.ensemble) as (keyof typeof quality.ensemble)[]).every((k) => {
         const previous = report.quality.ensemble[k]
@@ -927,7 +1017,22 @@ export async function refineReference(
       kept,
       local,
       instrument: kind === 'timbre' ? instrumentLane(next)?.source : undefined,
-      role: kind === 'timbre' ? role : undefined,
+      role: kind === 'timbre' || kind === 'balance' ? role : undefined,
+      gainDb,
+      paired: paired.map((x) => Number(x.toFixed(2))),
+      reason: kept
+        ? 'improved'
+        : peak > 0.96
+          ? 'peak'
+          : !stableStems
+            ? 'lost-stem'
+            : !improvedRole
+              ? 'role-fit'
+              : paired.some((d) => d < -3)
+                ? 'section-regression'
+                : score <= report.score
+                  ? 'no-gain'
+                  : 'quality-guard',
     })
     if (kept) {
       trial = tested
@@ -973,6 +1078,16 @@ export async function refineReference(
   }
   for (let i = 0; i < Math.min(3, Math.max(0, Math.floor(passes))); i++) {
     const { windows, report } = trial
+    if (report.peak <= 0.95 && !attempts.some((a) => a.kind === 'balance')) {
+      const move = regionalBalance(windows)
+      if (move) {
+        const next = trimPassage(best, move.role, move.db, ranges[move.local])
+        if (next) {
+          await audition(next, 'balance', move.local, move.role, move.db)
+          continue
+        }
+      }
+    }
     const candidates = changes
       .filter((k) => k !== 'headroom')
       .filter((k) => k !== 'activity' || !unmetered(target))
@@ -1019,6 +1134,9 @@ export async function refineReference(
         start,
         seconds,
         score: trial.windows[i].score,
+        before: before.quality.stems[i],
+        after: trial.windows[i].stems,
+        roleErrors: trial.report.quality.roleErrors[i],
         coverage: trial.windows[i].coverage,
       })),
       timing: {
@@ -1030,6 +1148,8 @@ export async function refineReference(
         memoryHits: samples.progress.cacheHits,
         samples: samples.progress.done,
         bytes: samples.progress.bytes,
+        networkBytes: samples.progress.networkBytes ?? 0,
+        networkMs: Math.round(samples.progress.networkMs ?? 0),
       },
     },
   }

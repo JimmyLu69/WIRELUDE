@@ -641,7 +641,10 @@ async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
         (c.offset + (c.length + ((c.reverse ? c.trimHead : c.trimTail) ?? 0)) / c.stretch) * dt * rate,
       )
       if (length > rate * 1200) throw Error('Clip source is too long')
-      if (opts.window && length > rate * 10) {
+      if (
+        opts.window &&
+        (length > rate * 10 || (opts.samples?.attacks && !c.reverse && c.stretch === 1 && !clock))
+      ) {
         // Bound long clips too. Keep held notes, release tails and stretch grains.
         const step = (frame: number) => (clock ? clock.step(frame / rate) : frame / rate / dt)
         const logical = (f: number) =>
@@ -649,7 +652,11 @@ async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
         const a = logical(offsetFrame),
           z = logical(offsetFrame + frames)
         const lo = Math.max(0, Math.min(a, z) - 7 / dt),
-          hi = Math.max(0, Math.max(a, z) + 0.2 / dt)
+          hi = Math.max(
+            0,
+            Math.max(a, z) +
+              (opts.samples?.attacks && !c.reverse && c.stretch === 1 && !clock ? 0.003 : 0.2) / dt,
+          )
         const subset = notes.filter(
           (n) => n.step + n.length * 1.4 + (lane.pack ? 11 : 6) / dt >= lo && n.step < hi,
         )

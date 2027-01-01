@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## [2.10.1] - 2027-01-02
+
+[Reference Studio](https://wirelude.vercel.app/#reference) · [Release guide](docs/2.10.1.md) · [中文使用说明](docs/reference-studio.md)
+
+- Blend half-time and double-time sources as a group before applying the other tempo weights. Inspect the meter source and each file’s predicted lead. Manual pins and literal averaging remain available.
+- Preserve common lead instruments, layered accompaniment and unclassified sources. Shape replies, breathing and attacks separately across eight sections.
+- Detect recurring motifs across bar lines, short loops inside a bar, and phrases combining transposition, substitutions and ornaments.
+- Let the agent try a section-specific gain change, remeasure the rendered passages, and report the comparison and decision for each trial.
+- Start full-quality web previews with packet slices of the original stereo recordings. Schedule upcoming velocity layers by onset while the editor renders audio. Slow links and busy devices can still require buffering.
+- Test the notes that actually reach the arrangement and report independent listening results separately from the regression set.
+
+
 ## [2.10.0] - 2027-01-02
 
 **Reference Studio · Mixed ensembles and steadier timing** · [Try it](https://wirelude.vercel.app/#reference) · [Release guide](docs/2.10.0.md) · [中文指南](docs/reference-studio.md)

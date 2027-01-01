@@ -7,7 +7,7 @@
 
 WIRELUDE is an open-source, browser-based modular music workstation. You and your coding agent share one local session. Try “Keep the melody, make the drums denser, lower the bass by 3 dB.” Inspect the notes, hear the alternatives at matched loudness and keep only the changes you like.
 
-[Try it in your browser](https://wirelude.vercel.app/) · [Download the single-file editor](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html) · [Connect an agent](#quick-start) · [中文指南](#中文指南) · [Release guide](docs/2.10.0.md) · [Create from references](https://wirelude.vercel.app/#reference)
+[Try it in your browser](https://wirelude.vercel.app/) · [Download the single-file editor](https://github.com/JimmyLu69/WIRELUDE/releases/latest/download/Wirelude.html) · [Connect an agent](#quick-start) · [中文指南](#中文指南) · [Release guide](docs/2.10.1.md) · [Create from references](https://wirelude.vercel.app/#reference)
 
 在浏览器里打开工程，让 Claude Code、Codex 或其他 MCP 客户端直接修改音符、合成器和混音。你可以锁住主旋律，等响试听不同编曲，只留下喜欢的几小节。编辑器和音频引擎都在本机运行。
 
@@ -16,7 +16,7 @@ WIRELUDE is an open-source, browser-based modular music workstation. You and you
   <img alt="The WIRELUDE arrangement with four tracks, a bass synth and Agent quick edits" src="docs/arrangement.png">
 </picture>
 
-**[WIRELUDE 2.10.0](docs/2.10.0.md)** · [Write from references](https://wirelude.vercel.app/#reference). Drop up to six tracks into your browser. Borrow the pulse from one, the instruments from another and let them trade new phrases. Check the bar length, see which players actually enter and audition three editable arrangements. The audio stays on your device.
+**[WIRELUDE 2.10.1](docs/2.10.1.md)** · [Write from references](https://wirelude.vercel.app/#reference). Drop up to six recordings into the browser. Blend the pulse, instruments and phrasing, then audition three editable arrangements. See which instruments entered each phrase. Ask your agent to check a passage, try a small change and play back the result. Your recordings stay on your device.
 
 **[WIRELUDE 2.9.0](docs/2.9.0.md)** · [Start with a few recordings](https://wirelude.vercel.app/#reference). Borrow the swing of one, the chord colors of another and the rise into a chorus from a third. WIRELUDE writes three editable takes and checks the lead and responses against the audio on your device. Listen & refine compares a second arrangement and reports style match, melody independence and musicality separately.
 
@@ -86,7 +86,7 @@ Open [the patch canvas](http://127.0.0.1:4317/#modular) and press Play. In a sec
 
 [在线体验](https://wirelude.vercel.app/) · 点击播放，试试右侧的快速编辑。每位访客的工程保存在自己的浏览器里。要用 Codex 或 Claude Code 控制本机工作站，请按下方步骤启动服务。[检查更新和部署](docs/web-updates.md)
 
-**[2.10.0](docs/2.10.0.md)** · [试试参考创作](https://wirelude.vercel.app/#reference)。把最多六首歌拖进浏览器，用一首的律动、另一首的配器，写出三版新旋律。生成前能看拍号和时长，生成后能看每件乐器从第几小节接奏。录音留在本机。[操作指南](docs/reference-studio.md)
+**[2.10.1](docs/2.10.1.md)** · [试试参考创作](https://wirelude.vercel.app/#reference)。拖入最多六首参考曲，分别调节律动、配器和乐句的来源，试听三版新编曲。可以查看每件乐器从哪一小节接奏，也能让 Agent 分段测听、试调后重新比较。录音留在本机。[操作指南](docs/reference-studio.md)
 
 **[2.9.0](docs/2.9.0.md)** · [试试参考创作](https://wirelude.vercel.app/#reference)。选一首歌的鼓和贝斯，另一首的和声，再选一首的段落起伏。生成三版新旋律，逐段检查主旋律和应答声部。点「测听并优化」，分别看风格相似度、旋律独立性和音乐性。[操作指南](docs/reference-studio.md)
 

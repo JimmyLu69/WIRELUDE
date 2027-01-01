@@ -139,6 +139,30 @@ export function voiceFamily(detail: Details) {
 export function pinnedVoice(d: Details) {
   return !!d.identity?.parts.lead && !d.identity.inferred
 }
+// Read the local articulation independently for each layer. A short,
+// percussive passage can sit under a sustained lead and vice versa.
+export function sectionLayers(d: Details, bin: number) {
+  const band = d.backing
+  const current = band?.[bin]
+  if (!band || !current) return
+  function prominence(key: 'hammer' | 'reed' | 'bow' | 'sustain' | 'reply' | 'texture' | 'kit') {
+    const v = current?.[key]
+    if (v == null) return 0
+    const values = band!.flatMap((b) => b[key] ?? [])
+    const baseline = values.reduce((a, b) => a + b, 0) / values.length
+    return Math.max(-1, Math.min(1, (v - baseline) * 2.5))
+  }
+  const hammer = prominence('hammer'),
+    wind = prominence('reed'),
+    bow = prominence('bow')
+  return {
+    keys: 0.6 * hammer + 0.4 * prominence('texture'),
+    breath: 0.65 * wind + 0.35 * prominence('texture'),
+    reply: 0.7 * prominence('reply') + 0.3 * wind,
+    strings: 0.7 * bow + 0.3 * prominence('sustain'),
+    accent: 0.5 * hammer + 0.5 * prominence('kit'),
+  }
+}
 export function sectionalVoice(d: Details, bin: number) {
   const band = d.backing
   if (!band || pinnedVoice(d) || !band.some((b) => (b.bow ?? 0) > 0.46)) return

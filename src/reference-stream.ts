@@ -1,5 +1,7 @@
-import { renderSong } from './song-render.ts'
-import { sampleSession, type SampleProgress } from './sample-stream.ts'
+import { acousticTrace } from './players.ts'
+import { sourceNotes } from './production.ts'
+import { renderSong, conductorPhrase } from './song-render.ts'
+import { sampleSession, scheduleTakes, type SampleProgress, type Onset } from './sample-stream.ts'
 import type { Lane } from './production.ts'
 import type { Project } from './types.ts'
 import { conductor } from './conductor.ts'
@@ -62,6 +64,41 @@ export type Continuation = {
   next: () => Promise<AudioBuffer | undefined>
   overlap: number
 }
+// Resolve each attack on the actual performance clock. Limit speculative
+// work to the opening passage, keeping all velocity layers and alternates.
+export function openingTakes(project: Project) {
+  const song = project.production!.timeline!,
+    dt = 15 / project.bpm
+  const clock = song.changes?.length ? conductor(song, project.bpm) : undefined
+  const events: Onset[] = []
+  for (const l of song.lanes) {
+    if (l.mute || l.bank || l.pack || l.frozen || !l.volume || (!l.solo && song.lanes.some((x) => x.solo)))
+      continue
+    for (const clip of l.clips) {
+      if (clip.reverse || (clock?.at(clip.at) ?? dt * clip.at) > 30) continue
+      const { lane, notes, c } = conductorPhrase(l, clip, sourceNotes(project, l, clip), dt, clock)
+      for (const hit of acousticTrace(notes, lane, dt)) {
+        const at = (c.at - c.offset) * dt + hit.at
+        if (at > 30 || at >= (c.at + c.length) * dt || at < 0) continue
+        for (const z of hit.attack) events.push({ at, id: z.id, slot: z.slot, seconds: z.seconds })
+      }
+    }
+  }
+  return events
+}
+// Worst cumulative transfer debt before an upcoming attack, estimated
+// from this audition's uncached transfers. Rendering time is excluded.
+export function startupDebt(due: Onset[], progress: SampleProgress) {
+  const { networkMs = 0, networkBytes = 0 } = progress
+  if (networkMs < 420 || !networkBytes) return 0
+  let bytes = 0,
+    debt = 0
+  for (const e of due) {
+    bytes += Math.max(0.78, Math.min(4.5, e.seconds) + 0.1) * 15800
+    debt = Math.max(debt, (bytes * networkMs) / networkBytes / 1000 - e.at)
+  }
+  return Math.max(0, debt - networkMs / 1000)
+}
 export async function streamPreview(
   project: Project,
   controller: AbortController,
@@ -77,27 +114,34 @@ export async function streamPreview(
   // windows retain the same score, render rate, preroll and release tails.
   const windows = previewWindows(project, rate, mode === 'quick' ? 1 : 2)
   if (mode === 'full') {
-    const end = Math.round(rate * 0.78)
+    const end = Math.min(Math.round(rate * 2.12), Math.floor(windows[0].frames * 0.68))
     const start = end - Math.round(rate * seam)
     const next = windows[0]
-    const split = Math.min(Math.round(2.22 * rate), next.frames - Math.round(rate * 0.15))
-    const rest = split - Math.round(rate * seam)
     windows.splice(
       0,
       1,
       { start: 0, warm: 0, frames: end },
-      { start, warm: start, frames: split - start },
-      { start: rest, warm: rest, frames: next.frames - rest },
+      { start, warm: start, frames: next.frames - start },
     )
+    // The overlap belongs to the next bar. End the previous render just
+    // before its downbeat so it cannot block on that bar's first chord.
+    const shift = Math.round(0.05 * rate)
+    if (windows[2] && windows[1].frames > shift * 2) {
+      windows[1].frames -= shift
+      windows[2].start -= shift
+      windows[2].frames += shift
+      windows[2].warm = Math.min(windows[2].warm, windows[2].start)
+    }
     samples.attacks = true
   }
+  const plan = mode === 'full' ? scheduleTakes(samples, openingTakes(project)) : undefined
   let cursor = 0
   async function next() {
     signal.throwIfAborted()
     const i = cursor++,
       spec = windows[i]
     if (!spec) return
-    if (cache[i]) return cache[i]
+    if (cache[i]?.length === spec.frames && cache[i].sampleRate === rate) return cache[i]
     const { start, frames, warm } = spec
     const window = await renderSong(project, {
       rate,
@@ -113,22 +157,32 @@ export async function streamPreview(
     }
     // Retain the two opening windows on long songs and all of a short
     // one. A single slow-tempo arrangement otherwise pins hundreds of MB.
-    if (i < (mode === 'full' ? 3 : 2) || project.production!.timeline!.bars <= 8) cache[i] = out
+    if (i < 2 || (mode !== 'full' && project.production!.timeline!.bars <= 8)) cache[i] = out
     return out
   }
   const opening = (await next())!
   // Use observed network time to increase runway on a congested link.
   // Only rendered original-instrument audio counts towards this reserve.
   const primed: AudioBuffer[] = []
+  const queued: ReturnType<typeof next>[] = []
+  let depth = 1
+  function fill() {
+    while (queued.length < depth && cursor < windows.length) {
+      const task = next()
+      void task.catch(() => {})
+      queued.push(task)
+    }
+  }
   if (mode === 'full') {
     // Estimate the next deadline from actual transfer time and the
     // volume of newly requested zones. Do not reduce reserve on a retry.
     // Give late arrivals their own deadline on every play, including replay. Limit
     // this to the first 30 seconds and keep the same preroll and overlap.
-    for (let i = 3; i < windows.length; i++) {
+    for (let i = 2; i < windows.length; i++) {
       const w = windows[i]
-      if (w.start >= rate * 30 || w.frames < rate * 5) continue
-      const enter = w.start + Math.round(rate * 3.1)
+      const narrow = w.start < rate * 11 && (samples.progress.networkMs ?? 0) > 900
+      if (w.start >= rate * 30 || w.frames < rate * (narrow ? 2 : 4.7)) continue
+      const enter = w.start + Math.round(rate * (narrow ? 1.54 : 3.1))
       windows.splice(
         i,
         1,
@@ -136,48 +190,42 @@ export async function streamPreview(
         { start: enter, warm: Math.min(enter, Math.round(rate * 2.5)), frames: w.start + w.frames - enter },
       )
     }
-    let peakLoad = 0
-    const reserve = () => {
-      const { loadEnd, retries, bytes } = samples.progress
-      const transfer = loadEnd / 1000
-      if (!retries && (transfer < 0.6 || !bytes)) return 0
-      // Measure new recording bytes per playable second, including all
-      // velocity layers. Reserve the longest observed download burst if
-      // the connection cannot keep up with that score in real time.
-      const perByte = transfer / Math.max(bytes, 1)
-      peakLoad = Math.max(peakLoad, Math.min(transfer, (transfer / Math.max(1, ahead)) * 4))
-      const dense = transfer > ahead * 1.5 && transfer > 4
-      return Math.max(
-        retries ? 6.5 : 0,
-        Math.min(18, dense ? peakLoad + 1 : Math.min(5.5, Math.max(1.65, perByte * 125000 + 0.38))),
-      )
-    }
+    const debt = startupDebt(plan?.due ?? [], samples.progress)
+    const retry = !!samples.progress.retries
+    const delay = retry
+      ? 6.5
+      : debt > 0
+        ? Math.min(debt + 2, Math.max(0, 9.1 - (performance.now() - samples.progress.started) / 1000))
+        : 0
+    if (!retry && (delay > 0 || (samples.progress.networkMs ?? 0) > 1000)) plan?.start()
     let ahead = opening.duration
-    while (ahead < reserve()) {
+    const until = performance.now() + delay * 1000
+    while (ahead < (retry ? 6.5 : 0)) {
       const chunk = await next()
       if (!chunk) break
       primed.push(chunk)
       ahead += chunk.duration - seam
     }
+    if (!retry && (delay > 0 || (samples.progress.networkMs ?? 0) > 1000)) {
+      fill()
+      depth = 2
+      while (samples.progress.done < samples.progress.total && performance.now() < until) {
+        signal.throwIfAborted()
+        await new Promise((r) => setTimeout(r, 40))
+      }
+    }
   }
   samples.notify = undefined
-  // While the audio thread drains the scheduled clips, fetch the next
-  // window in parallel. Only one extra window is retained and speculative
-  // work begins after the listener actually requests the continuation.
-  let queued: ReturnType<typeof next> | undefined
+  // Keep speculative PCM bounded. A second job on a congested link lets
+  // the audio thread prepare a window while another waits for a new bank.
   const advance = async () => {
     signal.throwIfAborted()
     if (mode !== 'full') return next()
-    let chunk = primed.shift()
-    if (!chunk) {
-      const pending = queued
-      queued = undefined
-      chunk = await (pending ?? next())
-    }
-    if (chunk && !queued && cursor < windows.length) {
-      queued = next()
-      void queued.catch(() => {})
-    }
+    if ((windows[cursor]?.start ?? Infinity) > rate * 18) depth = 1
+    fill()
+    const chunk = primed.shift() ?? (await queued.shift())
+    signal.throwIfAborted()
+    if (chunk) fill()
     return chunk
   }
   return {

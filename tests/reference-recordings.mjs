@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 const file = process.argv[2]
 assert(file, 'Pass a local JSON manifest. See docs/2.9.9.md.')
 const records = JSON.parse(await readFile(file, 'utf8'))
+const single = process.argv.includes('--whole')
 assert(Array.isArray(records) && records.length)
 const bundle = await build({
   stdin: {
@@ -19,6 +20,7 @@ const bundle = await build({
  import { voiceFamily, chooseVoices, leadOptions, backingOptions, sectionalVoice } from './src/reference-voices.ts'
  import { referenceSketch } from './src/reference-sketch.ts'
  import { conductor } from './src/conductor.ts'
+ import { sourceNotes } from './src/production.ts'
  import { demoProject } from './src/demo.ts'
  import { applyEdits } from './src/core.ts'
  window.audit=async()=>{
@@ -27,7 +29,7 @@ const bundle = await build({
   const raw=Array.from({length:Math.min(2,audio.numberOfChannels)},(_,i)=>audio.getChannelData(i))
   const ch=raw.length===1?[raw[0],raw[0]]:raw
   const whole=describeReference(audio)
-  return ['whole','opening','middle','ending','mono','quiet','trim','narrow','swapped','padded','trim1'].map(test=>{
+  return (${single} ? ['whole'] : ['whole','opening','middle','ending','mono','quiet','trim','narrow','swapped','padded','trim1']).map(test=>{
     const mono=test==='mono'?ch[0].map((x,i)=>(x+ch[1][i])/2):null
     const data=test==='narrow'?ch.map(c=>c.map((x,i)=>0.15*x+0.425*(ch[0][i]+ch[1][i]))):
       test==='swapped'?[ch[1],ch[0]]:test==='padded'?ch.map(c=>{const a=new Float32Array(c.length+12000);a.set(c,12000);return a}):
@@ -39,7 +41,22 @@ const bundle = await build({
       const sketch=referenceSketch(p,296,direction,16)
       const project=applyEdits(demoProject(),sketch.edits)
       const song=project.production.timeline,c=conductor(song,project.bpm),m=c.markers[0]
-      return {direction, duration:c.duration, meter:m.beats+'/'+m.unit, quarter:m.bpm,
+      const played=song.lanes.flatMap(l=>{
+        const onsets=l.clips.flatMap(clip=>sourceNotes(project,l,clip)
+          .filter(n=>n.step>=clip.offset && n.step<clip.offset+clip.length && n.velocity>0)
+          .map(n=>({at:clip.at+n.step-clip.offset,pitch:n.pitch,v:n.velocity})))
+        if(l.mute||!l.volume||!onsets.length)return []
+        const bins=Array.from({length:8},(_,i)=>{
+          const line=onsets.filter(n=>Math.floor(c.barAt(n.at)*8/song.bars)===i)
+          if(!line.length)return null
+          return {count:line.length,first:+c.at(line[0].at).toFixed(3),
+          velocity:+(line.reduce((s,n)=>s+n.v,0)/line.length).toFixed(3),
+          register:[Math.min(...line.map(n=>n.pitch)),Math.max(...line.map(n=>n.pitch))],
+          strong:line.filter(n=>Math.abs(n.at-c.markers[c.barAt(n.at)].start)<.16).length}
+        })
+        return [{role:l.musicalRole==='melody'?'lead':l.name,source:l.source,notes:onsets.length,bins}]
+      })
+      return {direction, played,duration:c.duration, meter:m.beats+'/'+m.unit, quarter:m.bpm,
           lead:song.lanes.filter(l=>l.musicalRole==='melody').map(l=>l.source),
           same:sketch.bpm===project.bpm}
     })
@@ -72,6 +89,10 @@ try {
       .digest('hex')
     assert(!seen.has(key) && !results.some((x) => x.id === r.id), 'Duplicate file or ID')
     seen.add(key)
+    if (r.work) {
+      assert(!seen.has('work/' + r.work), 'Repeated musical work')
+      seen.add('work/' + r.work)
+    }
     assert(r.id && r.genre && r.lead?.length && Array.isArray(r.lead))
     await page.locator('input').setInputFiles(path)
     const measurements = await page.evaluate(() => window.audit())
@@ -95,6 +116,19 @@ try {
         lead1: role('lead'),
         backing1: role('backing'),
         answer1: role('answer'),
+        performed: Object.fromEntries(
+          [
+            ['lead', 'lead'],
+            ['backing', 'Harmony'],
+            ['answer', 'Response'],
+            ['texture', 'Pulse'],
+          ].map(([key, name]) => [
+            key,
+            r[key]?.length
+              ? m.clocks[0].played.some((l) => l.role === name && r[key].includes(l.source))
+              : null,
+          ]),
+        ),
         arranged,
         pass: pulse && meter && family && m.tempoConsistent && arranged,
       }
@@ -130,7 +164,7 @@ const summary = Object.fromEntries(
 summary.arranged = count(results.filter((r) => r.stable).flatMap((r) => r.checks.map((m) => m.arranged)))
 summary.fixed = count(results.filter((r) => r.stable).flatMap((r) => r.checks.map((x) => x.pass)))
 const perturbations = results
-  .filter((r) => r.stable)
+  .filter((r) => single || r.stable)
   .flatMap((r) =>
     r.checks.filter((m) =>
       ['whole', 'mono', 'quiet', 'narrow', 'swapped', 'padded', 'trim1'].includes(m.test),
@@ -145,11 +179,38 @@ summary.combined = count(
       : m.lead1 && m.backing1 && m.pulse && m.meterOK && m.arranged,
   ),
 )
+for (const role of ['lead', 'backing', 'texture', 'answer']) {
+  summary['played_' + role] = count(perturbations.map((m) => m.performed[role]))
+}
+summary.scoredPerformance = count(
+  perturbations.map((m) =>
+    m.performed.backing == null
+      ? null
+      : m.performed.lead && m.performed.backing && m.pulse && m.meterOK && m.arranged,
+  ),
+)
 console.log(summary)
 await mkdir('artifacts', { recursive: true })
-await writeFile('artifacts/reference-recordings.json', JSON.stringify({ summary, results }, null, 2))
+await writeFile(
+  single ? 'artifacts/reference-holdout.json' : 'artifacts/reference-recordings.json',
+  JSON.stringify({ summary, results }, null, 2),
+)
 assert.equal(summary.fixed.hits, summary.fixed.total, 'Fixed tempo, meter, family or project clock mismatch')
+if (single) {
+  assert(
+    summary.combined.total === records.length,
+    'Provide lead and accompaniment labels for each recording',
+  )
+  console.log('Exploratory full recordings', summary.combined.total)
+}
 if (process.env.WIRELUDE_VOICE_GATE === '1') {
+  assert.equal(
+    summary.scoredPerformance.hits,
+    summary.scoredPerformance.total,
+    'An expected instrument did not play',
+  )
+  for (const key of ['played_answer', 'played_texture'])
+    assert.equal(summary[key].hits, summary[key].total, key + ' mismatch')
   assert(
     summary.combined.total && summary.combined.hits === summary.combined.total,
     'Leading instrument, accompaniment, tempo or meter changed on a labelled variant',

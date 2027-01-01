@@ -1,4 +1,10 @@
-import { sectionalVoice, voiceFamily, chooseVoices } from './reference-voices.ts'
+import {
+  sectionLayers,
+  sectionalVoice,
+  voiceFamily,
+  chooseVoices,
+  ensembleLayers,
+} from './reference-voices.ts'
 import { phrasePlan, themeShape, type Phrasing } from './reference-phrasing.ts'
 import { makeLane, makeClip, type Lane, type Production, type PerformanceNote } from './production.ts'
 import { IDS, type Edit, type Note, type TrackId } from './types.ts'
@@ -143,9 +149,10 @@ export function arrange(
   const free = unmetered(style)
   const zither = voices.lead === 'guzheng'
   const chamberSolo = free && zither
-  if (colors.includes('guitar') && voices.drums !== 'membrane') voices.texture = 'guitar'
+  const resolved = detail.identity?.parts.texture || ensembleLayers(detail)
+  if (!resolved && colors.includes('guitar') && voices.drums !== 'membrane') voices.texture = 'guitar'
   if (!detail.phrasing && colors.includes('winds')) voices.answer = 'winds'
-  if (colors.includes('synth') && !colors.includes('guitar')) voices.texture = 'modalKeys'
+  if (!resolved && colors.includes('synth') && !colors.includes('guitar')) voices.texture = 'modalKeys'
   // Bright compound grooves need a short response ahead of the strings.
   const drivingCompound = compound && style.bright > 0.54 && p.drums > 0.68 && style.activity > 0.6
   if (drivingCompound && !detail.color && !detail.identity?.parts.lead) {
@@ -372,9 +379,23 @@ export function arrange(
     const pivot =
       !recalled && index >= 4 && index < 7 && h.modulation > 0.26 ? (h.modulation > 0.65 ? 5 : 7) : 0
     const degree = (d: number) => tonic + pivot + scale[wrap(d, 7)] + Math.floor(d / 7) * 12
+    const layer = sectionLayers(detail, index)
     const add = (id: Part, at: number, pitch: number, length: number, velocity: number) => {
       if (at < 0 || at >= steps) return
       if (backing) {
+        if (layer) {
+          if (id === 'texture') {
+            const breath = ['winds', 'clarinet', 'trumpet'].includes(voices.texture)
+            const presence = breath ? layer.breath : layer.keys
+            velocity *= 1 + 0.26 * presence
+            length *= 1 + (breath ? 0.14 * layer.breath : -0.16 * layer.accent)
+          }
+          if (id === 'answer') velocity *= 1 + 0.26 * layer.reply
+          if (id === 'strings') velocity *= 1 + 0.22 * layer.strings
+          if (id === 'pad' && resolved)
+            velocity *=
+              1 + 0.16 * (['strings', 'violin', 'cello'].includes(voices.pad) ? layer.strings : layer.keys)
+        }
         // Redistribute energy inside a phrase without moving its boundaries.
         velocity *= 1 + lift * (at / steps - 0.5) * (id === 'pad' || id === 'strings' ? 0.54 : 0.25)
         if (id === 'lead' && length < pulse * 1.8 && !zither)

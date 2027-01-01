@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { applyEdits, validateProject } from '../src/core.ts'
 import { demoProject } from '../src/demo.ts'
-import { melodyParts } from '../src/reference-review.ts'
+import { melodyParts, trimPassage, roleErrors } from '../src/reference-review.ts'
 import { playedPattern, sourceNotes } from '../src/production.ts'
 import {
   automatic,
@@ -559,4 +559,123 @@ test('Wind, brass and string quick previews retain their own voices and leave th
   )
   assert(fast.lanes.every((l) => 'previewModel' in l && l.previewModel))
   assert(!tl.lanes.some((l) => 'previewModel' in l))
+})
+
+test('Meter belongs to the tempo family even with a saved manual meter and a third fader', () => {
+  const [fast, slow, third] = band()
+  for (const [item, bpm, meter] of [
+    [fast, 180, '4/4'],
+    [slow, 90, '3/4'],
+    [third, 120, '4/4'],
+  ] as const) {
+    item.profile.bpm = bpm
+    item.profile.confidence = 0.75
+    Object.assign(item.profile.rhythm!, { meter, certainty: 0.9, manualMeter: item === fast })
+  }
+  for (let w = 5; w <= 100; w += 5) {
+    slow.weight = w
+    const pair = referenceBlend([fast, slow])
+    assert.deepEqual(
+      [pair.profile.bpm, pair.profile.rhythm!.meter, pair.leads.groove, pair.meterSource],
+      [90, '3/4', slow.id, slow.id],
+    )
+    slow.weight = 50
+    third.weight = w
+    for (const refs of [
+      [third, slow, fast],
+      [fast, third, slow],
+    ]) {
+      const mix = referenceBlend(refs)
+      assert.equal(mix.profile.bpm, Math.round((9000 + 120 * w) / (100 + w)))
+      assert.equal(mix.profile.rhythm!.meter, '3/4')
+      assert.equal(mix.meterSource, slow.id)
+    }
+  }
+  const manual = referenceBlend([slow, fast], { ...automatic, groove: fast.id })
+  assert.equal(manual.profile.rhythm!.meter, '4/4')
+  assert.equal(manual.profile.bpm, 180)
+  assert.equal(referenceBlend([fast, slow], automatic, false).profile.bpm, 135)
+})
+test('Common synth leads retain layered support. Unclassified voices keep their positive share', () => {
+  const [s, k] = band(),
+    d = s.profile.detail!
+  Object.assign(d.expression!, { vibrato: 0, separation: 0.28 })
+  d.color!.brilliance = 0.65
+  for (const b of d.backing!)
+    Object.assign(b, { layers: 0.76, kit: 0.73, hammer: 0.72, sustain: 0.6, reply: 0.52 })
+  const other = structuredClone(s)
+  other.id = 'chip'
+  other.profile.detail!.color!.hollow = 0.62
+  other.profile.detail!.color!.brilliance = 0.4
+  other.profile.detail!.tone!.sub = 0.02
+  const duet = blendReferences([s, other])
+  const parts = duet.detail!.identity!.parts
+  assert.deepEqual(
+    [parts.lead, parts.pad, parts.answer, parts.texture],
+    ['lead', 'guzheng', 'trumpet', 'feltkeys'],
+  )
+  const dry = source('Dry')
+  delete dry.profile.detail!.color
+  dry.weight = 100
+  k.weight = s.weight = 5
+  const v = chooseVoices(dry.profile, dry.profile.detail!, 'balanced', dry.profile.rhythm!)
+  const mixed = blendReferences([dry, s, k])
+  assert(mixed.detail!.identity!.players!.some((x) => x.voice === v.lead && x.share >= 100 / 110))
+  assert.equal(openStyle(styleFile(mixed, 16, 296)).profile.detail!.identity!.parts.lead, v.lead)
+})
+test('Short cells survive all 16 bar offsets, substitutions with ornaments and a final note', () => {
+  for (let n = 4; n <= 12; n++) {
+    const run = (shift: number, loops: number) =>
+      phraseRepetition(
+        Array.from({ length: loops }, (_, s) => {
+          const line = Array.from({ length: n }, (_, i) => {
+            const at = s * 48 + shift + (14 * i) / n
+            return {
+              bar: Math.floor(at / 16),
+              at,
+              pitch: 56 + ((i * 5) % 8) + s + (i === Math.floor(n / 2) ? s : 0),
+              length: 0.5,
+            }
+          })
+          if (s % 2) line.splice(1, 0, { ...line[1], at: line[1].at - 0.17, pitch: 68 - s, length: 0.1 })
+          return line
+        }).flat(),
+      )
+    const scores = Array.from({ length: 16 }, (_, shift) => run(shift, 8))
+    assert(Math.min(...scores) > 0.53)
+    assert(Math.max(...scores) - Math.min(...scores) < 0.1)
+    assert(run(3, 2) < 0.2)
+  }
+  const ostinato = Array.from({ length: 16 }, (_, i) => ({
+    pitch: 54 + [0, 3, 5, 7][i % 4],
+    bar: 0,
+    at: i,
+    length: 0.65,
+  }))
+  const a = phraseRepetition(ostinato),
+    b = phraseRepetition([...ostinato, { pitch: 69, bar: 1, at: 16, length: 1 }])
+  assert(a >= 0.45 && Math.abs(a - b) < 0.1)
+})
+test('Measured local trim changes only audible onsets in one role. No new pitches or velocity layers', () => {
+  const [s] = band()
+  const t = referenceSketch(s.profile, 296, 'balanced', 16)
+  const orig = structuredClone(t)
+  const adjusted = trimPassage(t, 'bass', 2, { start: 0, seconds: 5 })!
+  assert(adjusted)
+  assert.deepEqual(t, orig)
+  const read = (x: typeof t) => applyEdits(demoProject(), x.edits).production!.timeline!.lanes
+  const low = read(adjusted).find((l) => l.from === 'bass')!
+  assert(low.clips[0].notes.some((n) => n.trimDb === 2))
+  assert(!low.clips.slice(1).some((c) => c.notes.some((n) => n.trimDb)))
+  assert.deepEqual(
+    read(t).filter((l) => l.from !== 'bass'),
+    read(adjusted).filter((l) => l.from !== 'bass'),
+  )
+  const errors = roleErrors({
+    target: s.profile,
+    measured: { ...s.profile, bass: 0.5 },
+    stems: { lead: null, drums: null, harmony: null, bass: -32 },
+  })
+  assert.equal(errors.bass, 0.2)
+  assert.equal(errors.lead, null)
 })

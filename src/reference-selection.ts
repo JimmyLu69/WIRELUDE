@@ -477,9 +477,59 @@ function motifFit(a: CellNote[], b: CellNote[]) {
     const shift = offset(0) === offset(1) ? offset(0) : offset(2)
     let misses = 0
     for (let j = 0; j < b.length && misses <= 1; j++) if (offset(j) !== shift) misses++
-    if (misses > 1 || (extra && misses)) continue
+    if (misses > 1) continue
+    // A substituted note plus an extra event is plausible for an ornament,
+    // but not for an arbitrary inserted beat.
+    if (
+      extra &&
+      misses &&
+      (skip <= 0 ||
+        skip >= a.length - 1 ||
+        (a[skip].length ?? Infinity) > 0.38 ||
+        Math.min(a[skip + 1].at - a[skip].at, a[skip].at - a[skip - 1].at) > 0.45)
+    )
+      continue
     const fit = pulseSimilarity(line, b)
-    if (fit >= 0.8) best = Math.max(best, fit * (extra ? 0.83 : misses ? 0.76 : 1))
+    if (fit >= (b.length === 4 && misses ? 0.94 : extra && misses ? 0.86 : 0.8))
+      best = Math.max(best, fit * (extra ? (misses ? 0.74 : 0.83) : misses ? 0.76 : 1))
+  }
+  return best
+}
+// Count non-overlapping returns on the performance clock. A grace note
+// belongs to the attack that follows it. A bar line is not a phrase break.
+function recurringRuns(events: CellNote[]) {
+  const clean = events.filter(
+    (n, i) =>
+      !(
+        (n.length ?? Infinity) <= 0.32 &&
+        i + 1 < events.length &&
+        events[i + 1].at - n.at <= 0.38 &&
+        events[i + 1].at > n.at
+      ),
+  )
+  let best = 0
+  // Test a run at each onset, then extend it only if the next cell also
+  // fits. Charge the first two occurrences to the free reprise budget.
+  for (let size = 4; size <= 12 && size * 3 <= clean.length; size++) {
+    let matched = 0
+    for (let start = 0; start + size * 3 <= clean.length; start++) {
+      const head = clean.slice(start, start + size)
+      if (head.at(-1)!.at - head[0].at > 32) continue
+      const period = clean[start + size].at - head[0].at
+      const fits = (i: number) =>
+        Math.abs(clean[i].at - clean[i - size].at - period) <= 0.22 * period
+          ? motifFit(head, clean.slice(i, i + size))
+          : 0
+      if (!fits(start + size)) continue
+      let cursor = start + 2 * size
+      for (; cursor + size <= clean.length; cursor += size) {
+        const score = fits(cursor)
+        if (!score) break
+        matched += score * size
+      }
+      if (cursor > start + 2 * size) start = cursor - 1
+    }
+    best = Math.max(best, matched / Math.max(1, clean.length))
   }
   return best
 }
@@ -488,7 +538,15 @@ export function phraseRepetition(events: CellNote[]) {
   // Track short cells across instruments and bar lines. A single return
   // is allowed. Overused onset grids are weaker evidence than pitches.
   const byBar = new Map<number, typeof events>()
+  // Isolated phrases should contribute once even when an upbeat splits them
+  // across two notated bars. For continuous writing keep the metric grid.
+  const spans: CellNote[][] = []
   for (const e of events) {
+    if (!spans.length || e.at - spans.at(-1)!.at(-1)!.at > 8) spans.push([])
+    spans.at(-1)!.push(e)
+  }
+  const runs = spans.length >= 3 && spans.every((x) => x.length <= 13 && x.length >= 4)
+  for (const e of runs ? spans.flatMap((xs, i) => xs.map((x) => ({ ...x, bar: i * 2 }))) : events) {
     if (!byBar.has(e.bar)) byBar.set(e.bar, [])
     byBar.get(e.bar)!.push(e)
   }
@@ -514,10 +572,10 @@ export function phraseRepetition(events: CellNote[]) {
       // Count musical occurrences, independent of intervening rests.
       // A first reprise is free and exact overlapping windows are shared
       // with the longer detector below.
-      if (line.length >= 5 && line.length <= 13) {
+      if (line.length >= 4 && line.length <= 13) {
         let hits = 0,
           best = 0
-        for (let length = Math.max(5, line.length - 1); length <= Math.min(13, line.length + 1); length++) {
+        for (let length = Math.max(4, line.length - 1); length <= Math.min(13, line.length + 1); length++) {
           for (const other of grids.get(length) ?? []) {
             if (other === line || Math.min(other.length, line.length) > 12) continue
             const fit = motifFit(line, other)
@@ -573,7 +631,7 @@ export function phraseRepetition(events: CellNote[]) {
       const candidate = prior[j]
       // One bar can supply several overlapping matches. Assign at most
       // one reprise to that occurrence of the phrase.
-      if (candidate[0].bar === line[0].bar && byBar.size > 1) continue
+      if (candidate[4].at >= line[0].at) continue
       if (candidate[0].bar === lastBar) continue
       const error = mean(
         line.slice(1).map((n, k) => Math.abs(n.at - line[k].at - (candidate[k + 1].at - candidate[k].at))),
@@ -591,9 +649,12 @@ export function phraseRepetition(events: CellNote[]) {
     if (seen) repeats += (seen === 1 ? 0.25 : 1) * closest
     if (line.slice(2).every((n, j) => n.pitch === line[j].pitch)) loops++
   }
-  return bound(
-    Math.max((repeats + loops) / Math.max(1, events.length - 4), long / Math.max(1, byBar.size)) +
-      short / Math.max(1, byBar.size),
+  return Math.max(
+    recurringRuns(events),
+    bound(
+      Math.max((repeats + loops) / Math.max(1, events.length - 4), long / Math.max(1, byBar.size)) +
+        short / Math.max(1, byBar.size),
+    ),
   )
 }
 // Score internal relationships only. Compare interval motion, never

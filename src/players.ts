@@ -5,6 +5,7 @@ import {
   createAcoustic,
   prepareSelected,
   prepareAcoustic,
+  supportsBow,
   acousticRoot,
   acousticTakes,
   strokeDuration,
@@ -208,6 +209,19 @@ function planTake(lane: Lane, h: ReturnType<typeof phrased>[number], turns: Map<
     amplitude: (k: number) => strength * (n === 1 || index === 15 ? 1 : k % 2 ? 0.68 : 0.83),
   }
 }
+// Playback and lookahead must agree about the selected sample extent. Cover
+// bends, connected attacks, pedal, and the whole release, including strokes.
+function takeDuration(lane: Lane, h: ReturnType<typeof phrased>[number], cents: number, available: number) {
+  const bend = h.expression?.reduce((a, b) => Math.max(a, Math.abs(b.bend)), 0) ?? 0
+  const index = recordingIndex(lane.source, h.style)
+  const bowed = index != null && supportsBow(index) && h.style === 'bow'
+  const gate = bowed
+    ? h.length * 0.8 + 0.15
+    : h.length + (lane.source === 'piano' ? (h.damper ?? 0) : 0) + 0.25 + 0.55 * lane.pedal
+  const linked = h.connected || h.style === 'legato'
+  const guard = linked ? 0.1 : 0.024
+  return guard + Math.min(gate, available) * 2 ** ((cents + 100 * bend + (linked ? 110 : 65)) / 1200)
+}
 export function acousticTrace(notes: PerformanceNote[], lane: Lane, dt: number, selection = notes) {
   if (lane.pack || lane.bank || recorded[lane.source] == null) return []
   const hits = phrased(notes, lane, dt),
@@ -228,7 +242,10 @@ export function acousticTrace(notes: PerformanceNote[], lane: Lane, dt: number, 
         key: h.pitch,
         style: h.style,
         linked: h.connected,
-        attack: acousticTakes(index, h.pitch, amplitude(stroke), turn + i),
+        attack: acousticTakes(index, h.pitch, amplitude(stroke), turn + i).map((z) => ({
+          ...z,
+          seconds: takeDuration(lane, h, z.cents, Infinity),
+        })),
       }
     })
   })
@@ -832,11 +849,7 @@ export async function renderPlayer(
             if (!slots.has(z.slot)) slots.set(z.slot, h.t)
             if (session.attacks) {
               const times = extent.get(index) ?? new Map<number, number>()
-              const bend = h.expression?.reduce((a, b) => Math.max(a, Math.abs(b.bend)), 0) ?? 0
-              const gate =
-                h.length + (lane.source === 'piano' ? (h.damper ?? 0) : 0) + 0.25 + 0.55 * lane.pedal
-              const seconds =
-                0.1 + Math.min(gate, frames / rate - h.t) * 2 ** ((z.cents + 100 * bend + 85) / 1200)
+              const seconds = takeDuration(lane, h, z.cents, frames / rate - h.t)
               times.set(z.slot, Math.max(times.get(z.slot) ?? 0, seconds))
               extent.set(index, times)
             }

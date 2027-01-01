@@ -259,6 +259,16 @@ try {
     assert.equal(q.independence, null)
     assert.equal(q.stems.length, proposal.report.windows.length)
     assert(q.stems.some((w) => Object.values(w).some(Number.isFinite)))
+    assert.equal(q.roleErrors.length, q.stems.length)
+    for (const [i, window] of proposal.report.windows.entries()) {
+      assert.deepEqual(window.after, q.stems[i])
+      assert.deepEqual(window.before, proposal.report.before.quality.stems[i])
+      assert.deepEqual(window.roleErrors, q.roleErrors[i])
+    }
+    for (const attempt of proposal.report.attempts) {
+      assert(attempt.reason)
+      if (attempt.kept) assert(attempt.reason === 'improved' && attempt.paired.every((d) => d >= -3))
+    }
     assert(q.coverage > 0 && q.coverage <= 100 && q.style <= 100 && q.references === 0)
     assert.deepEqual(await get(), original)
     const rejected = await rpc.callTool({ ...request, arguments: { ...request.arguments, passes: 4 } })
