@@ -355,3 +355,45 @@ test('A transient error retries a single slice, a missing zone permits fallback 
   await assert.rejects(requestSample(url, sampleSession(controller.signal)), { name: 'AbortError' })
   assert.equal(calls, 4)
 })
+test('Hosted slices keep streaming past 12s but a stalled reader still retries once', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
+  const attempts: AbortSignal[] = []
+  let feed: ReadableStreamDefaultController<Uint8Array>
+  t.mock.method(globalThis, 'fetch', async (_: string, { signal }: RequestInit) => {
+    attempts.push(signal!)
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          feed = controller
+          signal!.addEventListener('abort', () => controller.error(signal!.reason), { once: true })
+        },
+      }),
+    )
+  })
+  const url = '/takes/slow/feltkeys-16.ogg'
+  const loading = requestSample(url, sampleSession())
+  await flush()
+  for (const n of [1, 2, 3]) {
+    t.mock.timers.tick(8000)
+    await flush()
+    assert.equal(attempts[0].aborted, false)
+    feed!.enqueue(Uint8Array.of(n))
+    await flush()
+  }
+  feed!.close()
+  assert.deepEqual([...new Uint8Array(await loading)], [1, 2, 3])
+  assert.equal(attempts.length, 1)
+  const failed = assert.rejects(requestSample(url, sampleSession()), /Sample timed out/)
+  await flush()
+  t.mock.timers.tick(12001)
+  await flush()
+  assert.equal(attempts[1].aborted, true)
+  t.mock.timers.tick(121)
+  await flush()
+  assert.equal(attempts.length, 3)
+  t.mock.timers.tick(24001)
+  await failed
+  assert.equal(attempts[2].aborted, true)
+  assert.equal(attempts.length, 3)
+})

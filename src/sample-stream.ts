@@ -195,10 +195,33 @@ async function get(url: string, signal: AbortSignal, onset: number) {
       const cancel = () => timeout.abort(signal.reason)
       signal.throwIfAborted()
       signal.addEventListener('abort', cancel, { once: true })
-      const timer = sliced ? setTimeout(() => timeout.abort(Error('Sample timed out')), 12000) : undefined
+      // Six downloads can share a slow link. A slice that is still arriving
+      // must not lose all its bytes at the first 12-second boundary.
+      const expire = () => timeout.abort(Error('Sample timed out'))
+      const deadline = sliced ? setTimeout(expire, 90000) : undefined
+      let idle: ReturnType<typeof setTimeout> | undefined
+      const progress = () => {
+        clearTimeout(idle)
+        idle = setTimeout(expire, attempt ? 24000 : 12000)
+      }
+      if (sliced) progress()
       try {
         const response = await fetch(url, { signal: timeout.signal })
-        if (response.ok) return await response.arrayBuffer()
+        if (response.ok) {
+          if (!sliced || !response.body) return await response.arrayBuffer()
+          progress()
+          const body = response.body.pipeThrough(
+            new TransformStream<Uint8Array, Uint8Array>({
+              transform(chunk, target) {
+                if (chunk.byteLength) progress()
+                target.enqueue(chunk)
+              },
+            }),
+          )
+          const bytes = await new Response(body).arrayBuffer()
+          timeout.signal.throwIfAborted()
+          return bytes
+        }
         if (sliced && [404, 410].includes(response.status)) throw new MissingTake()
         retry &&= [408, 429].includes(response.status) || response.status >= 500
         throw Error('Instrument download failed (' + response.status + ')')
@@ -206,7 +229,8 @@ async function get(url: string, signal: AbortSignal, onset: number) {
         signal.throwIfAborted()
         if (!retry || e instanceof MissingTake) throw e
       } finally {
-        clearTimeout(timer)
+        clearTimeout(idle)
+        clearTimeout(deadline)
         signal.removeEventListener('abort', cancel)
       }
       await new Promise((r) => setTimeout(r, 120))
