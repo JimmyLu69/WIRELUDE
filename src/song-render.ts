@@ -5,6 +5,7 @@ import { roomIR } from './spaces.ts'
 import { conductor, curveValue, type Conductor } from './conductor.ts'
 import {
   performanceClips,
+  playedPattern,
   laneOrder,
   sourceNotes,
   type Lane,
@@ -717,7 +718,7 @@ async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
           if (c.samples.length)
             placeClip(b, await decodeSample(decode, c.samples[c.take]), c, dt, clock, offsetFrame)
           else if (lane.source === 'mix' || IDS.some((id) => id === lane.source))
-            placeClip(b, await pattern(lane.source, c.patternNotes), c, dt, clock, offsetFrame)
+            placeClip(b, await pattern(lane.source, playedPattern(lane, c)), c, dt, clock, offsetFrame)
           else await drawVoice(b, c)
         }
       if (lane.moves?.length && !lane.frozen) {
@@ -741,10 +742,11 @@ async function renderRange(p: Project, opts: RenderOptions, overlap = 0) {
                 continue
               let voice: AudioBuffer
               if (lane.source === 'mix' || lane.source === part) {
-                const notes = c.patternNotes?.[part] ?? p.tracks.find((t) => t.id === part)!.notes
+                const overrides = playedPattern(lane, c)
+                const notes = overrides?.[part] ?? p.tracks.find((t) => t.id === part)!.notes
                 voice = await pattern(
                   part,
-                  keys?.length ? { [part]: notes.filter((n) => keys.includes(n.pitch)) } : c.patternNotes,
+                  keys?.length ? { [part]: notes.filter((n) => keys.includes(n.pitch)) } : overrides,
                 )
               } else {
                 await drawVoice(stem, c, keys)

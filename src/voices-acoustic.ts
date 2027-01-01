@@ -1,4 +1,12 @@
-import { sharedDecode, loadTake, hasTakes, requestSample, type SampleSession } from './sample-stream.ts'
+import {
+  sharedDecode,
+  loadZones,
+  MissingTake,
+  loadTake,
+  hasTakes,
+  requestSample,
+  type SampleSession,
+} from './sample-stream.ts'
 import extra from './articulations.json'
 import { sustainOffset, takeOrdinal } from './types.ts'
 import { catalog } from './acoustic-catalog.ts'
@@ -155,25 +163,28 @@ async function load(index: number, session?: SampleSession) {
 export async function prepareSelected(
   ctx: BaseAudioContext,
   index: number,
-  slots: Set<number>,
+  slots: Map<number, number>,
   session: SampleSession,
 ) {
   const { id, zones } = entries[index]
   if (cache.has(index) || !hasTakes(id)) return prepareAcoustic(ctx, index, session)
   const notes: SetOfNotes = new Map()
   try {
-    await Promise.all(
-      Array.from(slots, async (slot) => {
-        const [root, layer, take, , , from, to] = zones[slot]
-        const buffer = await loadTake(id, slot, session)
-        const local = sources[index].byKey.get(root)!.findIndex((x) => x.slot === slot)
-        const group = notes.get(root) ?? []
-        group[local] = { root, layer, take, buffer, loopStart: from / 44100, loopEnd: to / 44100 }
-        notes.set(root, group)
-      }),
+    await loadZones(session, id, (s) =>
+      Promise.all(
+        Array.from(slots, async ([slot, t]) => {
+          const [root, layer, take, , , from, to] = zones[slot]
+          const buffer = await loadTake(id, slot, s, t)
+          const local = sources[index].byKey.get(root)!.findIndex((x) => x.slot === slot)
+          const group = notes.get(root) ?? []
+          group[local] = { root, layer, take, buffer, loopStart: from / 44100, loopEnd: to / 44100 }
+          notes.set(root, group)
+        }),
+      ),
     )
-  } catch {
+  } catch (e) {
     session.signal?.throwIfAborted()
+    if (!(e instanceof MissingTake)) throw e
     return prepareAcoustic(ctx, index, session)
   }
   const map = prepared.get(ctx) ?? new Map()

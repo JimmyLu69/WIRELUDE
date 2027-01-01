@@ -177,7 +177,7 @@ export function harmonicPulse(x: Float32Array, y: Float32Array, rate: number) {
   const n = 256,
     window = Float64Array.from({ length: n }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n))
   const width = Math.min(800, Math.floor((x.length / 4 - stride * n) / hop))
-  if (width < 640) return
+  if (width < 370) return
   const band = Math.min(32, Math.floor((220 * n * stride) / rate))
   const input = new Float64Array(n)
   // Sample a second and third phase inside each quarter when there is

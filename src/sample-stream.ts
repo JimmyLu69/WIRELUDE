@@ -14,6 +14,7 @@ export type SampleSession = {
   signal?: AbortSignal
   notify?: (progress: SampleProgress) => void
   progress: SampleProgress
+  onsets?: Map<string, number>
 }
 export function sampleSession(signal?: AbortSignal, notify?: SampleSession['notify']): SampleSession {
   return {
@@ -34,8 +35,8 @@ export function sampleSession(signal?: AbortSignal, notify?: SampleSession['noti
 type Job = { controller: AbortController; users: number; task: Promise<ArrayBuffer> }
 const downloading = new Map<string, Job>()
 let active = 0
-const waiting = new Set<() => void>()
-function acquire(signal: AbortSignal) {
+const waiting = new Map<() => void, number>()
+function acquire(signal: AbortSignal, onset: number) {
   return new Promise<void>((resolve, reject) => {
     const stop = () => {
       waiting.delete(start)
@@ -50,7 +51,7 @@ function acquire(signal: AbortSignal) {
     if (signal.aborted) return stop()
     if (active < 6) return start()
     signal.addEventListener('abort', stop, { once: true })
-    waiting.add(start)
+    waiting.set(start, onset)
   })
 }
 type Manifest = Record<string, { hash: string; zones: [number, number, number][] }>
@@ -93,8 +94,11 @@ const take = sharedDecode((key: string, session) => {
   const [id, slot] = key.split('/')
   return decodeTake(id, Number(slot), session)
 })
-export function loadTake(id: string, slot: number, session: SampleSession) {
-  return take(id + '/' + slot, session)
+export function loadTake(id: string, slot: number, session: SampleSession, onset = 0) {
+  const times = (session.onsets ??= new Map())
+  const key = id + '/' + slot
+  times.set(key, Math.min(times.get(key) ?? Infinity, onset))
+  return take(key, session)
 }
 async function decodeTake(id: string, slot: number, session: SampleSession) {
   session.signal?.throwIfAborted()
@@ -108,7 +112,7 @@ async function decodeTake(id: string, slot: number, session: SampleSession) {
     return hit
   }
   const [start, length] = zones[slot]
-  const bytes = await requestSample(url, session)
+  const bytes = await requestSample(url, session, session.onsets?.get(id + '/' + slot))
   const startDecode = performance.now()
   let decoded: AudioBuffer
   try {
@@ -139,8 +143,42 @@ async function decodeTake(id: string, slot: number, session: SampleSession) {
   }
   return buffer
 }
-async function get(url: string, signal: AbortSignal) {
-  await acquire(signal)
+export class MissingTake extends Error {}
+// Only an absent zone may fall back to a complete bank. A transport
+// failure must never amplify a small request into a multi-MB download.
+type ZoneGroup = { session: SampleSession; controller: AbortController; users: number; cancel: () => void }
+const zonesByRender = new WeakMap<SampleSession, Map<string, ZoneGroup>>()
+export async function loadZones<T>(
+  session: SampleSession,
+  id: string,
+  read: (s: SampleSession) => Promise<T>,
+) {
+  session.signal?.throwIfAborted()
+  let groups = zonesByRender.get(session)
+  if (!groups) zonesByRender.set(session, (groups = new Map()))
+  let group = groups.get(id)
+  if (!group) {
+    const controller = new AbortController()
+    const cancel = () => controller.abort()
+    group = { session: { ...session, signal: controller.signal }, users: 0, cancel, controller }
+    session.signal?.addEventListener('abort', cancel, { once: true })
+    groups.set(id, group)
+  }
+  group.users++
+  try {
+    return await read(group.session)
+  } catch (error) {
+    group.controller.abort(error)
+    throw error
+  } finally {
+    if (!--group.users) {
+      session.signal?.removeEventListener('abort', group.cancel)
+      groups.delete(id)
+    }
+  }
+}
+async function get(url: string, signal: AbortSignal, onset: number) {
+  await acquire(signal, onset)
   try {
     if (url.startsWith('/takes/') && typeof caches !== 'undefined') {
       const cached = await caches
@@ -150,21 +188,48 @@ async function get(url: string, signal: AbortSignal) {
       if (cached) return await cached.arrayBuffer()
     }
     signal.throwIfAborted()
-    const response = await fetch(url, { signal })
-    if (!response.ok) throw Error('Instrument download failed (' + response.status + ')')
-    return await response.arrayBuffer()
+    const sliced = url.startsWith('/takes/')
+    for (let attempt = 0; ; attempt++) {
+      let retry = sliced && !attempt
+      const timeout = new AbortController()
+      const cancel = () => timeout.abort(signal.reason)
+      signal.throwIfAborted()
+      signal.addEventListener('abort', cancel, { once: true })
+      const timer = sliced ? setTimeout(() => timeout.abort(Error('Sample timed out')), 12000) : undefined
+      try {
+        const response = await fetch(url, { signal: timeout.signal })
+        if (response.ok) return await response.arrayBuffer()
+        if (sliced && [404, 410].includes(response.status)) throw new MissingTake()
+        retry &&= [408, 429].includes(response.status) || response.status >= 500
+        throw Error('Instrument download failed (' + response.status + ')')
+      } catch (e) {
+        signal.throwIfAborted()
+        if (!retry || e instanceof MissingTake) throw e
+      } finally {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', cancel)
+      }
+      await new Promise((r) => setTimeout(r, 120))
+    }
   } finally {
     active--
-    waiting.values().next().value?.()
+    let first: (() => void) | undefined,
+      earliest = Infinity
+    for (const [start, time] of waiting)
+      if (!first || time < earliest) {
+        first = start
+        earliest = time
+      }
+    first?.()
   }
 }
-export async function requestSample(url: string, session: SampleSession) {
+export async function requestSample(url: string, session: SampleSession, onset = 0) {
   const { signal, progress, notify } = session
   signal?.throwIfAborted()
   let job = downloading.get(url)
   if (!job || job.controller.signal.aborted) {
     const controller = new AbortController()
-    const task = get(url, controller.signal).finally(() => {
+    const task = get(url, controller.signal, onset).finally(() => {
       if (downloading.get(url)?.controller === controller) downloading.delete(url)
     })
     job = { controller, task, users: 0 }

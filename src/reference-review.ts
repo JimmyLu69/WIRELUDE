@@ -2,7 +2,7 @@ import { sampleSession, type SampleProgress } from './sample-stream.ts'
 import { barEnergy, unmetered } from './reference-arrange.ts'
 import { conflicts, shortlist, screen, writing } from './reference-selection.ts'
 import type { MotifIndex } from './reference-distance.ts'
-import { leadOptions } from './reference-voices.ts'
+import { backingOptions, leadOptions } from './reference-voices.ts'
 import { sourceNotes, type Lane } from './production.ts'
 import { applyEdits } from './core.ts'
 import { conductor } from './conductor.ts'
@@ -692,6 +692,44 @@ export function stemMeters() {
     },
   }
 }
+export function melodyParts(s: Sketch) {
+  const song = s.edits.find((e) => e.op === 'production')?.value?.timeline
+  if (!song) return []
+  const clock = conductor(song, s.bpm)
+  const owners: { at: number; index: number }[] = []
+  const voices = song.lanes
+    .filter((l) => l.musicalRole === 'melody')
+    .map((l, index) => {
+      let seconds = 0,
+        notes = 0
+      for (const [i, c] of l.clips.entries()) {
+        for (const n of c.localNotes || c.notes.length ? c.notes : s.phrases[i].lead) {
+          const at = c.at + n.step
+          seconds += clock.at(at + n.length) - clock.at(at)
+          owners.push({ at, index })
+          notes++
+        }
+      }
+      return {
+        source: l.source,
+        seconds: Math.round(seconds * 100) / 100,
+        notes,
+        gain: l.volume,
+        entries: [] as number[],
+      }
+    })
+  owners
+    .sort((a, b) => a.at - b.at)
+    .forEach(({ index, at }, i) => {
+      if (owners[i - 1]?.index !== index) voices[index].entries.push(clock.barAt(at) + 1)
+    })
+  return voices
+}
+function backingLane(s: Sketch) {
+  return s.edits
+    .find((e) => e.op === 'production')
+    ?.value?.timeline?.lanes.find((l) => l.from === 'pad' && l.name === 'Harmony')
+}
 function leadLane(s: Sketch) {
   return s.edits
     .find((e) => e.op === 'production')
@@ -775,10 +813,15 @@ export async function refineReference(
         return [key, values.length ? Math.round(mean(values)) : null]
       }),
     ) as ReturnType<typeof ensembleMatch>
-    const { musicality, repetition, reprise } = writing(take, target)
-    const lead = leadLane(take)
+    const { musicality, repetition, reprise, structure, theme } = writing(take, target)
+    const lead = leadLane(take),
+      pad = backingLane(take)
     const quality = {
       instrumentCandidates: lead ? leadOptions(target, lead.source) : [],
+      backingCandidates: pad ? backingOptions(target, pad.source) : [],
+      melodyParts: melodyParts(take),
+      theme,
+      structureFit: Math.round(100 * (1 - structure)),
       stems: windows.map((w) => w.stems),
       style: Number(mean(windows.map((w) => w.score)).toFixed(2)),
       rawStyle: Number(mean(windows.map((w) => w.raw)).toFixed(2)),
@@ -821,8 +864,10 @@ export async function refineReference(
     kept: boolean
     local?: number
     instrument?: Lane['source']
+    role?: 'lead' | 'harmony'
   }[] = []
-  async function audition(next: Sketch, kind: Correction, local?: number) {
+  async function audition(next: Sketch, kind: Correction, local?: number, role: 'lead' | 'harmony' = 'lead') {
+    const instrumentLane = role === 'lead' ? leadLane : backingLane
     const report = trial.report
     if (conflicts(next, guards)) {
       attempts.push({ kind, score: report.score, peak: report.peak, kept: false })
@@ -830,12 +875,12 @@ export async function refineReference(
     }
     let tested = await evaluate(applyEdits(project, next.edits), next)
     if (kind === 'timbre') {
-      // Match measured lead energy on the same passages. Score the
+      // Match measured role energy on the same passages. Score the
       // adjusted render itself, and leave unknown/silent stems alone.
-      const level = leadLane(next)!
+      const level = instrumentLane(next)!
       const delta = trial.windows.flatMap((w, i) => {
-        const a = w.stems.lead,
-          b = tested.windows[i].stems.lead
+        const a = w.stems[role],
+          b = tested.windows[i].stems[role]
         return a == null || b == null ? [] : [a - b]
       })
       const db = Math.max(-5, Math.min(5, mean(delta)))
@@ -881,7 +926,8 @@ export async function refineReference(
       peak,
       kept,
       local,
-      instrument: kind === 'timbre' ? leadLane(next)?.source : undefined,
+      instrument: kind === 'timbre' ? instrumentLane(next)?.source : undefined,
+      role: kind === 'timbre' ? role : undefined,
     })
     if (kept) {
       trial = tested
@@ -896,12 +942,18 @@ export async function refineReference(
       original.alternatives?.map((s) =>
         referenceSketch(target, s.seed, original.direction, original.bars, s.repairs, s.repairBacking),
       ) ?? shortlist(target, original.bars, original.seed, guards, original.direction).map((q) => q.take)
-    // Compare one alternate instrument on exactly the same notes, at
-    // the same offsets. Keep the existing two-challenger audio budget.
-    const alternate = before.quality.instrumentCandidates[1]
-    if (alternate) {
-      const next = structuredClone(original)
-      const part = leadLane(next)!
+    // At most one challenger per role, with a shared candidate budget.
+    // Preserve the other half of an intentional duet.
+    let testedVoices = 0
+    for (const role of ['lead', 'harmony'] as const) {
+      const alternate = (
+        role === 'lead' ? before.quality.instrumentCandidates : before.quality.backingCandidates
+      )[1]
+      if (!alternate || (role === 'lead' && before.quality.melodyParts.some((v) => v.source === alternate)))
+        continue
+      const next = structuredClone(best)
+      const part = (role === 'lead' ? leadLane : backingLane)(next)!
+      testedVoices++
       part.source = alternate
       part.style = 'natural'
       for (const clip of part.clips)
@@ -912,9 +964,9 @@ export async function refineReference(
       next.instruments = next.edits
         .find((e) => e.op === 'production')!
         .value!.timeline!.lanes.map((l) => l.source)
-      await audition(next, 'timbre')
+      await audition(next, 'timbre', undefined, role)
     }
-    for (const candidate of runners.filter((s) => s.seed !== original.seed).slice(0, alternate ? 1 : 2)) {
+    for (const candidate of runners.filter((s) => s.seed !== original.seed).slice(0, testedVoices ? 1 : 2)) {
       signal?.throwIfAborted()
       await audition(candidate, 'candidate')
     }

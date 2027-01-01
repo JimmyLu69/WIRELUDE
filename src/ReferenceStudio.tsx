@@ -10,7 +10,8 @@ import {
   Square,
   X,
 } from 'lucide-react'
-import { streamPreview, type Continuation } from './reference-stream.ts'
+import { melodyParts } from './reference-review.ts'
+import { previewScore, streamPreview, type Continuation } from './reference-stream.ts'
 import { sampleSession, type SampleProgress } from './sample-stream.ts'
 import { refineReference, type Correction } from './reference-review.ts'
 import { screen } from './reference-selection.ts'
@@ -145,7 +146,7 @@ function Score({
       </small>
       <small>
         {w('Repeated cells', '短句重复度')} {q.recurrence}% · {w('Theme and form fit', '主题与曲式匹配')}{' '}
-        {q.developmentFit}%
+        {q.developmentFit}% · {labels.structure} {q.structureFit}%
       </small>
       <small>
         {w('Last sample', '音源就绪')} {timing.lastSampleMs} ms · {w('Decode (sum)', '累计解码')}{' '}
@@ -165,7 +166,14 @@ function Score({
           .map(
             (a, i) =>
               controls[a.kind] +
-              (a.instrument ? ' ' + w(...instruments[a.instrument]) + ' · ' + a.score : '') +
+              (a.instrument
+                ? ' ' +
+                  (a.role === 'harmony' ? labels.harmony : w('Lead', '主音')) +
+                  ' · ' +
+                  w(...instruments[a.instrument]) +
+                  ' · ' +
+                  a.score
+                : '') +
               (a.kind === 'candidate' ? ' ' + (i + 2) + ' · ' + a.score : '') +
               (a.kept ? ' ✓' : ' ×'),
           )
@@ -442,6 +450,8 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
   const [sketches, show] = useState<Sketch[]>([])
   const [listening, mark] = useState<number | string>()
   const [part, section] = useState(-1)
+  const hosted = !!document.querySelector('meta[name="wirelude-build"]')
+  const [quick, setQuick] = useState(hosted)
   const [preparing, prepare] = useState<number>()
   const last = useRef<{ sketch: Sketch; p: Project; part: number; audio: AudioBuffer } | undefined>(undefined)
   const streaming = useRef<{ sketch: Sketch; p: Project; parts: AudioBuffer[] } | undefined>(undefined)
@@ -1242,6 +1252,28 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                     : w('Too few clear notes to compare', '清晰音符不足，无法充分比对')}
               </small>
             )}
+            <div className="ref-row ref-sections" role="group" aria-label={w('Listen', '试听')}>
+              {[true, false].map((fast) => (
+                <button
+                  key={String(fast)}
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={quick === fast}
+                  className={quick === fast ? 'selected' : ''}
+                  onClick={() => {
+                    if (quick === fast) return
+                    stopAudition()
+                    streaming.current = undefined
+                    last.current = undefined
+                    setQuick(fast)
+                  }}
+                >
+                  {fast
+                    ? w('Quick · modeled sound', '快速试听 · 模拟音色')
+                    : w('Full quality · original instruments', '原音质 · 原始乐器')}
+                </button>
+              ))}
+            </div>
             {bars > 8 && (
               <div className="ref-row ref-sections" role="group" aria-label={w('Audition range', '试听范围')}>
                 <span>{w('Listen', '试听')}</span>
@@ -1268,6 +1300,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
             <div className="ref-grid">
               {sketches.map((s, i) => {
                 const playing = listening === i && aud
+                const players = melodyParts(s)
                 return (
                   <div className={'ref-take' + (playing ? ' is-playing' : '')} key={s.direction}>
                     <div className="ref-row">
@@ -1290,6 +1323,25 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                       {s.instruments.length} {w('lanes', '轨')} ·{' '}
                       {s.instruments.map((id) => w(...instruments[id])).join(' · ')}
                     </small>
+                    {players.length > 1 && (
+                      <small>
+                        {w('Lead', '主音')} ·{' '}
+                        {players
+                          .map(
+                            (v) =>
+                              w(...instruments[v.source]) +
+                              ' × ' +
+                              v.notes +
+                              ' (' +
+                              v.seconds +
+                              ' s) ' +
+                              w('bars', '小节') +
+                              ' ' +
+                              v.entries.join(', '),
+                          )
+                          .join(' · ')}
+                      </small>
+                    )}
                     {audits[i] ? (
                       <Score
                         disabled={busy}
@@ -1398,6 +1450,7 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                                     if (!controller.signal.aborted && alive.current) reportProgress(step)
                                   },
                                   streaming.current.parts,
+                                  quick ? 'quick' : hosted ? 'full' : 'local',
                                 )
                                 if (!alive.current || !active.current || token !== jobId.current) {
                                   controller.abort()
@@ -1410,9 +1463,15 @@ export function ReferenceStudio({ p, draft, busy, aud, visible, idle, stage, lis
                               const audio =
                                 cached?.sketch === s && cached.p === p && cached.part === part
                                   ? cached.audio
-                                  : await audition(preview(s), s, part, controller.signal, (step) => {
-                                      if (!controller.signal.aborted && alive.current) reportProgress(step)
-                                    })
+                                  : await audition(
+                                      quick ? previewScore(preview(s)) : preview(s),
+                                      s,
+                                      part,
+                                      controller.signal,
+                                      (step) => {
+                                        if (!controller.signal.aborted && alive.current) reportProgress(step)
+                                      },
+                                    )
                               if (!alive.current || !active.current || token !== jobId.current) return
                               last.current = { sketch: s, p, part, audio }
                               listen(audio, () => mark(undefined))

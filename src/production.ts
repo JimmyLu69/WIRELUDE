@@ -248,8 +248,16 @@ export const regionSchema = z
   })
   .strict()
 export type RegionEdit = z.infer<typeof regionSchema>
-export function clipTrackNotes(t: Track, c: Clip) {
-  return c.patternNotes?.[t.id] ?? t.notes
+// Reference synth lanes can carry fractional swing, an explicit rest or
+// a handoff. Preserve an editor override when one has subsequently been made.
+export function playedPattern(l: Lane, c: Clip): Clip['patternNotes'] {
+  const id = l.from
+  if (id && id === l.source && c.localNotes && !c.patternNotes?.[id])
+    return { ...c.patternNotes, [id]: c.notes }
+  return c.patternNotes
+}
+export function clipTrackNotes(t: Track, c: Clip, lane?: Lane) {
+  return (lane ? playedPattern(lane, c) : c.patternNotes)?.[t.id] ?? t.notes
 }
 export function audibleTracks(p: Project) {
   const solo = p.tracks.some((t) => t.solo)
@@ -352,6 +360,7 @@ export function clipNoteTime(c: Clip, at: number, length: number) {
 }
 
 export function sourceNotes(p: Project, l: Lane, c: Clip): PerformanceNote[] {
+  if (l.from && l.source === l.from && c.patternNotes?.[l.from]) return c.patternNotes[l.from]!
   if (c.localNotes || c.notes.length) return c.notes
   return (
     p.tracks

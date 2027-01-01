@@ -106,7 +106,12 @@ async function withRenderer<T>(work: (tab: Page) => Promise<T>) {
     await tab.waitForFunction(() => Object.hasOwn(window, 'renderWirelude'), undefined, { timeout: 15000 })
     return await work(tab)
   } finally {
-    await browser.close()
+    // Windows Chrome may spend several seconds disposing its temporary
+    // profile after evaluation. Close the private renderer immediately,
+    // without making an already-complete MCP response wait on disk cleanup.
+    const closed = browser.close()
+    if (process.platform === 'win32') void closed.catch(() => {})
+    else await closed
   }
 }
 

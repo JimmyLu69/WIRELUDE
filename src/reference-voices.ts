@@ -76,9 +76,12 @@ export function voiceFamily(detail: Details) {
 }
 // Two neighboring bins need to agree on a change of player. A sustained
 // ensemble may answer a reed-led opening. Do not override a pinned soloist.
+export function pinnedVoice(d: Details) {
+  return !!d.identity?.parts.lead && !d.identity.inferred
+}
 export function sectionalVoice(d: Details, bin: number) {
   const band = d.backing
-  if (!band || d.identity?.parts.lead || !band.some((b) => (b.bow ?? 0) > 0.46)) return
+  if (!band || pinnedVoice(d) || !band.some((b) => (b.bow ?? 0) > 0.46)) return
   const a = band[bin & ~1],
     b = band[(bin & ~1) + 1]
   if (!a || !b || a.reed == null || b.reed == null || a.bow == null || b.bow == null) return
@@ -91,7 +94,7 @@ export function sectionalVoice(d: Details, bin: number) {
 // palette disagree. Pins and distinctive performance families take precedence.
 export function leadOptions(style: Style, lead: Voice): Voice[] {
   const d = style.detail
-  if (!d || d.identity?.parts.lead || !d.color || !d.phrasing) return [lead]
+  if (!d || pinnedVoice(d) || !d.color || !d.phrasing) return [lead]
   const family = voiceFamily(d)
   if (
     family === 'keys' &&
@@ -118,6 +121,21 @@ export function leadOptions(style: Style, lead: Voice): Voice[] {
   candidates.sort((a, b) => b[1] - a[1])
   const alt = candidates.find(([v, n]) => v !== lead && n > 0.32 && n >= candidates[0][1] - 0.17)
   return alt ? [lead, alt[0]] : [lead]
+}
+// Harmony and responses are different jobs. Independent attack, sustain
+// and register evidence decides whether a second comping sound is useful.
+export function backingOptions(style: Style, pad: Voice): Voice[] {
+  const d = style.detail
+  if (!d || pinnedVoice(d) || !d.backing || !d.expression || !d.color || d.identity?.duet === pad)
+    return [pad]
+  const attack = d.backing.reduce((n, b) => n + (b.hammer ?? 0), 0) / d.backing.length
+  const sustain = d.backing.reduce((n, b) => n + (b.bow ?? 0), 0) / d.backing.length
+  const family = voiceFamily(d)
+  if (pad === 'piano' && family === 'keys' && d.palette.winds > 0.25) return [pad, 'clarinet']
+  if (pad === 'strings' && (attack > 0.12 || d.color.decay > 0.06)) return [pad, 'harp']
+  if (pad === 'harp' && (sustain > 0.1 || d.palette.sustain > 0.4)) return [pad, 'strings']
+  if (pad === 'feltkeys' && attack > 0.3) return [pad, 'piano']
+  return [pad]
 }
 export function chooseVoices(style: Style, detail: Details, direction: Direction, r: Rhythm) {
   const p = detail.palette,
@@ -190,7 +208,7 @@ export function chooseVoices(style: Style, detail: Details, direction: Direction
       // zither in all takes when rolls or quick clusters define the tone.
       voices.lead =
         sparse && detail.phrasing.burst < 0.22 && (detail.expression?.rake ?? 0) < 0.25 ? 'harp' : 'guzheng'
-      voices.pad = 'feltkeys'
+      voices.pad = 'harp'
       voices.answer = h.seventh > 0.34 && tight ? 'trumpet' : 'winds'
     } else if (family === 'brass') {
       voices.lead = 'trumpet'
@@ -206,14 +224,14 @@ export function chooseVoices(style: Style, detail: Details, direction: Direction
       if (section) {
         voices.answer = 'winds'
         voices.bass = 'cello'
-        voices.pad = 'feltkeys'
+        voices.pad = 'strings'
         voices.texture = 'harp'
       }
     } else if (family === 'reed') voices.lead = 'clarinet'
     else if (family === 'keys') {
       voices.lead = sparse ? 'feltkeys' : 'piano'
       if (p.keys > 0.65 && h.seventh > 0.26) {
-        voices.pad = 'feltkeys'
+        voices.pad = mellow ? 'feltkeys' : 'piano'
         voices.bass = 'doubleBass'
         voices.answer = 'clarinet'
       }

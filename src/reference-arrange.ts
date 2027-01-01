@@ -165,14 +165,36 @@ export function arrange(
   const lyrical = bowedLead || ['piano', 'feltkeys', 'clarinet', 'winds'].includes(voices.lead)
   const quietEnsemble = bowedLead && !electronic && p.drums < 0.32 && style.activity < 0.16
   const compKeys = ['piano', 'feltkeys'].includes(voices.pad) && h.seventh > 0.3 && h.confidence > 0.32
-  const dialogue = bars >= 16 && bowedLead && voices.pad === 'piano' && !!detail.identity?.parts.pad
+  // Partition complete two-bar phrases. The same pair gets complementary
+  // slots even when the ranking of the two players changes. Bit reversal
+  // spreads handoffs across the song without randomness or double attacks.
+  const id = detail.identity
+  const partner = id?.inferred && id.duet !== voices.lead ? id.duet : undefined
+  const share = partner ? (id?.support ?? 0) : 0
+  const pairs = bars / 2
+  const priority = (v: Lane['source']) => (v === 'piano' ? '0' : v === 'lead' ? 'z' : v)
+  const first = partner && priority(partner) < priority(voices.lead)
+  const quota = Math.round((first ? share : 1 - share) * pairs)
+  const partnerCarries = (bar: number) => {
+    let x = Math.floor(bar / 2),
+      rank = 0
+    for (let n = pairs; n > 1; n /= 2) {
+      rank = rank * 2 + (x & 1)
+      x >>= 1
+    }
+    return first ? rank < quota : rank >= quota
+  }
+  const duet = !!partner && quota > 0 && quota < pairs
+  const dialogue = duet && bars >= 16 && bowedLead && voices.pad === 'piano' && partner === 'piano'
   const colorsByPart = Array.from({ length: 8 }, (_, i) => sectionalVoice(detail, i))
   const relay =
-    bars >= 16 && bowedLead && !dialogue && colorsByPart.includes('winds') && colorsByPart.includes('strings')
-  const keysCarry = (bar: number) =>
-    relay
-      ? colorsByPart[Math.floor((bar * 8) / bars)] === 'winds'
-      : dialogue && (bar < bars / 4 || (bars === 32 && bar >= 16 && bar < 20))
+    bars >= 16 &&
+    bowedLead &&
+    colorsByPart.includes('winds') &&
+    colorsByPart.includes('strings') &&
+    partner !== 'winds'
+  const windsCarry = (bar: number) => relay && colorsByPart[Math.floor((bar * 8) / bars)] === 'winds'
+  const keysCarry = (bar: number) => (duet && partnerCarries(bar)) || windsCarry(bar)
   const parts = Array.from({ length: bars / 8 }, () => core())
   // Stable per-bar streams let edits to percussion leave the melodic contour intact.
   function rand(bar: number, stream: number) {
@@ -214,7 +236,15 @@ export function arrange(
     const index = Math.floor((bar * 8) / bars)
     // Short detected attacks can cut across a returning bar. For a sparse
     // solo use the broad phrase relation for the motif, not the attack cut.
-    const span = chamberSolo ? undefined : spanAt(bar)
+    // For a walking bass with a repeated swing figure trust the wider phrase over small attack cuts.
+    const recalled =
+      bars === 8 &&
+      walking &&
+      !compound &&
+      (r.triplet > 0.5 || r.swing > 0.55) &&
+      form[index].repeat >= 0 &&
+      form[index].repeat < index
+    const span = chamberSolo || recalled ? undefined : spanAt(bar)
     const habits = localLine(detail, index)
     const backing = detail.backing?.[index]
     const section = span ?? form[index]
@@ -257,7 +287,7 @@ export function arrange(
           : (ref * bars) / 8
     const motif = themes[ref % 4]
     const random = rand(ref * 4 + inSection, 2),
-      drum = rand(bar, 3),
+      drum = rand(recalled ? ref : bar, 3),
       melody = rand(ref * 4 + inSection, 4)
     const speed = Math.max(40, Math.min(240, Math.round(bpm * r.speed[index] * (compound ? 1.5 : 1))))
     if (!bar || Math.abs(speed - moves.at(-1)!.bpm) > 1)
@@ -287,7 +317,8 @@ export function arrange(
     const rise = build ? Math.min(0.07, Math.max(0, arc) * 0.4) : 0
     const force =
       (0.06 + 0.94 * energy ** (0.74 + style.contrast * 0.26)) * (sparse ? 0.87 : driving ? 1.04 : 1)
-    const pivot = index >= 4 && index < 7 && h.modulation > 0.26 ? (h.modulation > 0.65 ? 5 : 7) : 0
+    const pivot =
+      !recalled && index >= 4 && index < 7 && h.modulation > 0.26 ? (h.modulation > 0.65 ? 5 : 7) : 0
     const degree = (d: number) => tonic + pivot + scale[wrap(d, 7)] + Math.floor(d / 7) * 12
     const add = (id: Part, at: number, pitch: number, length: number, velocity: number) => {
       if (at < 0 || at >= steps) return
@@ -359,7 +390,8 @@ export function arrange(
             ? 0.87
             : 1
     // Let a returning section recall its own motif, keeping new chords and local register.
-    const themeBar = repeatStart !== undefined && (chamberSolo || span) ? repeatStart + inSection : bar
+    const themeBar =
+      repeatStart !== undefined && (chamberSolo || recalled || span) ? repeatStart + inSection : bar
     const plan =
       habits &&
       phrasePlan(
@@ -512,7 +544,7 @@ export function arrange(
             (walking ||
               soft ||
               (compKeys && !quietEnsemble && !free && bar % 4 !== 3) ||
-              (voices.lead === 'guitar' && sustain < 0.55))
+              (voices.lead === 'guitar' && sustain < 0.55 && harmonicRate > 0.32))
           const support = walking ? Math.max(h.hold ?? 0, h.extension) * h.extension : 0
           const gate = Math.round(
             length * pulse * (comp ? 0.19 + 0.26 * sustain + 0.26 * support : 0.65 + 0.35 * sustain),
@@ -573,7 +605,8 @@ export function arrange(
       if (drums) {
         // Keep the pulse audible without overwhelming references with little
         // low end. Lift weak subdivisions on swung and compound grids.
-        const weight = backing ? 0.29 + 0.71 * bound(style.bass / 0.31) : 1
+        const floor = orchestral && !zither ? 0.19 : 0.29
+        const weight = backing ? floor + (1 - floor) * bound(style.bass / 0.31) : 1
         const lift = backing ? (ternary ? 0.018 : r.swing > 0.55 ? 0.162 : style.bright * 0.08) : 0
         if (broken) {
           if (!beat || beat === 2) add('drums', beat === 2 && !sparse ? swing : t, 36, 1, 0.89 * accent(beat))
@@ -586,12 +619,16 @@ export function arrange(
           (density > 0.7 && (detail.tone?.sub ?? mix.sub) > 0.14)
         )
           add('drums', t, 36, 1, 0.91 * weight * accent(beat))
+        // Mark the quarter-note pulse under a swing subdivision without
+        // flattening the space between strong beats.
+        else if (walking && ternary && !compound && beat % 2 && (backing?.lock ?? 0) > 0.6)
+          add('drums', t, 36, 1, 0.49 * weight * accent(beat))
         if (beat === 1 || beat === 3)
           add('drums', t, 38, 1, (orchestral ? 0.34 : soft ? 0.47 : 0.69) * accent(beat))
         for (const [j, fraction] of rhythm.entries()) {
           const feel = rhythm.length === r.division ? r.feel : undefined
           const weightAt = feel && feel.weights.some(Boolean) ? 0.52 + 0.76 * feel.weights[j] : 1
-          const touch = weightAt * (walking && h.extension > 0.46 ? 1.29 : 1)
+          const touch = weightAt * (walking && h.extension > 0.46 ? 1.29 : 1) * (orchestral ? 1.25 : 1)
           if (
             !fraction ||
             ((r.division !== 1 || driving) &&
@@ -1049,7 +1086,7 @@ export function arrange(
                 delay: 0.08,
                 lfoDepth: 0.04,
               }
-            : main === 'lead' && voices.lead === 'lead'
+            : main === 'lead' && (voices.lead === 'lead' || (duet && partner === 'lead'))
               ? {
                   wave: 'square' as const,
                   acoustic: 0,
@@ -1177,10 +1214,24 @@ export function arrange(
           role
         ] * (detail.backing ? 0.14 + style.width * 1.16 : 0.4 + style.width)
     if (walking && role === 'pad') lane.pan *= 0.69
+    if (detail.backing && role === 'pad' && rock && h.rate < 0.4) lane.volume *= 1.6
+    // Keep dense piano extensions behind the swing accents when there
+    // is a separate keyboard pulse doubling the comping part.
+    if (detail.backing && walking && h.extension > 0.8 && voices.texture === voices.pad) {
+      if (role === 'pad') lane.volume *= 0.95
+      if (role === 'drums') lane.volume = Math.min(1, 1.18 * lane.volume)
+    }
+    // A bright backbeat with little sub energy needs room for the
+    // transients. Avoid doubling the low end with the backing section.
+    if (detail.backing && (drivingCompound || rock) && style.bass < 0.16) {
+      lane.volume *= role === 'drums' ? 1.22 : role === 'bass' ? 0.7 : role === 'lead' ? 1 : 0.8
+      lane.volume = Math.min(1, lane.volume)
+    }
     if (detail.identity?.support != null) {
-      const share = detail.identity.support
-      if (role === 'pad' || role === 'answer') lane.volume *= 0.42 + 1.12 * share
-      if (role === 'lead') lane.volume *= 1 - 0.16 * (share - 0.5)
+      const contribution = detail.identity.support
+      const amount = id?.inferred ? bound(contribution / 0.3) : 1
+      if (role === 'pad' || role === 'answer') lane.volume *= 1 + amount * (1.12 * contribution - 0.58)
+      if (role === 'lead') lane.volume *= 1 - amount * 0.16 * (contribution - 0.5)
       lane.volume = Math.min(1, lane.volume)
     }
     lane.room = foundation ? 0.025 : (0.04 + 0.31 * mix.space) * (0.54 + 0.46 * style.width)
@@ -1341,28 +1392,33 @@ export function arrange(
     })
     lanes.push(lane)
   }
-  if (dialogue || relay) {
-    // Pass the same generated line between instruments. Each attack
-    // belongs to exactly one player, including at the handoff.
-    const strings = lanes.find((l) => l.musicalRole === 'melody')!
-    const keys = relay ? makeLane('winds', 'Woodwind theme') : makeLane('piano', 'Piano theme')
-    Object.assign(keys, {
+  // A minority guest never cancels an independent woodwind section.
+  // Subtract the assigned notes as each guest is added, including rests.
+  function handoff(second: Lane['source'], carry: (bar: number) => boolean) {
+    const principal = lanes.find((l) => l.musicalRole === 'melody')!
+    const solo = makeLane(
+      second,
+      second === 'winds' ? 'Woodwind theme' : second === 'piano' ? 'Piano theme' : 'Second theme',
+    )
+    Object.assign(solo, {
       from: 'lead',
       musicalRole: 'melody',
-      volume: relay ? 0.68 : 0.82,
+      volume: second === 'lead' ? 0.36 : second === 'piano' ? 0.82 : 0.68,
       pan: 0.08,
-      room: relay ? 0.26 : 0.16,
-      pedal: relay ? 0 : 0.28,
+      room: second === 'winds' ? 0.26 : 0.16,
+      pedal: second === 'piano' ? 0.28 : 0,
     })
-    keys.clips = strings.clips.map((clip, i) => {
-      const atPiano = (n: Note) => keysCarry(Math.floor((clip.at + n.step) / steps))
-      const notes = parts[i].lead.filter(atPiano)
-      clip.notes = (clip.localNotes ? clip.notes : parts[i].lead).filter((n) => !atPiano(n))
+    solo.clips = principal.clips.map((clip, i) => {
+      const assigned = (n: Note) => carry(Math.floor((clip.at + n.step) / steps))
+      const notes = parts[i].lead.filter(assigned)
+      clip.notes = (clip.localNotes ? clip.notes : parts[i].lead).filter((n) => !assigned(n))
       clip.localNotes = true
       return { ...makeClip(clip.at, clip.length), localNotes: true, notes }
     })
-    lanes.push(keys)
+    if (solo.clips.some((c) => c.notes.length)) lanes.push(solo)
   }
+  if (duet) handoff(partner!, partnerCarries)
+  if (relay) handoff('winds', (bar) => windsCarry(bar) && (!duet || !partnerCarries(bar)))
   // When a string section hands off to a wind solo, the number of
   // attacks can change much faster than the intended crescendo. Estimate
   // the played power in each bar and limit the gain correction at the seam.
@@ -1445,7 +1501,13 @@ export function arrange(
       gain: (style.bass < 0.18 ? 10.9 : 6.4) * style.bright,
     })
   if (detail.backing) {
-    const gain = arrangementTrim(lanes, phrases, steps, bars)
+    // Snare and trumpet attacks have much higher crest factors than the
+    // average note model. Reserve headroom before printing the master.
+    const transient =
+      (voices.drums === 'rustykit' ? 1.5 : 0) +
+      (voices.lead === 'trumpet' ? 1.5 : 0) +
+      (drivingCompound ? 2.3 : 0)
+    const gain = Math.max(0, arrangementTrim(lanes, phrases, steps, bars) - transient)
     if (gain > 0) master.push({ kind: 'trim', amount: 1, gain })
   }
   edits.push({ op: 'production', value: { master, timeline: { bars, lanes, changes: moves } } })

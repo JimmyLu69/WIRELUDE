@@ -8,7 +8,9 @@ import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { exercise, suite } from './reference-exercises.js'
 const root = resolve(process.argv[2])
-const recording = process.argv.slice(3)
+const weak = process.argv.includes('--weak'),
+  recovery = process.argv.includes('--recovery')
+const recording = process.argv.slice(3).filter((s) => !s.startsWith('--'))
 const dataCache = new Map()
 function dataFor(path) {
   if (!dataCache.has(path)) {
@@ -116,6 +118,8 @@ try {
       if (this.context instanceof AudioContext && this.buffer?.duration > 0.25) {
         window.started.push({
           wall: performance.now(),
+          firstSample: this.buffer.getChannelData(0).findIndex((v) => Math.abs(v) > 0.0001),
+          rate: this.buffer.sampleRate,
           now: this.context.currentTime,
           at: a[0],
           duration: this.buffer.duration,
@@ -124,6 +128,27 @@ try {
       return raw.apply(this, a)
     }
   })
+  if (recovery)
+    await page.addInitScript(() => {
+      const fetchZone = window.fetch
+      window.retry = null
+      window.delayed = null
+      window.retried = false
+      window.fetch = async (url, options) => {
+        if (typeof url === 'string' && url.startsWith('/takes/')) {
+          if (!window.retry) {
+            window.retry = url
+            return new Response(null, { status: 503 })
+          }
+          if (url === window.retry) window.retried = true
+          if (window.started.length && !window.delayed) {
+            window.delayed = url
+            await new Promise((r) => setTimeout(r, 5300))
+          }
+        }
+        return fetchZone(url, options)
+      }
+    })
   const start = ms()
   await page.goto(url)
   const studio = page.locator('.ref-page')
@@ -146,6 +171,14 @@ try {
   await first.waitFor()
   const generated = ms() - make
   console.log('generation', generated, 'ms', await studio.locator('.ref-take').count())
+  if (weak)
+    await cdp.send('Network.emulateNetworkConditions', {
+      offline: false,
+      latency: 80,
+      downloadThroughput: 43750,
+      uploadThroughput: 43750,
+    })
+  if (recovery) await studio.getByRole('button', { name: /Full quality/ }).click()
   const initial = ms()
   const btn = (name) => studio.getByRole('button', { name, exact: true })
   const listen = btn('Listen Balanced'),
@@ -159,20 +192,60 @@ try {
   const scheduled = await page.evaluate(() => window.started[0])
   const latency = Math.round(scheduled.wall - click + 1000 * (scheduled.at - scheduled.now))
   console.log('scheduled audio', latency)
-  await page.waitForFunction(() => window.started.length >= 2, undefined, { timeout: 12000 })
+  const bytes = files.filter((f) => f.t >= initial && f.t <= complete).reduce((sum, f) => sum + f.size, 0)
+  const audible =
+    scheduled.firstSample < 0 ? null : Math.round(latency + (scheduled.firstSample * 1000) / scheduled.rate)
+  console.log({ weak, bytes, audible })
+  if (!recovery) assert(bytes <= 60000, 'preview transferred too much at startup')
+  if (!recovery) assert(latency <= (weak ? 3000 : 1500), 'scheduled playback over budget')
+  await page.waitForFunction(
+    (cover) =>
+      window.started.length >= 2 &&
+      (!cover || window.started.at(-1).at + window.started.at(-1).duration - window.started[0].at >= 30),
+    weak,
+    { timeout: 30000 },
+  )
   const streams = await page.evaluate(() => window.started)
   const gap = streams[1].at - (streams[0].at + streams[0].duration)
-  console.log('seam', gap)
+  const seams = streams.slice(1).map((s, i) => s.at - streams[i].at - streams[i].duration)
+  console.log('seams', seams)
+  assert(
+    seams.every((x) => x <= 0.005 && x >= -0.03),
+    'gap or excessive overlap',
+  )
+  assert(
+    streams.some((s) => s.firstSample >= 0),
+    'silent preview',
+  )
+  if (recovery) {
+    const injected = await page.evaluate(() => ({ retried: window.retried, delayed: window.delayed }))
+    console.log('recovery', injected)
+    assert(injected.retried && injected.delayed, 'use a score with new zones in the second window')
+    assert(!files.some((f) => f.path.startsWith('/instruments/')), 'unexpected bank fallback')
+  } else assert(!files.some((f) => f.path.endsWith('.ogg')), 'quick mode fetched samples')
   await stop.click()
   await listen.waitFor()
-  const perf = { ready, analyzed, generated, latency, streams, gap, files }
+  const replayClick = await page.evaluate(() => performance.now())
+  await listen.click()
+  await page.waitForFunction((n) => window.started.length > n, streams.length)
+  const replay = await page.evaluate((t) => window.started.at(-1).wall - t, replayClick)
+  await stop.click()
+  console.log('replay', replay)
+  const perf = { ready, analyzed, generated, latency, audible, bytes, replay, streams, gap, seams, files }
   mkdirSync('artifacts', { recursive: true })
-  writeFileSync('artifacts/reference-startup.json', JSON.stringify(perf, null, 2))
+  writeFileSync(
+    recovery
+      ? 'artifacts/reference-startup-recovery.json'
+      : weak
+        ? 'artifacts/reference-startup-weak.json'
+        : 'artifacts/reference-startup.json',
+    JSON.stringify(perf, null, 2),
+  )
   assert.ok(gap <= 0.005 && gap >= -0.03, 'opening seam')
   assert.equal(files.filter((f) => /^\/assets\/index-.*js$/.test(f.path)).length, 1)
   if (process.env.WIRELUDE_PERF_GATE === '1') {
     assert(
-      ready <= 3000 && analyzed <= 1500 && generated <= 3000 && latency <= 2000,
+      ready <= 3000 && analyzed <= 1500 && generated <= 3000 && (recovery || latency <= (weak ? 3000 : 1500)),
       'reference startup budget',
     )
   }

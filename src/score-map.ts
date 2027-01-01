@@ -174,7 +174,7 @@ export function scoreMap(p: Project) {
           if (p.patch) partial = true
           for (const track of live) place(l.id + '/' + track.id, track.id, clipTrackNotes(track, c))
         } else if (t) {
-          if (t.volume > 0) place(l.id, t.id, clipTrackNotes(t, c))
+          if (t.volume > 0) place(l.id, t.id, clipTrackNotes(t, c, l))
         } else place(l.id, resolvePart(l, choice), sourceNotes(p, l, c))
       }
     }

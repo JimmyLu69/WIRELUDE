@@ -49,7 +49,10 @@ self.addEventListener('fetch', (event) => {
       const cached = await (await caches.open(cacheName)).match(url.pathname)
       if (r.mode === 'navigate') {
         try {
-          const response = await fetch(r, { cache: 'no-store' })
+          const response = await fetch(r, {
+            cache: 'no-store',
+            ...(cached ? { signal: AbortSignal.timeout(1200) } : {}),
+          })
           if (response.ok) return response
         } catch {}
       }

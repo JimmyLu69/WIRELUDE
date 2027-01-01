@@ -14,6 +14,8 @@ try {
   const page = await browser.newPage({ offline: true })
   await page.goto(pathToFileURL('dist/Wirelude.html').href + '#reference')
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
+  const onset = await page.evaluate(() => window.checkPerformedSynth())
+  assert(onset >= 2.56 && onset < 2.72, 'Synth handoff or local onset mismatch ' + onset)
   const results = await page.evaluate(() => window.checkReference())
   console.log(JSON.stringify(results))
   const { saved, center, straight, swing, fast, mixed, bands } = results

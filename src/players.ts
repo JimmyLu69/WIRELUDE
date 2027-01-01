@@ -778,15 +778,16 @@ export async function renderPlayer(
   }
   const live = await recordedPlayer(ctx, lane, air, session, notesWithTime)
   if (session && !lane.bank && !live) {
-    const selected = new Map<number, Set<number>>()
+    const selected = new Map<number, Map<number, number>>()
     const ordinal = new Map<number, number>()
     for (const h of notesWithTime) {
       const { index, turn, n, count, amplitude } = planTake(lane, h, ordinal)
       if (index == null || h.t >= frames / rate || h.t + h.length + (h.damper ?? 0) <= 0) continue
-      const slots = selected.get(index) ?? new Set<number>()
+      const slots = selected.get(index) ?? new Map<number, number>()
       for (let k = 0; k < n; k++)
         for (let i = 0; i < count; i++)
-          for (const z of acousticTakes(index, h.pitch, amplitude(k), turn + k * count + i)) slots.add(z.slot)
+          for (const z of acousticTakes(index, h.pitch, amplitude(k), turn + k * count + i))
+            if (!slots.has(z.slot)) slots.set(z.slot, h.t)
       selected.set(index, slots)
     }
     await Promise.all([...selected].map(([index, slots]) => prepareSelected(ctx, index, slots, session)))

@@ -455,9 +455,17 @@ export function motion(events: Events) {
     center: bound((mean(events.map((n) => n.pitch)) - 48) / 36),
   }
 }
-// Count repeated pitch contours with the same onset grid. A motif can
-// return once; repeated loops and mechanical two-note oscillations cost more.
-export function phraseRepetition(events: Pick<Events[number], 'at' | 'pitch' | 'bar'>[]) {
+// Relative timing preserves the shape of a cell through modest rubato.
+type CellNote = Pick<Events[number], 'at' | 'pitch' | 'bar'> & { length?: number }
+function pulseSimilarity(a: CellNote[], b: CellNote[]) {
+  const span = (x: CellNote[]) => Math.max(0.25, x.at(-1)!.at - x[0].at)
+  const sa = span(a),
+    sb = span(b)
+  const distance = mean(a.map((n, i) => Math.abs((n.at - a[0].at) / sa - (b[i].at - b[0].at) / sb)))
+  const gates = mean(a.map((n, i) => Math.abs((n.length ?? 0) / sa - (b[i].length ?? 0) / sb)))
+  return bound(1 - distance * 2.4 - 0.18 * gates - 0.16 * Math.abs(Math.log2(sa / sb)))
+}
+export function phraseRepetition(events: CellNote[]) {
   if (events.length < 4) return 0
   // Track short cells across instruments and bar lines. A single return
   // is allowed. Overused onset grids are weaker evidence than pitches.
@@ -466,6 +474,7 @@ export function phraseRepetition(events: Pick<Events[number], 'at' | 'pitch' | '
     if (!byBar.has(e.bar)) byBar.set(e.bar, [])
     byBar.get(e.bar)!.push(e)
   }
+  const shapes = new Map<string, CellNote[][]>()
   const cells = new Map<string, number>()
   let short = 0
   const add = (id: string, weight: number, free: number) => {
@@ -477,8 +486,18 @@ export function phraseRepetition(events: Pick<Events[number], 'at' | 'pitch' | '
     const grid = line.map((n) => Math.round((n.at - line[0].at) * 2)).join(',')
     if (line.length > 1) {
       add('grid/' + grid, 0.26, Math.max(3, Math.ceil(byBar.size / 7)))
-      if (line.length <= 4)
-        add('cell/' + grid + '/' + line.map((n) => n.pitch - line[0].pitch).join(','), 1, 2)
+      if (line.length <= 4) {
+        const contour = line.map((n) => n.pitch - line[0].pitch).join(',')
+        const family = shapes.get(contour) ?? []
+        // A single return is free. A second transposed return can still
+        // be a loop with a shifted attack or altered gate.
+        if (family.length >= 2) {
+          const closest = Math.max(...family.map((other) => pulseSimilarity(line, other)))
+          short += line.length === 2 ? closest ** 2 : 0.32 + 0.68 * closest
+        }
+        family.push(line)
+        shapes.set(contour, family)
+      }
     }
     const next = byBar.get(bar + 1)
     if (next && line.length <= 3) {
@@ -508,6 +527,61 @@ export function phraseRepetition(events: Pick<Events[number], 'at' | 'pitch' | '
   }
   return bound((repeats + loops) / Math.max(1, events.length - 4) + short / Math.max(1, byBar.size))
 }
+// Score internal relationships only. Compare interval motion, never
+// reference pitches. A literal loop earns recall but no variation credit.
+function development(melody: Events, responses: Events, stride: number, style: Style) {
+  const groups = Array.from({ length: 8 }, (_, i) => melody.filter((n) => Math.floor(n.bar / stride) === i))
+  const recall: number[] = [],
+    variation: number[] = [],
+    reply: number[] = [],
+    cadence: number[] = []
+  const shape = (a: Events, b: Events) => {
+    const n = Math.min(a.length, b.length, 5)
+    if (n < 3) return
+    const aa = a.slice(0, n),
+      bb = b.slice(0, n)
+    const intervals = (notes: Events) => notes.slice(1).map((q, i) => q.pitch - notes[i].pitch)
+    const x = intervals(aa),
+      y = intervals(bb)
+    const pitch = mean(
+      x.map((d, i) => (Math.sign(d) === Math.sign(y[i]) ? 1 - bound(Math.abs(d - y[i]) / 7) : 0)),
+    )
+    const time = pulseSimilarity(aa, bb)
+    const singable = mean(y.map((d) => bound((12 - Math.abs(d)) / 6)))
+    const match = (0.82 * pitch + 0.18 * time) * singable
+    return { match, changed: time < 0.94 || x.some((d, i) => d !== y[i]) }
+  }
+  for (const [i, b] of groups.entries()) {
+    if (b.length < 3) continue
+    const repeat = style.detail?.form[i]?.repeat ?? -1
+    const earlier = groups.slice(0, i).filter((a) => a.length >= 3)
+    const choices = (repeat >= 0 && repeat < i && groups[repeat].length >= 3 ? [groups[repeat]] : earlier)
+      .map((a) => shape(a, b)!)
+      .sort((a, b) => b.match - a.match)
+    const best = choices[0]
+    if (best) {
+      recall.push(best.match)
+      variation.push(best.changed ? best.match : 0)
+    }
+    const last = b.at(-1)!,
+      penultimate = b.at(-2)!
+    cadence.push(
+      0.7 * bound((10 - Math.abs(last.pitch - penultimate.pitch)) / 6) +
+        0.3 * bound(last.length / Math.max(0.1, penultimate.length)),
+    )
+    const answers = responses.filter((n) => Math.floor(n.bar / stride) === i)
+    if (answers.length) {
+      const separated =
+        answers.filter((n) => !b.some((q) => q.at <= n.at && n.at < q.at + q.length)).length / answers.length
+      const response = shape(b, answers)
+      reply.push(response ? 0.6 * separated + 0.4 * response.match : separated)
+    }
+  }
+  const avg = (v: number[]) => (v.length ? mean(v) : null)
+  const values = { recall: avg(recall), variation: avg(variation), reply: avg(reply), cadence: avg(cadence) }
+  const scores = [...recall, ...recall, ...variation, ...reply, ...cadence]
+  return { ...values, fit: recall.length ? mean(scores) : null }
+}
 // Inspect the performed timeline, including fractional starts and local clips.
 // Style distance and musicality never reward matching ordered source pitches.
 export function writing(take: Take, style: Style) {
@@ -531,6 +605,7 @@ export function writing(take: Take, style: Style) {
   }))
   const kicks: number[] = [],
     bass: number[] = [],
+    responses: Events = [],
     chords: Events = []
   for (const [i, l] of timeline(take).lanes.entries())
     for (const n of eventsOf(take, l)) {
@@ -541,7 +616,10 @@ export function writing(take: Take, style: Style) {
         bar.leadPower += n.velocity ** 2 * Math.min(2, n.length)
         bar.space += n.length
       }
-      if (l.name === 'Response') bar.responses++
+      if (l.name === 'Response') {
+        bar.responses++
+        responses.push(n)
+      }
       bar[l.musicalRole === 'melody' ? 'lead' : i < 4 && l.from ? l.from : 'extra']++
       if (l.from === 'drums' && n.pitch === 36) kicks.push(n.at)
       if (l.from === 'bass') bass.push(n.at)
@@ -602,7 +680,9 @@ export function writing(take: Take, style: Style) {
       return Math.min(1, Math.abs(expected - actual))
     }),
   )
-  const reprise = returns.length ? mean(returns) * 0.6 + contour * 0.4 : contour
+  const structure = returns.length ? mean(returns) * 0.6 + contour * 0.4 : contour
+  const theme = development(melody, responses, stride, style)
+  const reprise = theme.fit == null ? structure : 0.55 * structure + 0.45 * (1 - theme.fit)
   const together = mean(bass.map((t) => +kicks.some((k) => Math.abs(k - t) < 0.42)))
   const locks = style.detail?.backing?.flatMap((b) => (b.lock == null ? [] : [b.lock])) ?? []
   const coupling = take.bars > 8 && locks.length ? mean(locks) : 0.68 - 0.38 * style.syncopation
@@ -641,6 +721,8 @@ export function writing(take: Take, style: Style) {
     musicality,
     short: observed.short,
     reprise,
+    structure,
+    theme,
     repetition,
   }
 }
@@ -663,6 +745,7 @@ export function shortlist(
       w.phrase * 0.32 +
       w.form * 0.32 +
       w.reprise * relation +
+      0.075 * (1 - (w.theme.fit ?? 0.5)) +
       0.34 * w.repetition +
       w.groove * 0.12 +
       w.layers * 0.08 +

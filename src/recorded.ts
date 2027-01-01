@@ -1,4 +1,12 @@
-import { sharedDecode, loadTake, hasTakes, requestSample, type SampleSession } from './sample-stream.ts'
+import {
+  sharedDecode,
+  loadZones,
+  MissingTake,
+  loadTake,
+  hasTakes,
+  requestSample,
+  type SampleSession,
+} from './sample-stream.ts'
 import catalog from './recorded.json'
 import type { Lane } from './production.ts'
 import type { phrased } from './players.ts'
@@ -56,7 +64,7 @@ export async function recordedPlayer(
   }
   let buffer: AudioBuffer | undefined, slices: Map<number, AudioBuffer> | undefined
   let collecting = false
-  const requested = new Set<number>()
+  const requested = new Map<number, number>()
   const rows = catalog[id] as Zone[]
   const zones = new Map<string, Zone[]>()
   for (const row of rows) {
@@ -110,7 +118,7 @@ export async function recordedPlayer(
       if (skipped >= count / sr) return
       const slot = rows.indexOf(matches[seq % matches.length])
       if (collecting) {
-        requested.add(slot)
+        if (!requested.has(slot)) requested.set(slot, t)
         return
       }
       const src = ctx.createBufferSource(),
@@ -247,12 +255,15 @@ export async function recordedPlayer(
     collecting = false
     try {
       slices = new Map(
-        await Promise.all(
-          Array.from(requested, async (slot) => [slot, await loadTake(id, slot, session)] as const),
+        await loadZones(session, id, (s) =>
+          Promise.all(
+            Array.from(requested, async ([slot, t]) => [slot, await loadTake(id, slot, s, t)] as const),
+          ),
         ),
       )
-    } catch {
+    } catch (e) {
       session.signal?.throwIfAborted()
+      if (!(e instanceof MissingTake)) throw e
       buffer = await full()
     }
   } else buffer = await full()

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## [2.9.8] - 2027-01-01
+
+**Reference Studio · Fast previews and weighted solos** · [Try it](https://wirelude.vercel.app/#reference) · [Results and limits](docs/2.9.8.md) · [中文指南](docs/reference-studio.md)
+
+- Hear the first bar of a hosted preview without waiting for instrument downloads. Quick mode uses modeled sounds. Full quality, refinement, drafts and WAVs use the original instruments.
+- Prioritize earlier attacks, retry a transient sample failure once and buffer more music before full-quality playback. Changing regions can reuse all three parallel WAV decodes.
+- Hand off new melodies in two-bar phrases, show who plays each phrase and keep explicit instrument choices. Synth clips now perform their own variations and rests.
+- Improve short-reference timing, orchestral and plucked accompaniment, swing accents and peak headroom. Compare lead and backing instruments on measured passages.
+- Catch repeated cells despite timing drift. Report theme development separately from structural fit and source-melody checks. Add slow-link, recovery, replay and instrument benchmarks.
+- Return completed Windows agent renders while Chrome disposes of its temporary profile.
+
 ## [2.9.7] - 2027-01-01
 
 **Reference Studio · Start listening after two bars** · [Try it](https://wirelude.vercel.app/#reference) · [Results and limitations](docs/2.9.7.md) · [中文指南](docs/reference-studio.md)
@@ -529,6 +540,7 @@ Download **Wirelude.html** and open it in Chrome or Edge for the standalone edit
 - This is a pre-1.0 release. Keep backups of projects and samples. The offline HTML player cannot run local model or native bridges.
 - The comparison documents behavioral differences. Physical MIDI controllers, multichannel hardware and third-party VSTs have not been verified.
 
+[2.9.8]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.8
 [2.9.7]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.7
 [2.9.6]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.6
 [2.9.5]: https://github.com/JimmyLu69/WIRELUDE/releases/tag/v2.9.5

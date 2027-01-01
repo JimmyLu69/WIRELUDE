@@ -2,14 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { applyEdits, validateProject } from '../src/core.ts'
 import { demoProject } from '../src/demo.ts'
-import { sourceNotes } from '../src/production.ts'
+import { melodyParts } from '../src/reference-review.ts'
+import { playedPattern, sourceNotes } from '../src/production.ts'
 import { describeReference, planar, blendReferences, type Reference } from '../src/reference-style.ts'
-import { sharedDecode, sampleSession } from '../src/sample-stream.ts'
-import { previewWindows, seam } from '../src/reference-stream.ts'
+import { requestSample, MissingTake, sharedDecode, sampleSession } from '../src/sample-stream.ts'
+import { previewScore, previewWindows, seam } from '../src/reference-stream.ts'
 import { leadOptions, sectionalVoice } from '../src/reference-voices.ts'
 import { harmonicPulse } from '../src/reference-rhythm.ts'
 import { voiceFamily, unmetered } from '../src/reference-arrange.ts'
-import { phraseRepetition } from '../src/reference-selection.ts'
+import { writing, phraseRepetition } from '../src/reference-selection.ts'
 import { referenceSketch, openStyle, styleFile, restoreTake } from '../src/reference-sketch.ts'
 
 test('Bass partials distinguish triple and duple pulses without assuming a tempo for silence or a short pickup', () => {
@@ -256,4 +257,101 @@ test('Transposed loops and repeated two-note turns cost more than a motif with c
   )
   assert(phraseRepetition(line([0, 2, 0, 2])) > 0.5)
   assert.equal(phraseRepetition([]), 0)
+})
+test('A guest preserves local winds, gradual keyboard shares, and explicit pins', () => {
+  const [a, b, c] = band()
+  c.profile.detail!.backing!.forEach((v, i) =>
+    Object.assign(v, { bow: i < 2 ? 0.14 : 0.65, reed: i < 2 ? 0.61 : 0.16 }),
+  )
+  const take = (refs: Reference[], pin = '') =>
+    referenceSketch(blendReferences(refs, { tone: pin, groove: '', mood: '' }), 296, 'balanced', 32)
+  for (const w of [0, 1, 5, 10]) {
+    c.weight = 100 - w
+    b.weight = w
+    const parts = melodyParts(take([b, c]))
+    assert(parts.some((v) => v.source === 'winds' && v.notes > 0))
+    if (w < 3) assert(!parts.some((v) => v.source === 'piano'))
+    assert.deepEqual(
+      melodyParts(take([b, c], c.id)).map((v) => v.source),
+      ['strings'],
+    )
+  }
+  a.weight = 1
+  b.weight = 99
+  assert(leadOptions(blendReferences([a, b]), 'piano').includes('strings'))
+  assert.deepEqual(leadOptions(blendReferences([a, b], { tone: b.id, mood: '', groove: '' }), 'piano'), [
+    'piano',
+  ])
+  let last = 0
+  for (const weight of [41, 49, 50, 51, 55, 56, 57, 58, 59, 60, 61]) {
+    a.weight = weight
+    b.weight = 100 - weight
+    const t = take([a, b])
+    const song = validateProject(applyEdits(demoProject(), t.edits))
+    const parts = melodyParts(t)
+    assert.equal(parts.length, 2)
+    const lead = parts.find((p) => p.source === 'lead')!
+    const share = lead.notes / parts.reduce((n, v) => n + v.notes, 0)
+    assert(Math.abs(share - weight / 100) < 0.19)
+    if (last) assert(Math.abs(share - last) < 0.19)
+    last = share
+    const lane = song.production!.timeline!.lanes.find((l) => l.source === 'lead')!
+    for (const clip of lane.clips) assert.deepEqual(playedPattern(lane, clip)?.lead, clip.notes)
+    assert.deepEqual(
+      melodyParts(restoreTake(openStyle(styleFile(blendReferences([a, b]), 32, t.seed)), 'balanced')),
+      parts,
+    )
+    const fast = previewScore(song)
+    assert.deepEqual(
+      fast.production!.timeline!.lanes.map((l) => l.clips),
+      song.production!.timeline!.lanes.map((l) => l.clips),
+    )
+    assert(!fast.production!.timeline!.lanes.some((l) => l.source === 'piano'))
+    assert(song.production!.timeline!.lanes.some((l) => l.source === 'piano'))
+  }
+})
+test('Onset drift retains cell recurrence, and unrelated pitches reduce theme fit', () => {
+  const shape = [0, 4, 8, 12].flatMap((bar, j) =>
+    [0, 2, 1].map((d, i) => ({ bar, at: bar * 16 + i * 4 + (i === 1 ? j * 0.38 : 0), pitch: 62 + j + d })),
+  )
+  assert.equal(phraseRepetition(shape.slice(0, 6)), 0)
+  assert(phraseRepetition(shape) > 0.3)
+  const style = blendReferences(band())
+  const original = referenceSketch(style, 296, 'balanced', 32)
+  const change = (pitch: boolean) => {
+    const t = structuredClone(original)
+    let k = 0
+    for (const l of t.edits
+      .find((e) => e.op === 'production')!
+      .value!.timeline!.lanes.filter((l) => l.musicalRole === 'melody'))
+      for (const c of l.clips)
+        for (const n of c.notes) {
+          k++
+          if (pitch) n.pitch = 55 + ((13 * k) % 25)
+          else n.step += 0.03 * (k % 3)
+        }
+    return writing(t, style)
+  }
+  const a = writing(original, style),
+    b = change(false),
+    c = change(true)
+  assert(Math.abs(a.reprise - b.reprise) < 0.06)
+  assert.equal(a.structure, c.structure)
+  assert(a.reprise + 0.05 < c.reprise)
+})
+test('A transient error retries a single slice, a missing zone permits fallback and cancellation stops early', async (t) => {
+  let calls = 0
+  const url = '/takes/local/piano-2.ogg'
+  const controller = new AbortController()
+  t.mock.method(globalThis, 'fetch', async (s: string) => {
+    assert.equal(s, url)
+    ++calls
+    if (calls === 4) controller.abort()
+    return new Response(new Uint8Array([1, 2, 3]), { status: [503, 200, 404, 503][calls - 1] })
+  })
+  assert.equal((await requestSample(url, sampleSession())).byteLength, 3)
+  assert.equal(calls, 2)
+  await assert.rejects(requestSample(url, sampleSession()), MissingTake)
+  await assert.rejects(requestSample(url, sampleSession(controller.signal)), { name: 'AbortError' })
+  assert.equal(calls, 4)
 })

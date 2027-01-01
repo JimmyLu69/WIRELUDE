@@ -29,6 +29,7 @@
 - 对已启用的参数均衡插槽，试 `Set piano slot 1 frequency 2 kHz gain -3 dB Q 1.2`。编号从 1 开始。效果器种类须匹配。只改湿声比例时单独发指令。检查回放与导出时，可依次选择源轨、插槽、Σ 总线合计和母带。
 - `wirelude_render` 的 `game` 留空时输出 WAV。显式传 `{"revision":12,"game":{"introBars":2,"tailSeconds":4}}` 导出游戏分层 ZIP。支持进度令牌。传 `preview:true` 导出待审稿，修订号必须来自刚读取的会话。默认分层在编组和母带之前。需要还原成品时传 `"game":{"processed":true,"introBars":2,"tailSeconds":4}`，或运行 `node --import tsx server/cli.ts render 12 --game --processed --intro 2 --tail 4`（将 12 换成当前修订号）。检查清单的 `processed`、`signalPath`、`gain`。全部层在 100% 时合成带公共安全增益的最终循环，改变比例会改变非线性处理的贡献。详见 [2.7.0](2.7.0.md)。
 - 2.9.2 遇到「结尾」「开头」等不明确的范围会中止，请写成「最后四小节加一点留白，别动弦乐」。轨道同时有房间与效果链混响时，用「弦乐的自带混响少一点」或「弦乐的插入混响少一点」。重写会检查同时发声的伴奏音，保留原有节奏。调用前仍要读取最新修订号和锁定状态。
+- 2.9.8 的参考测听报告在 `quality.melodyParts` 中列出每件主奏的音符数、音符累计时长、轨道增益和进入小节（从 1 开始）。`theme` 分开列出回归、变化、应答和收束，证据不足时为 null。`structureFit` 单独报告曲式。`instrumentCandidates` 和 `backingCandidates` 分开记录主奏和铺底，已实际复听的替代方案见 `attempts`。网页版快速试听使用模拟音色，Agent 测听使用原乐器。
 - 2.9.7 支持 60–200 BPM。检查 6/8 时先确认显示的是附点拍还是时间线的四分音符。参考创作的 `quality.recurrence` 表示短句重复度，越低代表过度重复越少。`quality.developmentFit` 表示主题与曲式匹配程度。它们与 `quality.independence` 的参考旋律查重分开报告。查重证据不足时保留未知值。木管与弦乐也能交接旋律。
 - 2.9.6 的多曲参考可能由钢琴和弦乐接奏。检查主旋律时合并所有 `musicalRole: "melody"` 轨道，按时间线排序。先检查母带已有的 `trim`，再测量实际响度和真峰值。用工程文件保留当前音符，重新打开旧风格文件可能会改变编曲。
 - 2.9.5 会区分「取消贝斯静音」和「取消刚才的指令」。前者需要指明要移除的静音自动化，后者会撤回请求。两者都不应新建静音操作。支持「倒数第二小节」「别碰」「保持原样」及撤回动作。明确时间限制无法定位时，保留原话询问，不要自动改成整曲。测听报告的 `quality.stems` 按 `report.windows` 顺序给出鼓、贝斯、主奏、伴奏进入总线前的合计能量级，单位为 dBFS，静音为 `null`。用 `quality.instrumentCandidates` 查看可供比较的主奏音色。只读风格文件无法完成与原录音的旋律查重。

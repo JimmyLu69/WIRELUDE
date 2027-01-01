@@ -259,15 +259,42 @@ export function describeReference(
       bpm *= 2
     }
   }
+  // Four disjoint bass-onset windows can also resolve short performances.
+  // Require at least four bars of support, and never erase a tempo map.
+  const bassGrid =
+    (region === 'whole' || duration > 32) &&
+    !feel.manualMeter &&
+    feel.speed.every((k) => k === 1) &&
+    (!bpm || (duration <= 32 && duration * bpm >= 16 * 60 && feel.certainty < 0.24))
+      ? harmonicPulse(x, y, sampleRate)
+      : undefined
   const recovered =
-    duration > 32 && !bpm && !feel.speed.some((k) => k !== 1) ? harmonicPulse(x, y, sampleRate) : undefined
+    bassGrid &&
+    (duration > 32 ||
+      (duration * bassGrid.bpm >= 16 * 60 &&
+        (!bpm || (Math.abs(bpm - bassGrid.bpm) <= 2 && bassGrid.confidence > 0.46))))
+      ? bassGrid
+      : undefined
   if (recovered) {
-    bpm = recovered.bpm
+    if (!bpm && duration <= 32) {
+      // An independent offset reduces the influence of the first transient.
+      const skip = Math.round(sampleRate * 0.5)
+      const shifted = harmonicPulse(x.subarray(skip), y.subarray(skip), sampleRate)
+      const stable =
+        shifted &&
+        shifted.meter === recovered.meter &&
+        Math.abs(shifted.bpm - recovered.bpm) <= 2 &&
+        shifted.confidence > recovered.confidence
+          ? shifted
+          : recovered
+      bpm = refinePulse(view, stable.bpm)
+    }
+    bpm ??= recovered.bpm
     feel = {
       ...feel,
       meter: recovered.meter,
       certainty: recovered.confidence,
-      division: 2,
+      division: feel.division === 3 ? 3 : 2,
       alternative: null,
     }
   }
@@ -294,7 +321,12 @@ export function describeReference(
   let reliability = recovered?.confidence ?? bound(disputed ? Math.min(0.6, confidence) : confidence)
   // A selection can be too short to distinguish a bar from a beat.
   // Borrow only the pulse and meter, never notes or the full-track guard.
-  if (region !== 'whole' && audio.duration > 32 && feel.certainty < 0.24 && !feel.manualMeter) {
+  if (
+    region !== 'whole' &&
+    audio.duration >= 8 &&
+    feel.certainty < (audio.duration > 32 ? 0.24 : 0.28) &&
+    !feel.manualMeter
+  ) {
     const prior = whole ?? describeReference(audio).profile
     if (prior.bpm && prior.confidence >= 0.3 && prior.rhythm?.speed.every((v) => v === 1)) {
       const shift = bpm ? Math.abs(Math.log2(bpm / prior.bpm)) : 0
@@ -303,7 +335,21 @@ export function describeReference(
         bpm &&
         feel.division === 1 &&
         feel.speed.filter((k) => Math.abs(k * bpm! - prior.bpm!) <= 2).length >= 3
-      if ((!bpm || alias || shift < 0.14) && (feel.speed.every((v) => v === 1) || corroborated)) {
+      const short = audio.duration <= 32
+      const weakSubdivision =
+        short &&
+        feel.certainty < 0.1 &&
+        feel.division === 1 &&
+        prior.rhythm.certainty > 0.3 &&
+        Math.abs(shift - Math.log2(4 / 3)) < 0.065
+      if (
+        (!short ||
+          (prior.bpm * audio.duration >= 16 * 60 &&
+            prior.rhythm.certainty > 0.27 &&
+            prior.rhythm.certainty > feel.certainty + 0.05)) &&
+        (!bpm || alias || weakSubdivision || shift < 0.14) &&
+        (feel.speed.every((v) => v === 1) || corroborated)
+      ) {
         const old = bpm
         bpm = prior.bpm
         reliability = old === bpm ? reliability : prior.confidence * 0.9
@@ -314,7 +360,7 @@ export function describeReference(
           ...(prior.rhythm.certainty > 0.24
             ? { meter: prior.rhythm.meter, certainty: prior.rhythm.certainty * 0.9 }
             : {}),
-          ...(!old || alias
+          ...(!old || alias || weakSubdivision
             ? {
                 division: prior.rhythm.division,
                 accents: prior.rhythm.accents,
@@ -684,14 +730,19 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
       leads.tone = main.id
       const other = members.find((v) => v.family !== main.family)!
       const keys = members.find((v) => v.family === 'keys' && v !== main)
-      const partner = keys ?? other
+      const partner = keys && rank(keys) >= rank(other) * 0.65 ? keys : other
       const support = partner.weight / (main.weight + partner.weight)
-      const harmony = keys ? keys.voices.lead : main.voices.pad
+      const harmony = partner === keys && support >= 0.16 ? partner.voices.lead : main.voices.pad
       const answer =
-        !keys && partner.family !== 'electronic' && partner.family !== 'chip'
+        support >= 0.16 && !keys && partner.family !== 'electronic' && partner.family !== 'chip'
           ? partner.voices.lead
           : main.voices.answer
-      return { family: main.family, support, parts: { ...main.voices, pad: harmony, answer } }
+      return {
+        family: main.family,
+        support,
+        duet: partner.voices.lead,
+        parts: { ...main.voices, pad: harmony, answer },
+      }
     }
     const auto = ensemble()
     const band = sources.tone ? locked(tone) : auto?.parts
@@ -716,6 +767,9 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
       detail.identity = {
         family: auto?.family ?? (band ? voiceFamily(tone.leader.detail!) : undefined),
         support: auto?.support,
+        ...(auto && !sources.tone
+          ? { inferred: true, duet: auto.duet as NonNullable<Details['identity']>['duet'] }
+          : {}),
         parts: parts as NonNullable<Details['identity']>['parts'],
       }
     } else if (tone.list.length === 1) detail.identity = tone.leader.detail?.identity

@@ -34,6 +34,8 @@ const identity = z
   .object({
     family: z.enum(['electronic', 'chip', 'zither', 'brass', 'guitar', 'bowed', 'reed', 'keys']).optional(),
     support: ratio.optional(),
+    inferred: z.boolean().optional(),
+    duet: pitched.optional(),
     parts: z
       .object({
         lead: pitched,

@@ -12,11 +12,13 @@ export class ReferenceImporter {
   private worker?: Worker
   private fallback = false
   private generation = 0
+  private owners = new WeakMap<File, ReferenceImporter>()
   private children = new Set<ReferenceImporter>()
   async batch(files: File[]) {
     // Bound the extra memory. Large or compressed recordings are decoded in series.
     if (
       navigator.hardwareConcurrency < 4 ||
+      this.children.size > 0 ||
       files.length < 2 ||
       files.length > 3 ||
       files.some((f) => !f.name.toLowerCase().endsWith('.wav') || f.size > 16 * 1024 * 1024)
@@ -24,14 +26,18 @@ export class ReferenceImporter {
       return
     return Promise.allSettled(
       files.map(async (file, i) => {
-        if (!i) return this.analyze(file)
+        if (!i || this.children.size >= 2 || this.owners.has(file)) return this.analyze(file)
         const worker = new ReferenceImporter()
         this.children.add(worker)
         try {
-          return await worker.analyze(file)
-        } finally {
+          const analysis = await worker.analyze(file)
+          if (!this.children.has(worker)) throw Error('disposed')
+          this.owners.set(file, worker)
+          return analysis
+        } catch (e) {
           worker.close()
           this.children.delete(worker)
+          throw e
         }
       }),
     )
@@ -134,7 +140,12 @@ export class ReferenceImporter {
       return selectTakes(...input)
     }
   }
-  async analyze(file: File, region: ReferenceRegion = 'whole') {
+  async analyze(
+    file: File,
+    region: ReferenceRegion = 'whole',
+  ): Promise<import('./reference-cache.ts').Measurement & { file: File; excerpt: AudioBuffer }> {
+    const owner = this.owners.get(file)
+    if (owner) return owner.analyze(file, region)
     if (file.size > fileLimit) throw Error('large')
     const generation = this.generation
     const id = this.ids.get(file) ?? crypto.randomUUID()
@@ -169,6 +180,13 @@ export class ReferenceImporter {
     return { ...measurement, file, excerpt }
   }
   remove(file: File) {
+    const owner = this.owners.get(file)
+    if (owner) {
+      owner.close()
+      this.children.delete(owner)
+      this.owners.delete(file)
+      return
+    }
     const id = this.ids.get(file)
     if (id) void this.query({ id, drop: true })
     this.ids.delete(file)
@@ -177,6 +195,7 @@ export class ReferenceImporter {
     this.generation++
     for (const child of this.children) child.close()
     this.children.clear()
+    this.owners = new WeakMap()
     this.cancel?.()
     this.cancel = undefined
     this.worker?.terminate()

@@ -1,6 +1,33 @@
 import { describeReference, referenceExcerpt, blendReferences, tempo } from '../src/reference-style.ts'
 import { styleFile, openStyle } from '../src/reference-sketch.ts'
+import { demoProject } from '../src/demo.ts'
+import { makeLane, makeClip } from '../src/production.ts'
+import { renderSong } from '../src/song-render.ts'
 const sr = 24000
+// A silent local handoff must not replay the global pattern. The next
+// clip starts late on purpose and has a different, fractional attack.
+window.checkPerformedSynth = async () => {
+  const p = demoProject()
+  p.bpm = 120
+  const lane = makeLane('lead', 'Lead')
+  lane.from = 'lead'
+  lane.musicalRole = 'melody'
+  lane.clips = [0, 16].map((at) => ({
+    ...makeClip(at, 16),
+    localNotes: true,
+    notes: at ? [{ step: 4.5, pitch: 67, length: 2, velocity: 0.8 }] : [],
+  }))
+  p.production = { timeline: { lanes: [lane], bars: 2 }, master: [] }
+  const t = p.tracks.find((t) => t.id === 'lead')
+  Object.assign(t, {
+    acoustic: 0,
+    volume: 0.6,
+    muted: false,
+    notes: [{ step: 0, pitch: 55, length: 4, velocity: 0.8 }],
+  })
+  const audio = await renderSong(p, { rate: sr })
+  return audio.getChannelData(0).findIndex((x) => Math.abs(x) > 0.0001) / sr
+}
 function clicks(bpm, sub = 0, hz = 1200, channels = 1) {
   const b = new AudioBuffer({ length: sr * 8, sampleRate: sr, numberOfChannels: channels })
   const x = b.getChannelData(channels === 6 ? 2 : 0)
