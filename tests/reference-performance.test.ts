@@ -282,6 +282,106 @@ test('A saved replacement lead supersedes an outdated player list when remixed',
   }
 })
 
+test('A replacement lead cannot reactivate an outdated duet on restore or pin', () => {
+  const [a, b, other] = band()
+  const original = blendReferences([a, b])
+  const file = JSON.parse(styleFile(original, 16, 296))
+  assert(file.profile.detail.identity.duet)
+  file.profile.detail.identity.parts.lead = 'trumpet'
+  const restored = openStyle(JSON.stringify(file))
+  const saved = { ...a, profile: restored.profile }
+  // Direct and file-based generation should also agree on accompaniment gains.
+  const levels = (p: typeof base) =>
+    referenceSketch(p, 296, 'balanced', 16)
+      .edits.find((e) => e.op === 'production')!
+      .value!.timeline!.lanes.map((lane) => [lane.source, lane.volume])
+  assert.deepEqual(levels(file.profile), levels(restored.profile))
+  for (const profile of [
+    restored.profile,
+    blendReferences([saved]),
+    blendReferences([saved, other], { ...automatic, tone: saved.id }),
+  ]) {
+    const solo = profile.detail!.identity!
+    assert(!solo.players && !solo.duet && solo.support == null)
+    const take = referenceSketch(profile, 296, 'balanced', 16)
+    assert.deepEqual(
+      melodyParts(take)
+        .filter((x) => x.notes)
+        .map((x) => x.source),
+      ['trumpet'],
+    )
+  }
+})
+
+test('Legacy duets retain both voices through instrument pins, rhythm edits and remixing', () => {
+  const [a, b, c] = band()
+  const original = blendReferences([a, b])
+  const id = original.detail!.identity!
+  delete id.players
+  assert(id.duet && id.duet !== id.parts.lead)
+  const saved = { ...a, profile: openStyle(styleFile(original, 16, 296)).profile, weight: 80 }
+  const voices = (p: typeof base) =>
+    melodyParts(referenceSketch(p, 296, 'balanced', 16))
+      .filter((v) => v.notes)
+      .map((v) => v.source)
+      .sort()
+  const expected = voices(saved.profile)
+  assert.equal(expected.length, 2)
+  c.weight = 0
+  for (const pin of [{ tone: a.id }, { bass: c.id }, { drums: c.id }]) {
+    const p = blendReferences([saved, c], { ...automatic, ...pin })
+    assert.deepEqual(voices(p), expected)
+    assert.equal(p.detail!.identity!.players, undefined)
+  }
+  c.weight = 20
+  const players = blendReferences([saved, c]).detail!.identity!.players!
+  const share = players.find((x) => x.voice === id.duet)?.share
+  assert(share && Math.abs(share - id.support! * 0.8) < 1e-6)
+})
+
+test('An octave-aligned blend never exceeds the style file tempo range', () => {
+  const [a, b] = band()
+  a.weight = 10
+  a.profile.bpm = 104
+  b.weight = 100
+  b.profile.bpm = 200
+  for (const refs of [
+    [a, b],
+    [b, a],
+  ]) {
+    const p = blendReferences(refs)
+    assert.equal(p.bpm, 200)
+    assert.equal(openStyle(styleFile(p, 16, 296)).profile.bpm, 200)
+    assert.equal(blendReferences(refs, automatic, false).bpm, 191)
+  }
+})
+
+test('Translating a passage at grace and rest boundaries leaves recurrence unchanged', () => {
+  for (const ticks of [12, 16]) {
+    function score(start: number, grace: boolean) {
+      const cell = Array.from({ length: grace ? 6 : 3 }, (_, i) => {
+        const at = start + i * (grace ? 12 : 32)
+        const note = (delta: number, pitch: number, length = 0.5) => ({
+          at: at + delta,
+          bar: Math.floor((at + delta) / ticks),
+          pitch,
+          length,
+        })
+        const root = 58 + (i % 3)
+        return grace
+          ? [note(0, root), ...(i % 2 ? [note(2 - 0.38, 65 + i, 0.1)] : []), note(2, root + 5)]
+          : [note(0, root), note(8.125, root + 5), note(16.25, root + 10)]
+      })
+      return phraseRepetition(cell.flat(), ticks)
+    }
+    for (const grace of [true, false]) {
+      const expected = score(0, grace)
+      assert(expected > 0.3)
+      for (const shift of [0.1, 2, 7.1, 19.4, 95.7]) assert(Math.abs(score(shift, grace) - expected) < 1e-8)
+    }
+  }
+})
+
 test('Padding keeps the measured pulse and leaves the silent ends in the form and audition range', () => {
   const rate = 8000
   const core = Float32Array.from({ length: 16 * rate }, (_, i) => {

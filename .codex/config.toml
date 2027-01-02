@@ -3,4 +3,4 @@ command = "node"
 args = ["--import", "tsx", "server/mcp.ts"]
 # Codex can retain an existing stdio process on reload if its launch settings
 # are unchanged. Key that process to the checkout, never its reported version.
-env = { WIRELUDE_MCP_RELEASE = "2.10.6" }
+env = { WIRELUDE_MCP_RELEASE = "2.10.7" }

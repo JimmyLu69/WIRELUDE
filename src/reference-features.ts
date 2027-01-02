@@ -61,6 +61,16 @@ const identity = z
       .strict(),
   })
   .strict()
+type Identity = z.infer<typeof identity>
+// Older recipes may still carry both the previous player list and its
+// two-voice fallback after an explicit change of lead. Neither allocation
+// describes the replacement. Keep the chosen parts without the old handoffs.
+export function resolveIdentity(id: Identity): Identity {
+  const lead = id.parts.lead
+  return lead && id.players && !id.players.some((x) => x.voice === lead && x.share > 0)
+    ? { parts: id.parts, family: id.family }
+    : id
+}
 const toneIdentity = z.object({ width: ratio, body: ratio, sub: ratio }).strict()
 const palette = z
   .object({
@@ -138,7 +148,7 @@ export const detailSchema = z
     backing: z.array(backingSchema).length(8).optional(),
     color: colorSchema.optional(),
     tone: toneIdentity.optional(),
-    identity: identity.optional(),
+    identity: identity.transform(resolveIdentity).optional(),
     mix,
     harmony,
     form: z.array(section).length(8),

@@ -1,5 +1,5 @@
 import { sectionalVoice, voiceFamily, chooseVoices, ensembleLayers } from './reference-voices.ts'
-import { analyzeDetails, type Details } from './reference-features.ts'
+import { analyzeDetails, resolveIdentity, type Details } from './reference-features.ts'
 import { phraseStats } from './reference-phrasing.ts'
 import {
   beatMap,
@@ -1045,7 +1045,7 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
             family,
             layered: !!ensembleLayers(p.detail),
             id,
-            shares: p.detail.identity?.players,
+            identity: p.detail.identity,
             voices: chooseVoices(p, p.detail, 'balanced', p.rhythm),
             weight,
             presence: weight * p.detail.form.reduce((v, f) => v + f.melody, 0),
@@ -1080,10 +1080,21 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
         // Reimported profiles can specify a replacement lead while retaining
         // the previous ensemble. As in playback, use the actual soloist if
         // the saved allocation cannot assign it a phrase.
-        const players = m.shares?.filter((x) => x.share > 0)
-        const active = players?.some((x) => x.voice === m.voices.lead)
+        const id = m.identity
+        const lead = m.voices.lead
+        const players = id?.players?.filter((x) => x.share > 0)
+        // Pre-player-list recipes stored only the partner and its fraction.
+        // Expand those votes only for a new mix, preserving the old ordering
+        // when a single recipe is replayed. A stale list is never a legacy duet.
+        const support = id?.support ?? 0
+        const active = players?.some((x) => x.voice === lead)
           ? players
-          : [{ voice: m.voices.lead, share: 1 }]
+          : !players && id?.inferred && id.duet && id.duet !== lead && support > 0 && support < 1
+            ? [
+                { voice: lead, share: 1 - support },
+                { voice: id.duet, share: support },
+              ]
+            : [{ voice: lead, share: 1 }]
         for (const { voice, share } of active)
           byVoice.set(voice, (byVoice.get(voice) ?? 0) + m.weight * share)
       }
@@ -1137,13 +1148,14 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
       ? locked(drums)
       : (auto || requested('drums') || singleTone) &&
         strongest('drums', drums, (p) => p.confidence * (p.detail?.palette.drums ?? 0))
+    const existing = tone.list.length === 1 ? tone.leader.detail?.identity : undefined
+    const prior = existing && resolveIdentity(existing)
     if (band || low || kit) {
       const parts = {
         ...band,
         ...(low ? { bass: low.bass } : {}),
         ...(kit ? { drums: kit.drums, percussion: kit.percussion } : {}),
       }
-      const prior = tone.list.length === 1 ? tone.leader.detail?.identity : undefined
       detail.identity = {
         family: auto?.family ?? (band ? voiceFamily(tone.leader.detail!) : prior?.family),
         support: auto?.support,
@@ -1153,19 +1165,21 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
               players: auto.players as NonNullable<Details['identity']>['players'],
               duet: auto.duet as NonNullable<Details['identity']>['duet'],
             }
-          : prior?.players
+          : prior?.players || (prior?.inferred && prior.duet)
             ? { players: prior.players, inferred: true, duet: prior.duet, support: prior.support }
             : borrowed && !selectedTone && !prior?.parts.lead
               ? { inferred: true }
               : {}),
         parts: { ...prior?.parts, ...parts } as NonNullable<Details['identity']>['parts'],
       }
-    } else if (tone.list.length === 1) detail.identity = tone.leader.detail?.identity
+    } else if (prior) detail.identity = prior
   }
   if (timed.length) leads.groove = timed[0].id
   const anchor = timed[0]?.profile.bpm
   const aligned = (p: Style) => clocks.get(p) ?? p.bpm!
-  const bpm = anchor ? Math.round(groove.mean(aligned, timed)) : null
+  // Near-octave folding can put a valid pair (104 and 200) just outside
+  // the style format's range. Keep the same tempo for playback and saving.
+  const bpm = anchor ? Math.max(60, Math.min(200, Math.round(groove.mean(aligned, timed)))) : null
   // Agreement after folding is not certainty about which pulse to count.
   // Only cap overconfident results, in proportion to the competing vote.
   const alias = timed.find(({ profile: p }) => aligned(p) !== p.bpm)

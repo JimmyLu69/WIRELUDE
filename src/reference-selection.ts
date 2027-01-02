@@ -457,6 +457,10 @@ export function motion(events: Events) {
 }
 // Relative timing preserves the shape of a cell through modest rubato.
 type CellNote = Pick<Events[number], 'at' | 'pitch' | 'bar'> & { length?: number }
+// Subtracting the same decimal onsets later in a piece can turn a gap of
+// 0.38 into 0.38000000000000256. Allow for floating-point error in steps,
+// without quantizing the performed rhythm used to score a match.
+const stepEpsilon = 1e-9
 function pulseSimilarity(a: CellNote[], b: CellNote[]) {
   const span = (x: CellNote[]) => Math.max(0.25, x.at(-1)!.at - x[0].at)
   const sa = span(a),
@@ -485,8 +489,8 @@ function motifFit(a: CellNote[], b: CellNote[]) {
       misses &&
       (skip <= 0 ||
         skip >= a.length - 1 ||
-        (a[skip].length ?? Infinity) > 0.38 ||
-        Math.min(a[skip + 1].at - a[skip].at, a[skip].at - a[skip - 1].at) > 0.45)
+        (a[skip].length ?? Infinity) > 0.38 + stepEpsilon ||
+        Math.min(a[skip + 1].at - a[skip].at, a[skip].at - a[skip - 1].at) > 0.45 + stepEpsilon)
     )
       continue
     const fit = pulseSimilarity(line, b)
@@ -505,10 +509,10 @@ function recurringRuns(clean: CellNote[]) {
     let matched = 0
     for (let start = 0; start + size * 3 <= clean.length; start++) {
       const head = clean.slice(start, start + size)
-      if (head.at(-1)!.at - head[0].at > 32) continue
+      if (head.at(-1)!.at - head[0].at > 32 + stepEpsilon) continue
       const period = clean[start + size].at - head[0].at
       const fits = (i: number) =>
-        Math.abs(clean[i].at - clean[i - size].at - period) <= 0.22 * period
+        Math.abs(clean[i].at - clean[i - size].at - period) <= 0.22 * period + stepEpsilon
           ? motifFit(head, clean.slice(i, i + size))
           : 0
       if (!fits(start + size)) continue
@@ -531,10 +535,10 @@ export function phraseRepetition(notes: CellNote[], barTicks = 16) {
   const clean = notes.filter(
     (n, i) =>
       !(
-        (n.length ?? Infinity) <= 0.32 &&
+        (n.length ?? Infinity) <= 0.32 + stepEpsilon &&
         i + 1 < notes.length &&
-        (notes[i + 1].length ?? Infinity) > 0.32 &&
-        notes[i + 1].at - n.at <= 0.38 &&
+        (notes[i + 1].length ?? Infinity) > 0.32 + stepEpsilon &&
+        notes[i + 1].at - n.at <= 0.38 + stepEpsilon &&
         notes[i + 1].at > n.at
       ),
   )
@@ -549,7 +553,7 @@ function repetitionScore(notes: CellNote[], barTicks: number) {
   // in either the short-cell counts or the overlapping five-note windows.
   // Allow an early downbeat within an eighth of a step (15.6 ms at 120
   // BPM). Only the grouping is tolerant. Compare the actual onset times.
-  const tolerance = 0.125
+  const tolerance = 0.125 + stepEpsilon
   let origin = notes[0].at
   let baseBar = 0
   const events: CellNote[] = []
@@ -607,7 +611,7 @@ function repetitionScore(notes: CellNote[], barTicks: number) {
     if (line.length > 1) {
       const similar = grids.get(line.length) ?? []
       const matches = similar.filter((a) =>
-        line.every((n, i) => Math.abs(n.at - line[0].at - (a[i].at - a[0].at)) < 0.26),
+        line.every((n, i) => Math.abs(n.at - line[0].at - (a[i].at - a[0].at)) < 0.26 - stepEpsilon),
       )
       if (matches.length >= Math.max(3, Math.ceil(byBar.size / 7))) short += 0.26
       similar.push(line)
@@ -653,7 +657,7 @@ function repetitionScore(notes: CellNote[], barTicks: number) {
       const prior = turns.get(key) ?? []
       let hits = 0
       for (const other of prior) {
-        if (offsets.every((t, i) => Math.abs(t - other[i]) < 0.26)) hits++
+        if (offsets.every((t, i) => Math.abs(t - other[i]) < 0.26 - stepEpsilon)) hits++
         if (hits === 2) {
           short += 0.7
           break

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## [2.10.7] - 2027-01-02
+
+[Open Reference Studio](https://wirelude.vercel.app/#reference) · [Verification and limits](docs/2.10.7.md) · [中文说明](docs/reference-studio.md)
+
+This maintenance release fixes four issues in Reference Studio. Existing projects, style files and the 41 MCP tools keep their formats.
+
+- Keep a replacement lead in charge of the melody when reopening or pinning a saved style. Discard stale duet assignments and their gain adjustments.
+- Preserve both players in older duets when pinning instruments or changing the bass or drums. Carry their shares into new blends.
+- Keep repetition scores stable when a passage moves across a timing boundary for a grace note or a rest.
+- Keep octave-aligned tempos inside the 60–200 BPM style file range. A 104 and 200 BPM blend could previously reach 201 BPM and fail to save.
+
+Local checks passed for 498 tests and 306 three-source blends. The recording check used 15 distinct recordings in five forms each. See the verification notes for coverage and limits.
+
 ## [2.10.6] - 2027-01-02
 
 [Open Reference Studio](https://wirelude.vercel.app/#reference) · [Verification and limits](docs/2.10.6.md) · [中文说明](docs/reference-studio.md)

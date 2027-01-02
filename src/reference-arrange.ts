@@ -10,7 +10,7 @@ import { makeLane, makeClip, type Lane, type Production, type PerformanceNote } 
 import { IDS, type Edit, type Note, type TrackId } from './types.ts'
 import type { Direction, SketchLength } from './reference-sketch.ts'
 import { bound, tempo, type Style } from './reference-style.ts'
-import type { Details } from './reference-features.ts'
+import { resolveIdentity, type Details } from './reference-features.ts'
 import type { Rhythm } from './reference-rhythm.ts'
 
 type Part = TrackId | 'texture' | 'answer' | 'percussion' | 'strings'
@@ -122,6 +122,10 @@ export function arrange(
   repairs = 0,
   repairBacking = false,
 ) {
+  // In-memory recipes bypass the file parser. Use the same allocation for
+  // sectional handoffs and lane gains as a restored take.
+  const id = detail.identity && resolveIdentity(detail.identity)
+  if (detail.identity !== id) detail = { ...detail, identity: id }
   const { palette: p, harmony: h, mix, form, expression } = detail
   const compound = r.meter === '6/8'
   const bpm = Math.min(compound ? 160 : 200, tempo(style))
@@ -182,7 +186,6 @@ export function arrange(
   // Partition complete two-bar phrases. The same pair gets complementary
   // slots even when the ranking of the two players changes. Bit reversal
   // spreads handoffs across the song without randomness or double attacks.
-  const id = detail.identity
   const partner = id?.inferred && id.duet !== voices.lead ? id.duet : undefined
   const share = partner ? (id?.support ?? 0) : 0
   const assigned = id?.inferred ? id.players?.filter((x) => x.share > 0) : undefined
@@ -1304,9 +1307,9 @@ export function arrange(
       lane.volume *= role === 'drums' ? 1.22 : role === 'bass' ? 0.7 : role === 'lead' ? 1 : 0.8
       lane.volume = Math.min(1, lane.volume)
     }
-    if (detail.identity?.support != null) {
-      const contribution = detail.identity.support
-      const amount = id?.inferred ? bound(contribution / 0.3) : 1
+    if (id?.support != null) {
+      const contribution = id.support
+      const amount = id.inferred ? bound(contribution / 0.3) : 1
       if (role === 'pad' || role === 'answer') lane.volume *= 1 + amount * (1.12 * contribution - 0.58)
       if (role === 'lead') lane.volume *= 1 - amount * 0.16 * (contribution - 0.5)
       lane.volume = Math.min(1, lane.volume)
