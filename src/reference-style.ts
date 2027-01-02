@@ -155,9 +155,9 @@ export function describeReference(
   // A padded export must not turn a continuous performance into eight
   // disjoint excerpts. Ignore only digital silence outside the performance.
   // Keep the complete level envelope and cue in the original timebase.
-  const stride = Math.round(sampleRate / 20)
-  const padding = (n: number) =>
-    last - first >= 8 * sampleRate && n >= sampleRate / 2 ? Math.floor(n / stride) * stride : 0
+  // Even a few residual milliseconds can move the beat detector across a
+  // frame boundary. Trim in samples, retaining normal sub-frame attack gaps.
+  const padding = (n: number) => (last - first >= 8 * sampleRate && n >= sampleRate / 50 ? n : 0)
   const head = padding(first),
     tail = padding(total - last)
   const x = left.subarray(head, total - tail),
@@ -976,6 +976,15 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
   const beats = drums.list.filter(withPulse)
   const grid = beats.length ? beats : drums.list
   const timing = grid.filter((r) => r.profile.rhythm?.feel?.weights.some(Boolean))
+  // A weighted mean of two valid 0.1 delays can round to 0.10000000000000002
+  // and cause the style file to reject its own output.
+  const delay = (value: number) => Math.max(-0.1, Math.min(0.1, value))
+  // A missing subdivision has no measured onset. Keep its zero strength
+  // in the dynamics, without interpreting it as a perfectly timed hit.
+  const offsetAt = (i: number) => {
+    const hits = timing.filter((r) => r.profile.rhythm!.feel!.weights[i] > 0)
+    return hits.length ? delay(drums.mean((p) => p.rhythm!.feel!.offsets[i], hits)) : 0
+  }
   const delays = bass.list.filter(
     (r) =>
       r.profile.rhythm?.feel?.bassDelay != null && (withPulse(r) || r.profile.rhythm.feel.bassDelay !== 0),
@@ -987,13 +996,13 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
     feel:
       timing.length || delays.length
         ? {
-            offsets: pulse.accents.map((_, i) =>
-              timing.length ? drums.mean((p) => p.rhythm!.feel!.offsets[i], timing) : 0,
-            ),
+            offsets: pulse.accents.map((_, i) => offsetAt(i)),
             weights: pulse.accents.map((_, i) =>
               timing.length ? bound(drums.mean((p) => p.rhythm!.feel!.weights[i], timing)) : 0,
             ),
-            bassDelay: delays.length ? bass.mean((p) => p.rhythm!.feel!.bassDelay!, delays) : undefined,
+            bassDelay: delays.length
+              ? delay(bass.mean((p) => p.rhythm!.feel!.bassDelay!, delays))
+              : undefined,
           }
         : undefined,
     swing: Math.min(
@@ -1068,7 +1077,14 @@ export function referenceBlend(refs: Reference[], sources: Sources = automatic, 
       // share one lane even when several references contribute the color.
       const byVoice = new Map<typeof main.voices.lead, number>()
       for (const m of members) {
-        for (const { voice, share } of m.shares ?? [{ voice: m.voices.lead, share: 1 }])
+        // Reimported profiles can specify a replacement lead while retaining
+        // the previous ensemble. As in playback, use the actual soloist if
+        // the saved allocation cannot assign it a phrase.
+        const players = m.shares?.filter((x) => x.share > 0)
+        const active = players?.some((x) => x.voice === m.voices.lead)
+          ? players
+          : [{ voice: m.voices.lead, share: 1 }]
+        for (const { voice, share } of active)
           byVoice.set(voice, (byVoice.get(voice) ?? 0) + m.weight * share)
       }
       const voices = [...byVoice].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))

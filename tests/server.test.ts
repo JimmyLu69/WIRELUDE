@@ -140,6 +140,14 @@ test('stdio MCP, CLI and SSE share one live session', { timeout: 20_000 }, async
   t.after(() => client.close())
   const { tools } = await client.listTools()
   assert.equal(tools.length, 41)
+  for (const name of ['wirelude_propose', 'wirelude_apply', 'wirelude_branch']) {
+    const tool = tools.find((t) => t.name === name)
+    assert(tool)
+    const schema = JSON.stringify(tool.inputSchema)
+    assert(Buffer.byteLength(schema) < 16 * 1024)
+    assert(!schema.includes('"$ref"'))
+    for (const op of ['production', 'patch', 'region', 'replace']) assert(schema.includes('"' + op + '"'))
+  }
   for (const name of [
     'develop_motif',
     'reharmonize',
@@ -178,6 +186,15 @@ test('stdio MCP, CLI and SSE share one live session', { timeout: 20_000 }, async
   assert.ok(tools.some((tool) => tool.name === 'wirelude_keep'))
   const call = (name: string, args: Record<string, unknown>) =>
     client.callTool({ name: 'wirelude_' + name, arguments: args })
+  for (const [name, edit] of [
+    ['propose', { op: 'patch', value: { nodes: [{}], cables: [] } }],
+    ['apply', { op: 'production', value: { master: [{ kind: 'unknown' }] } }],
+    ['branch', { op: 'production', value: { master: [], timeline: { bars: 8, lanes: [{}] } } }],
+  ] as const) {
+    const result = await call(name, { revision: 1, label: 'invalid', author: 'test', edits: [edit] })
+    assert.equal(result.isError, true)
+    assert.match(JSON.stringify(result.content), /Invalid arguments|validation error/i)
+  }
   const plan = await call('plan', { revision: 1, brief: 'Lower bass by 3 dB from bar 5 to bar 8' })
   assert.equal(plan.isError, undefined)
   assert.match(JSON.stringify(plan.content), /lastBar/)

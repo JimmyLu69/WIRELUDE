@@ -209,7 +209,11 @@ const note = z
     bowDown: z.boolean().optional(),
     stringNo: number(1, 6).int().optional(),
     expression: z
-      .array(z.object({ at: number(0, 16384), bend: number(-48, 48), pressure: unit, tone: unit }).strict())
+      .array(
+        z
+          .object({ at: number(0, 16384), bend: number(-48, 48), pressure: unit, tone: number(0, 1) })
+          .strict(),
+      )
       .max(128)
       .optional(),
     style: z.enum(styles).optional(),
@@ -241,7 +245,7 @@ export const regionSchema = z
   .object({
     op: z.literal('region'),
     lane: id,
-    clip: id,
+    clip: id.describe('Clip identifier within the lane.'),
     from: number(0, 16384),
     to: number(0, 16384),
     notes: z.array(note).max(8192),

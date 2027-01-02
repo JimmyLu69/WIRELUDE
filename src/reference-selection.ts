@@ -497,16 +497,7 @@ function motifFit(a: CellNote[], b: CellNote[]) {
 }
 // Count non-overlapping returns on the performance clock. A grace note
 // belongs to the attack that follows it. A bar line is not a phrase break.
-function recurringRuns(events: CellNote[]) {
-  const clean = events.filter(
-    (n, i) =>
-      !(
-        (n.length ?? Infinity) <= 0.32 &&
-        i + 1 < events.length &&
-        events[i + 1].at - n.at <= 0.38 &&
-        events[i + 1].at > n.at
-      ),
-  )
+function recurringRuns(clean: CellNote[]) {
   let best = 0
   // Test a run at each onset, then extend it only if the next cell also
   // fits. Charge the first two occurrences to the free reprise budget.
@@ -535,6 +526,24 @@ function recurringRuns(events: CellNote[]) {
 }
 export function phraseRepetition(notes: CellNote[], barTicks = 16) {
   if (notes.length < 4) return 0
+  // Use the same attack sequence for short cells and long runs. A fast
+  // staccato line with equally short notes is not a series of grace notes.
+  const clean = notes.filter(
+    (n, i) =>
+      !(
+        (n.length ?? Infinity) <= 0.32 &&
+        i + 1 < notes.length &&
+        (notes[i + 1].length ?? Infinity) > 0.32 &&
+        notes[i + 1].at - n.at <= 0.38 &&
+        notes[i + 1].at > n.at
+      ),
+  )
+  const raw = repetitionScore(notes, barTicks)
+  return clean.length < notes.length && clean.length >= 6
+    ? Math.max(raw, repetitionScore(clean, barTicks))
+    : raw
+}
+function repetitionScore(notes: CellNote[], barTicks: number) {
   // Keep the actual meter, but measure windows from the first attack.
   // A pickup or a shifted clip must not split identical runs differently
   // in either the short-cell counts or the overlapping five-note windows.
@@ -591,14 +600,9 @@ export function phraseRepetition(notes: CellNote[], barTicks = 16) {
   }
   const shapes = new Map<string, CellNote[][]>()
   const grids = new Map<number, CellNote[][]>()
-  const cells = new Map<string, number>()
+  const turns = new Map<string, number[][]>()
   let short = 0,
     long = 0
-  const add = (id: string, weight: number, free: number) => {
-    const prior = cells.get(id) ?? 0
-    if (prior >= free) short += weight
-    cells.set(id, prior + 1)
-  }
   for (const [bar, line] of byBar) {
     if (line.length > 1) {
       const similar = grids.get(line.length) ?? []
@@ -642,12 +646,21 @@ export function phraseRepetition(notes: CellNote[], barTicks = 16) {
     const next = byBar.get(bar + 1)
     if (next && line.length <= 3) {
       const turn = [...line.slice(-2), ...next.slice(0, 2)]
-      add(
-        'turn/' +
-          turn.map((n) => [n.pitch - turn[0].pitch, Math.round((n.at - turn[0].at) * 2)].join('/')).join(','),
-        0.7,
-        2,
-      )
+      // Rounding into half steps put identical turns in different buckets
+      // when a shifted onset landed either side of the quarter-step midpoint.
+      const key = turn.map((n) => n.pitch - turn[0].pitch).join(',')
+      const offsets = turn.map((n) => n.at - turn[0].at)
+      const prior = turns.get(key) ?? []
+      let hits = 0
+      for (const other of prior) {
+        if (offsets.every((t, i) => Math.abs(t - other[i]) < 0.26)) hits++
+        if (hits === 2) {
+          short += 0.7
+          break
+        }
+      }
+      prior.push(offsets)
+      turns.set(key, prior)
     }
   }
   const counts = new Map<string, CellNote[][]>()

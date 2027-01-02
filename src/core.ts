@@ -15,10 +15,9 @@ const text = (max: number) =>
     .min(1)
     .max(max)
     .refine((s) => !!s.trim() && !/[\x00-\x1f\x7f]/.test(s), 'Expected a nonblank, single-line label')
-const name = text(80)
-const header = { name, bpm: value(60, 200), key: text(32) }
+const header = { name: text(80), bpm: value(60, 200), key: text(32) }
 const controls = {
-  name,
+  name: text(80),
   muted: z.boolean(),
   solo: z.boolean(),
   volume: value(0, 1),
@@ -61,13 +60,13 @@ const projectSchema = z
   })
   .strict()
 
-const region = { track: trackId, from: value(0, STEPS - 1).int(), to: value(1, STEPS).int() }
+// Reusing a Zod field across alternatives emits cross-branch JSON pointers
+// in tools/list. Keep each operation independently readable by MCP clients.
+const region = () => ({ track: z.enum(IDS), from: value(0, STEPS - 1).int(), to: value(1, STEPS).int() })
 const hasValues = (fields: object) =>
   Object.keys(fields).length > 0 && !Object.values(fields).includes(undefined)
-const agentOps = [
+const commonOps = [
   regionSchema,
-  z.object({ op: z.literal('production'), value: productionSchema.nullable() }).strict(),
-  z.object({ op: z.literal('patch'), value: patchSchema.nullable() }).strict(),
   z.object({ op: z.literal('harmony'), value: harmonySchema.nullable() }).strict(),
   z
     .object({ op: z.literal('module'), id: nodeId, set: paramMap.refine(hasValues, 'Expected parameters') })
@@ -84,13 +83,57 @@ const agentOps = [
       set: z.object(controls).partial().strict().refine(hasValues, 'Expected at least one track setting'),
     })
     .strict(),
-  z.object({ op: z.literal('replace'), ...region, notes }).strict(),
-  z.object({ op: z.literal('transpose'), ...region, semitones: value(-72, 72).int() }).strict(),
+  z.object({ op: z.literal('replace'), ...region(), notes }).strict(),
+  z.object({ op: z.literal('transpose'), ...region(), semitones: value(-72, 72).int() }).strict(),
 ] as const
 
-// Use the same field definitions in MCP. All proposals still pass parseEdits before application.
+const agentOps = [
+  ...commonOps,
+  z.object({ op: z.literal('production'), value: productionSchema.nullable() }).strict(),
+  z.object({ op: z.literal('patch'), value: patchSchema.nullable() }).strict(),
+] as const
+
+// The three edit tools used to inline the complete graph and workstation
+// schemas (over 33 KB per tool). Advertise the containers and how to get
+// their templates. The pipeline still validates every nested field.
+const productionInput = productionSchema.innerType().extend({
+  master: z.array(z.record(z.unknown())).describe('Ordered master processors.'),
+  timeline: productionSchema
+    .innerType()
+    .shape.timeline.unwrap()
+    .extend({
+      lanes: z.array(z.record(z.unknown())).describe('Complete lanes and clips. See wirelude_timeline.'),
+    })
+    .optional(),
+})
+const patchInput = patchSchema.innerType().extend({
+  nodes: z.array(z.record(z.unknown())).max(128).describe('Complete module nodes. See wirelude_modules.'),
+  cables: z
+    .array(
+      patchSchema.innerType().shape.cables.element.extend({
+        from: nodeId.innerType().describe('Source node ID.'),
+        to: nodeId.innerType().describe('Destination node ID.'),
+      }),
+    )
+    .max(384),
+  harmony: z
+    .object({
+      root: harmonySchema.shape.root.describe('Pitch class, 0 for C.'),
+      mode: harmonySchema.shape.mode.describe('Shared scale.'),
+    })
+    .strict()
+    .optional(),
+})
 export const agentEditsSchema = z
-  .array(z.discriminatedUnion('op', [...agentOps]))
+  .array(
+    z.discriminatedUnion('op', [
+      ...commonOps,
+      z
+        .object({ op: z.literal('production'), value: productionInput.pipe(productionSchema).nullable() })
+        .strict(),
+      z.object({ op: z.literal('patch'), value: patchInput.pipe(patchSchema).nullable() }).strict(),
+    ]),
+  )
   .min(1)
   .max(128)
 const editsSchema = z

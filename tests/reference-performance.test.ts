@@ -221,6 +221,67 @@ test('An unmeasured hit cannot erase a weaker reference’s swing, subdivision o
   assert.equal(pinned.rhythm?.triplet, 0)
 })
 
+test('Fractional padding does not move attack and timbre analysis windows', () => {
+  const rate = 8000
+  const core = Float32Array.from({ length: rate * 16 }, (_, i) => {
+    const k = i % (rate / 2)
+    return Math.exp(-k / 130) * 0.3 * (Math.sin(k * 0.1) + Math.sin(k * 1.1)) + 0.003 * Math.cos(i * 0.25)
+  })
+  const original = describeReference(planar([core], rate)).profile
+  for (const [head, tail] of [
+    [233, 0],
+    [817, 763],
+  ]) {
+    const input = new Float32Array(core.length + 8 * (head + tail))
+    input.set(core, 8 * head)
+    const { profile, seconds } = describeReference(planar([input], rate))
+    assert.equal(seconds, input.length / rate)
+    assert.equal(profile.bpm, original.bpm)
+    assert.equal(profile.rhythm!.meter, original.rhythm!.meter)
+    assert.equal(profile.activity, original.activity)
+    assert(Math.abs(profile.contrast - original.contrast) < 0.01)
+  }
+})
+
+test('Only a sounding subdivision votes on its offset and boundary delays survive a style round trip', () => {
+  const [a, b] = band()
+  a.weight = 1
+  b.weight = 2
+  for (const r of [a, b]) {
+    r.profile.bpm = 120
+    r.profile.rhythm!.feel = {
+      weights: [1, 0.5, r === a ? 1 : 0, 0],
+      offsets: [0, 0.1, r === a ? -0.06 : 0, 0],
+      bassDelay: -0.1,
+    }
+  }
+  const mix = blendReferences([a, b])
+  const { profile } = openStyle(styleFile(mix, 16, 296))
+  const feel = profile.rhythm!.feel!
+  assert.deepEqual(feel.offsets, [0, 0.1, -0.06, 0])
+  assert.equal(feel.weights[2], 1 / 3)
+  assert.equal(feel.bassDelay, -0.1)
+})
+
+test('A saved replacement lead supersedes an outdated player list when remixed', () => {
+  const [a, b, c] = band()
+  const original = blendReferences([a, b])
+  original.detail!.identity!.parts.lead = 'trumpet'
+  const saved = { ...a, profile: openStyle(styleFile(original, 16, 296)).profile, weight: 80 }
+  c.weight = 20
+  for (const refs of [
+    [saved, c],
+    [c, saved],
+  ]) {
+    const mix = blendReferences(refs)
+    const players = mix.detail!.identity!.players!
+    assert.equal(mix.detail!.identity!.parts.lead, 'trumpet')
+    assert.equal(players.find((p) => p.voice === 'trumpet')?.share, 0.8)
+    const reopened = openStyle(styleFile(mix, 16, 296))
+    assert.doesNotThrow(() => applyEdits(demoProject(), restoreTake(reopened, 'balanced').edits))
+  }
+})
+
 test('Padding keeps the measured pulse and leaves the silent ends in the form and audition range', () => {
   const rate = 8000
   const core = Float32Array.from({ length: 16 * rate }, (_, i) => {
@@ -460,6 +521,30 @@ test('Sub-step downbeat jitter and gradual drift preserve recurrence without mov
       }
     }
 })
+test('A fractional pickup and alternating grace notes cannot disguise a repeated two-note turn', () => {
+  for (const ticks of [12, 16]) {
+    const score = (start: number, grace: boolean, count = 6) =>
+      phraseRepetition(
+        Array.from({ length: count }, (_, j) => {
+          const at = start + j * ticks
+          const pitch = 58 + (j % 3)
+          const last = at + (ticks - 1.5) / 2
+          return [
+            { at, bar: j, pitch, length: 0.5 },
+            ...(grace && j % 2 ? [{ at: last - 0.125, bar: j, pitch: 65 + j, length: 0.1 }] : []),
+            { at: last, bar: j, pitch: pitch + 5, length: 0.5 },
+          ]
+        }).flat(),
+        ticks,
+      )
+    const base = score(0, false)
+    assert(base > 0.6)
+    assert(Math.abs(base - score(7.1, false)) < 1e-6)
+    assert(Math.abs(base - score(7.1, true)) < 1e-6)
+    assert.equal(score(0, true, 2), 0)
+  }
+})
+
 test('Two and three note turns separated by rests survive all bar offsets', () => {
   for (const n of [2, 3]) {
     const score = (shift: number, loops: number) =>

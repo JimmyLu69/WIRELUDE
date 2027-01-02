@@ -185,7 +185,8 @@ export function arrange(
   const id = detail.identity
   const partner = id?.inferred && id.duet !== voices.lead ? id.duet : undefined
   const share = partner ? (id?.support ?? 0) : 0
-  const players = id?.inferred && id.players?.some((x) => x.voice === voices.lead) ? id.players : undefined
+  const assigned = id?.inferred ? id.players?.filter((x) => x.share > 0) : undefined
+  const players = assigned?.some((x) => x.voice === voices.lead) ? assigned : undefined
   const seatBars = players && players.length > bars / 2 ? 1 : 2
   const pairs = bars / seatBars
   const priority = (v: Lane['source']) => (v === 'piano' ? '0' : v === 'lead' ? 'z' : v)

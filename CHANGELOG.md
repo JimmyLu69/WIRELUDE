@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## [2.10.6] - 2027-01-02
+
+[Open Reference Studio](https://wirelude.vercel.app/#reference) · [Verification and limits](docs/2.10.6.md) · [中文说明](docs/reference-studio.md)
+
+This maintenance release keeps the same project and style formats and the same 41 MCP tools.
+
+- Fix tempo and meter changes caused by short digital silence at the start or end of a recording. *June* keeps 120 BPM after an 817 ms intro. *Silk* keeps 90 BPM in 4/4 after a 233 ms intro.
+- Fix a crash when remixing a saved style whose selected lead is missing from its old instrument shares. Ignore zero shares when assigning phrases.
+- Keep silent subdivisions from pulling a measured drum hit toward the grid. Prevent floating-point rounding at the timing limit from making a valid blend impossible to save.
+- Recognize repeated short phrases across bar lines and through alternating grace notes without changing the played notes.
+- Compact the input descriptions of `wirelude_propose`, `wirelude_apply` and `wirelude_branch`. Full graph and timeline validation still runs before editing. Reload the MCP connection after upgrading and check `connection.compatible` in `wirelude_read`.
+
 ## [2.10.5] - 2027-01-02
 
 [Open Reference Studio](https://wirelude.vercel.app/#reference) · [Verification and limits](docs/2.10.5.md) · [中文说明](docs/reference-studio.md)
